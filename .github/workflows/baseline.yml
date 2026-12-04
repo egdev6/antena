@@ -20,12 +20,22 @@ jobs:
     name: Baseline (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    continue-on-error: ${{ matrix.experimental }}
     # Windows es obligatorio desde #83: un fallo en windows-2022 bloquea igual que en Linux.
+    # macos-14 (#241) detecta en cada PR lo que se rompe en macOS; como Windows, corre el
+    # grupo platform y sus skips están en la política de ci-baseline.mjs.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
-        node: ['24']
+        include:
+          - { os: ubuntu-24.04, node: '24', experimental: false }
+          - { os: windows-2022, node: '24', experimental: false }
+          # macos-14 (#241) detecta en cada PR lo que se rompe en macOS; como Windows, corre el
+          # grupo platform. Sus skips ya están permitidos por la política de ci-baseline.mjs.
+          # Hasta que cierren las issues de seguimiento de #241 la pata macOS es informativa:
+          # no bloquea PRs. Volverla requerida es quitar experimental (y esta nota), con el
+          # mantenedor confirmando como en #83.
+          - { os: macos-14, node: '24', experimental: true }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -51,7 +61,7 @@ jobs:
           test -x /usr/bin/google-chrome
           /usr/bin/google-chrome --version
       - name: Chrome
-        if: runner.os == 'Windows'
+        if: runner.os != 'Linux'
         id: chrome
         uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
         with:
@@ -76,8 +86,8 @@ jobs:
         env:
           CHROME_PATH: ${{ runner.os == 'Linux' && '/usr/bin/google-chrome' || steps.chrome.outputs.chrome-path }}
         run: node scripts/baseline.mjs --output baseline.json --tap baseline.tap
-      - name: Baseline con cobertura (Windows)
-        if: runner.os == 'Windows'
+      - name: Baseline con cobertura (Windows y macOS)
+        if: runner.os != 'Linux'
         env:
           CHROME_PATH: ${{ runner.os == 'Linux' && '/usr/bin/google-chrome' || steps.chrome.outputs.chrome-path }}
         run: node scripts/baseline.mjs --group platform --output baseline.json --tap baseline.tap

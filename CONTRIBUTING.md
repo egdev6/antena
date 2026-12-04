@@ -38,8 +38,9 @@ To opt in to the dependency-free pre-push hook, run `pnpm hooks:install`; it set
 `core.hooksPath` to `.githooks` and runs `pnpm test:unit` before a push. It is not
 installed by `pnpm install`. Git has `--no-verify`; CI still runs independently.
 
-Baseline (Linux and Windows; Windows is required since #83), Rust (`cargo test` of the
-desktop app on Windows), Code safety (Semgrep and zizmor) and Secrets scan (gitleaks) run on
+Baseline (Linux and Windows; Windows is required since #83; macOS is informational since #241,
+not yet required), Rust (`cargo test` of the desktop app on Windows and macOS), Code safety
+(Semgrep and zizmor) and Secrets scan (gitleaks) run on
 every pull request and on every push to main.
 Every PR still reports the local checks it ran.
 Report security issues privately as described in [SECURITY.md](SECURITY.md), never in a public issue.

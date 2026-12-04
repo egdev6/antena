@@ -1,6 +1,8 @@
 # Rust tests of the desktop app (src-tauri): navigation guard, new-window policy (#37), sidecar
 # and data paths. They only ran locally before; Baseline does not compile Rust.
 # windows-2022 is the platform the app ships for and already has the Rust toolchain (as Release).
+# macos-14 (#241) is the CI base of the macOS milestone (M13): it catches what breaks on macOS
+# before any bundling work starts.
 name: Rust
 
 on:
@@ -18,9 +20,13 @@ concurrency:
 
 jobs:
   cargo-test:
-    name: cargo test (windows-2022)
-    runs-on: windows-2022
+    name: cargo test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-14]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

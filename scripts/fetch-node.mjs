@@ -32,10 +32,10 @@ const ext = process.platform === 'win32' ? '.exe' : '';
 const dest = path.join(ROOT, 'src-tauri', 'binaries', `node-${t}${ext}`);
 const fail = message => { console.error(`✗ ${message}`); process.exit(1); };
 let verified;
-if (process.env.CI && process.env.CI !== 'false') {
-  if (process.platform !== 'win32' || process.arch !== 'x64') {
-    fail('La verificación de Node en CI solo admite Windows x64.');
-  }
+if (process.env.CI && process.env.CI !== 'false' && process.platform === 'win32' && process.arch === 'x64') {
+  // La verificación de SHASUMS256.txt solo existe para Windows x64, donde el node.exe del runner
+  // coincide con el artefacto oficial. En macOS el binario viene de setup-node (no hay entrada
+  // suelta en SHASUMS): se copia sin red, como en local.
   const filename = 'win-x64/node.exe';
   let res;
   try { res = await fetch(`https://nodejs.org/dist/${process.version}/SHASUMS256.txt`); }
