@@ -5,6 +5,7 @@ import { post, withKey } from '../lib/api';
 import { useCursorLoggerNotice } from '../lib/cursor-logger-status';
 import { IC } from '../lib/icons';
 import { live, useLive, useLiveVersion } from '../lib/live';
+import { MeldRetry } from '../lib/MeldRetry';
 import { countRender } from '../lib/render-count';
 import { groupMeldScenes } from '../lib/meld-scenes';
 import { ConnPill, cx, guard, Icon, mmss, PfIcon, Status as StatusBadge, toast, Toaster } from '../lib/ui';
@@ -107,6 +108,7 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
       {mic?.muted && <span className="d-warn big">🎙 Micro silenciado</span>}
       {s.paused && <span className="d-warn">Alertas en pausa{s.held ? ` · ${s.held}` : ''}</span>}
       {!meldOn && !s.offline && <ConnPill platform="meld" state={s.meldState} />}
+      <MeldRetry className="d-btn sm" />
       {s.noOverlay && <span className="d-warn soft">Sin overlay</span>}
       {s.twitchState !== null && s.twitchState !== 'conectado' && <ConnPill platform="twitch" state={s.twitchState} />}
       {s.youtubeWaiting && <ConnPill platform="youtube" state="en espera" label={s.youtubeNotice || undefined} />}

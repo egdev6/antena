@@ -6,7 +6,7 @@
 // - El módulo exporta una única función registerSessionRoutes(ctx) que registra sus
 //   rutas llamando a route(method, pattern, fn) del ctx. Nada más sale por defecto.
 // - ctx recibe: instancias vivas de createApp (session) y closures internas de
-//   server.mjs (timelinePayload, addMarker; afterDelete, opcional, refresca lo que
+//   server.mjs (timelinePayload, pushTimeline, addMarker; afterDelete, opcional, refresca lo que
 //   depende de los directos archivados tras borrar uno). Los helpers puros (httpError) se
 //   importan de src/http-util.mjs; NOTE_KINDS viene de src/session.mjs. Las
 //   constantes solo de esta área viven aquí (límites de eventos).
@@ -24,7 +24,7 @@ import { httpError } from '../http-util.mjs';
 const EVENTS_DEFAULT_LIMIT = 500;
 const EVENTS_MAX_LIMIT = 1000;
 
-export function registerSessionRoutes({ route, session, timelinePayload, addMarker, endSession, afterDelete = async () => {} }) {
+export function registerSessionRoutes({ route, session, timelinePayload, pushTimeline, addMarker, endSession, afterDelete = async () => {} }) {
   // ---------- directo (sesión) ----------
   route('GET', '/api/session', async () => ({ ...publicSession(session.data), events: undefined, eventCount: session.data.events.length, totals: session.totals(), latest: session.latest(),
     ...(session.data.viewers !== undefined ? { viewerMetrics: viewerMetrics(session.data) } : {}) }));
@@ -42,7 +42,12 @@ export function registerSessionRoutes({ route, session, timelinePayload, addMark
   });
   route('POST', '/api/session/new', async ({ title = '' } = {}) => ({ session: publicSession(await session.startNew(title)) }));
   route('POST', '/api/session/end', async body => ({ session: publicSession(await endSession(body?.id)) }));
-  route('PUT', '/api/session', async ({ title }) => { session.data.title = String(title || ''); session.save(); return { ok: true }; });
+  route('PUT', '/api/session', async ({ title }) => {
+    session.data.title = String(title || '');
+    session.save();
+    pushTimeline(); // Directo también recibe el nuevo título sin refrescos periódicos.
+    return { ok: true };
+  });
   // Rename any stream by id: the live one or an archived one (archive + .meta.json cache).
   route('PUT', '/api/sessions/:id', async ({ id }, body) => ({ ok: true, ...(await session.rename(id, body?.title)) }));
   // Delete one archived stream (archive + .meta.json cache); media and the «Últimos» history stay. The current stream,

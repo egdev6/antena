@@ -4,6 +4,7 @@ import { ViewerChart, type ViewerSeries } from '../../lib/charts';
 import { useCursorLoggerNotice } from '../../lib/cursor-logger-status';
 import { IC } from '../../lib/icons';
 import { live, useLive } from '../../lib/live';
+import { MeldRetry } from '../../lib/MeldRetry';
 import { countRender } from '../../lib/render-count';
 import { goalMetricLabel } from '../../lib/goal';
 import { ConnPill, copy, cx, EmptyState, fmtDateTime, fmtTime, guard, Icon, LazyInput, mmss, PfIcon, Progress, ScaledFrame, Sec, Status, toast, type Tone } from '../../lib/ui';
@@ -63,11 +64,12 @@ function Connections() {
   // An error state is never shown as «leyendo el chat», even if a stale liveChatId remains.
   const ytOn = yt !== 'error' && (yt === 'escuchando' || yt === 'conectado' || !!st.youtube?.liveChatId);
   const ytTone: Tone = yt === 'error' ? 'danger' : ytOn ? 'success' : 'neutral';
-  const mdTone: Tone = md === 'conectado' ? 'success' : md === 'error' ? 'danger' : 'neutral';
+  const mdTone: Tone = md === 'conectado' ? 'success' : md === 'buscando' ? 'warning' : md === 'error' ? 'danger' : 'neutral';
   return <div role="group" aria-label="Conexiones" className="row tight dir-connections" data-tour="directo-status">
     <ConnPill platform="twitch" state={tw} tone={twTone} detail={ch && ch !== 'parado' ? `chat ${ch}` : undefined} />
     <ConnPill platform="youtube" state={yt} tone={ytTone} label={ytOn ? 'leyendo el chat' : undefined} />
     <ConnPill platform="meld" state={md} tone={mdTone} label={md === 'conectado' && scene ? `escena «${scene}»` : undefined} />
+    <MeldRetry />
     <Status tone={st.overlays ? 'success' : 'warning'} icon={IC.monitor}>{st.overlays === 1 ? '1 overlay' : `${st.overlays || 0} overlays`}</Status>
   </div>;
 }
@@ -255,11 +257,14 @@ function CursorLoggerStatus() {
 
 export function Directo() {
   countRender('panel/Directo');
-  const { streaming, monitoring, metrics, types } = useLive(s => {
-    const streaming = s.status?.meld?.state === 'conectado' && !!s.status.meld.streaming;
+  const { streaming, monitoring, refreshPeriodically, metrics, types } = useLive(s => {
+    const programConnected = s.status?.meld?.state === 'conectado';
+    const streaming = programConnected && !!s.status.meld?.streaming;
+    const monitoring = streaming || platforms.some(p => !!s.viewers?.platforms?.[p]?.live) || s.status?.youtube?.state === 'escuchando';
+    const obs = (s.status.program?.kind ?? s.config.program?.kind) === 'obs';
     return {
-      streaming,
-      monitoring: streaming || platforms.some(p => !!s.viewers?.platforms?.[p]?.live) || s.status?.youtube?.state === 'escuchando',
+      streaming, monitoring,
+      refreshPeriodically: monitoring && (obs || (programConnected && !live.failed)),
       metrics: s.metrics,
       types: s.types,
     };
@@ -281,7 +286,11 @@ export function Directo() {
     if (generation === sequence.current) { setSes(a); setPast(b.past || []); }
   });
   useEffect(() => { load(); }, [itemsKey, tl.startedAt, tl.endedAt, tl.title]);
-  useEffect(() => { if (!monitoring) return; const h = setInterval(load, 30000); return () => clearInterval(h); }, [monitoring]);
+  useEffect(() => {
+    if (!refreshPeriodically) return;
+    const h = setInterval(load, 30000);
+    return () => clearInterval(h);
+  }, [refreshPeriodically]);
   useEffect(() => () => { sequence.current++; }, []);
   if (!ses) return null;
   const open = !!ses.startedAt && !ses.endedAt;

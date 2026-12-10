@@ -1110,7 +1110,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   // cronología (antes separadas por los bloques de Meld y conexiones) no cambia ninguna
   // resolución; el orden relativo del resto se conserva.
   // A deleted stream may have been the newest one: recompute the thanks cutoff from the archives that remain.
-  registerSessionRoutes({ route, session, timelinePayload, addMarker, endSession,
+  registerSessionRoutes({ route, session, timelinePayload, pushTimeline, addMarker, endSession,
     afterDelete: () => refreshLastStream().then(() => engine.pushWidgets()) });
   registerMetricsRoutes({ route, session });
 

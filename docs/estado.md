@@ -45,6 +45,16 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
   retiene las respuestas hasta reanudar (o descartarlas); se prueban desde el simulador de chat,
   que puede enviar la respuesta al chat real si hay una cuenta conectada.
 - **Control remoto del programa de emisión:** escenas, capas, efectos, mute y ganancia, media, comandos y eventos según la compatibilidad del programa. La integración de OBS es experimental y no todas las acciones están disponibles en ambos programas.
+- **Conexión de Meld (#133):** «buscando» durante el intento, «conectado» tras la respuesta
+  de Meld y «desconectado» entre intentos o al desactivarlo. Al perder la conexión, la emisión
+  queda desconocida (`streaming: false`, `streamingKnown: false`); no es un fin de directo
+  confirmado. Si Meld está habilitado, la espera crece de 5 a 10, 20, 40 y 60 s; vuelve a 5 s
+  tras conectar. **Reintentar ahora**, en Directo, en el dock y en los ajustes de conexión, usa
+  la dirección guardada y salta la espera sin duplicar conexiones. Si se había desactivado,
+  lo vuelve a habilitar. `POST /api/meld/retry` (también `/api/program/retry`) devuelve el
+  estado actual, no una confirmación de conexión, o 409 si está seleccionado OBS. Sin Meld,
+  Directo no pide la sesión cada 30 s: se actualiza al recibir eventos del servidor, incluido
+  el cambio de título en la cronología.
 - **Panel, MCP y Stream Deck:** panel por API REST, MCP con 142 herramientas y atajos `/sd/…`.
 - **Teleprompter:** guiones por bloques que avanzan solos a X palabras/min, con notas entre
   [corchetes] y línea de lectura. Solo lo ves tú (`/widget/teleprompter`, con su propio kind
