@@ -30,6 +30,8 @@ export const CHAT_LIMITS = { twitch: 500, youtube: 200 };
 export const PLATFORM_NAMES = { twitch: 'Twitch', youtube: 'YouTube' };
 // Tiempo máximo para que el eco de un mensaje programado vuelva por el chat (YouTube va por sondeo).
 const ECHO_TTL_MS = 2 * 60_000;
+const ECHO_CLOCK_SKEW_MS = 5000;
+const echoText = text => String(text ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
 
 /** Plataformas de un timer o de una acción de chat: sin destino, solo Twitch. */
 export function timerPlatforms(t) {
@@ -132,29 +134,38 @@ export class Timers {
     if (errors.length) throw new AggregateError(errors, 'No se pudieron cerrar los mensajes programados.');
   }
 
-  /**
-   * Eco de un mensaje programado: vuelve por el chat como mensaje tuyo. Se registra antes de enviar
-   * (por si el eco llega antes que la respuesta) y se empareja por id o, si no, por plataforma y texto.
-   * Cada registro se usa una sola vez y caduca a los ECHO_TTL_MS.
-   */
+  /** Registra el texto expandido y la cuenta de envío antes de pedir el envío al proveedor. */
   expectEcho(platform, text) {
     const now = Date.now();
     this.echoes = (this.echoes || []).filter(e => now - e.at < ECHO_TTL_MS);
-    const entry = { platform, text: text.trim(), id: null, at: now };
+    const twitch = platform === 'twitch';
+    const authorId = twitch ? this.twitch?.userId : this.youtube?.chatAuthorId;
+    const login = twitch ? this.twitch?.status?.user?.toLowerCase() : undefined;
+    const entry = { platform, authorId, login, text: echoText(text), id: null, at: now };
     this.echoes.push(entry);
     return entry;
   }
 
-  /** true si el mensaje (tuyo) es el eco de un mensaje programado; consume el registro. */
+  /** Consume un eco reciente una vez. No confundas ser el propietario del chat con ser quien envió el timer. */
   claimEcho(msg) {
-    if (!msg.owner || !this.echoes?.length) return false;
+    if (!this.echoes?.length) return false;
     const now = Date.now();
     this.echoes = this.echoes.filter(e => now - e.at < ECHO_TTL_MS);
-    const text = String(msg.text ?? '').trim();
-    const i = this.echoes.findIndex(e => e.id && e.id === msg.id);
-    const j = i >= 0 ? i : this.echoes.findIndex(e => e.platform === msg.platform && e.text === text);
-    if (j < 0) return false;
-    this.echoes.splice(j, 1);
+    const samePlatform = e => e.platform === msg.platform;
+    const authorMatches = e => e.authorId && msg.authorId
+      ? e.authorId === msg.authorId
+      : e.login && e.login === msg.login?.toLowerCase();
+    let i = this.echoes.findIndex(e => samePlatform(e) && e.id && e.id === msg.id
+      && (!e.authorId || !msg.authorId || e.authorId === msg.authorId));
+    if (i < 0) {
+      // Un ID distinto ya conocido no es un eco, aunque un mensaje manual tenga el mismo texto.
+      const text = echoText(msg.text);
+      const at = typeof msg.at === 'number' ? msg.at : Date.parse(msg.at);
+      i = this.echoes.findIndex(e => !e.id && samePlatform(e) && authorMatches(e) && e.text === text
+        && at >= e.at - ECHO_CLOCK_SKEW_MS && at < e.at + ECHO_TTL_MS);
+    }
+    if (i < 0) return false;
+    this.echoes.splice(i, 1);
     return true;
   }
 

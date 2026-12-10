@@ -7,9 +7,11 @@ export function registerWidgetRoutes({ route, store, engine }) {
   route('GET', '/api/widgets', async () => engine.widgetState());
   route('PUT', '/api/widgets', async body => {
     const patch = { ...body }; delete patch.goals;
-    // Solo el campo nuevo se valida aquí: el resto del merge legacy no cambia.
-    if (patch.chat && Object.hasOwn(patch.chat, 'layout')) {
-      const [error] = validatePath('widgets.chat.layout', patch.chat.layout ?? false);
+    // Valida los campos añadidos al chat sin cambiar el resto del merge legacy.
+    for (const field of ['layout', 'hideTimers']) {
+      if (!patch.chat || !Object.hasOwn(patch.chat, field)) continue;
+      const value = field === 'layout' ? patch.chat[field] ?? false : patch.chat[field];
+      const [error] = validatePath(`widgets.chat.${field}`, value);
       if (error) throw httpError(400, error.message);
     }
     // Support types and the «Últimos» label are new fields: validate only them, keep the legacy merge for the rest.

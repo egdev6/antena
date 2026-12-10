@@ -107,15 +107,16 @@ export class Engine extends EventEmitter {
       try { this.emit('chatMetric', msg, context); }
       catch { try { this.log('[chat] No se pudieron registrar las métricas del mensaje.'); } catch {} }
     }
-    // tus propios mensajes (y los programados) no pasan por el filtro de enlaces y palabras
+    // El eco se compara con el chat original, antes de filtrar el texto y retirar el ID de autor.
+    const timerEcho = context?.source === msg.platform && this.timers?.claimEcho(msg);
+    // Tus propios mensajes no pasan por el filtro de enlaces y palabras.
     const text = msg.owner ? String(msg.text ?? '') : cleanText(msg.text, this.config.filters);
     const m = { ...msg, text, parts: text === msg.text ? msg.parts : [{ t: text }], user: cleanText(msg.user, { ...this.config.filters, blockLinks: false, maxMessageLength: 60 }) };
     // Identidad para contabilidad interna: nunca se publica en chat, widgets ni SSE.
     delete m.authorId;
     delete m.roomId;
     m.command = /^[!¡]/.test(text.trim());
-    // eco de un mensaje programado (el prompter puede ocultarlo: prompter.hideTimers)
-    if (this.timers?.claimEcho(m)) m.timer = true;
+    if (timerEcho) m.timer = true;
     if (m.highlighted) this.session.addNote({ kind: 'highlight', text: m.text, user: m.user, platform: m.platform, msgId: m.id });
     this.timers?.onChat(m);
     // preguntas, votos de la tier list y sorteo: el mensaje se marca como «usado» (el prompter lo oculta)
