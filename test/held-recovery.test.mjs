@@ -43,6 +43,28 @@ test('un listado bloquea con base o ancestro configurado ausente, no es una cola
   }
 });
 
+// #406: en macOS os.tmpdir() vive bajo /var, un symlink de sistema a /private/var. Un symlink
+// en un ancestro por encima de la base se resuelve y valida su destino: no bloquea el listado.
+// La base misma siendo symlink sí bloquea (contrato del test de enlaces en base/raíz/lote/fichero).
+test('un symlink de sistema en un ancestro de la base no bloquea el listado', async () => {
+  const h = await setup();
+  const realAncestor = path.join(h.dir, 'real-ancestor');
+  const linkedAncestor = path.join(h.dir, 'linked-ancestor');
+  await fs.mkdir(path.join(realAncestor, 'base'), { recursive: true });
+  await fs.symlink(realAncestor, linkedAncestor);
+  assert.equal((await fs.lstat(linkedAncestor)).isSymbolicLink(), true);
+  const api = createHeldRecovery({ ...h.config, dir: path.join(linkedAncestor, 'base') });
+  assert.deepEqual(await listing(api), { state: 'ok', batches: [], limited: false });
+});
+
+test('un symlink dentro del namespace de held-recovery sigue bloqueando el listado', async () => {
+  const h = await setup();
+  const root = path.join(h.dir, 'held-recovery');
+  await fs.mkdir(root, { mode: 0o700 });
+  await fs.symlink(path.join(h.dir, 'elsewhere'), path.join(root, 'atajo'));
+  assert.equal((await listing(h.api)).state, 'blocked');
+});
+
 test('solo el namespace ausente bajo una base validada es vacío; fallos de tipo y permiso bloquean', async () => {
   const h = await setup();
   assert.deepEqual(await listing(h.api), { state: 'ok', batches: [], limited: false });
