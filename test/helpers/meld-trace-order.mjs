@@ -147,6 +147,7 @@ export async function consumerOrderTrace(t) {
   capture = true;
   await api('POST', '/api/meld/disconnect');
   await next('status', s => s.meld.state === 'desconectado');
+  await next('meld', s => s.streaming === false); // También sustituye la instantánea de emisión.
   assert.deepEqual(received.slice(seen), broadcasts.slice(sent));
   order.push({ event: 'disconnected-settled', row: row() });
   capture = false;

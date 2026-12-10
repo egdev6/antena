@@ -88,6 +88,30 @@ async function startOwned(f) {
   await f.report({ recording: true });
 }
 
+test('PRESERVE S-133: las rutas de emisión conservan la grabación bajo confirmación tras desconectar y conectar', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  const off = await f.api('POST', '/api/meld/disconnect');
+  assert.equal(off.status, 200); assert.equal(off.body.state, 'desconectado');
+  await f.connect();
+  const session = await f.session(), archives = await f.sessions();
+  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start', record: true }),
+    { status: 200, body: { requested: 'start', streaming: false } });
+  assert.equal(f.expireBy(119_999), 0);
+  assert.deepEqual(f.calls(), [START]);
+  assert.equal((await f.status()).recordingWarning, null);
+  await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
+  await f.report({ recording: true });
+  assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
+  assert.deepEqual(f.calls(), [START, RECORD, STOP]);
+  await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP, END_RECORD]);
+  await f.report({ recording: false });
+  const status = await f.status();
+  assert.deepEqual([status.state, status.streaming, status.recording, status.recordingWarning],
+    ['conectado', false, false, null]);
+  assert.deepEqual(await f.session(), session);
+  assert.deepEqual(await f.sessions(), archives);
+});
+
 test('setting: legacy/default false, validated writes, persistence and rejected inputs do not change public state', async t => {
   const f = await setup(t, { initial: { meld: { autoSession: false } } });
   await f.connect();

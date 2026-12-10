@@ -148,6 +148,51 @@ test('dock recording pill shows known on and off states and hides when unknown o
   assert.deepEqual(calls(f.meld), []);
 });
 
+test('S-133: el panel y el dock reconectan Meld sin recuperar una emisión anterior', { timeout: 90000 }, async t => {
+  const f = await setup(t); if (!f) return;
+  await f.api('PUT', '/api/config', { program: { autoSession: false } });
+  const panel = await f.open('/#/directo'), dock = await f.open('/dock', true);
+  const panelState = 'document.querySelector(".dir-connections")?.textContent';
+  const dockState = 'document.querySelector(".d-warns")?.textContent';
+  const dockLive = 'document.querySelector(".d-live")?.textContent';
+  const retry = button('Reintentar ahora');
+  await waitDom(panel.cdp, `${panelState}?.includes('Programa · conectado')`, { timeoutMs: 20000 });
+  await waitDom(dock.cdp, `${recordingStatus}?.textContent === 'Sin grabar'`, { timeoutMs: 20000 });
+  const before = await f.api('GET', '/api/session'), archives = await f.api('GET', '/api/sessions');
+  const config = await f.api('GET', '/api/config');
+  let connections = 0;
+  f.meld.server.on('upgrade', () => connections++);
+  for (const page of [panel, dock]) {
+    assert.equal(await dom(page, `!!(${retry})`), false);
+    await f.report({ streaming: true, recording: true });
+    await waitDom(dock.cdp, `${dockLive}?.includes('En directo') && ${recordingStatus}?.textContent === 'Grabando'`);
+    await f.api('POST', '/api/meld/disconnect');
+    await waitDom(panel.cdp, `${panelState}?.includes('Programa · desconectado')`);
+    await waitDom(dock.cdp, `${dockState}?.includes('Programa · desconectado') && ${dockLive}?.includes('Sesión')`);
+    for (const view of [panel, dock]) {
+      assert.equal(await dom(view, `(${retry})?.textContent.trim()`), 'Reintentar ahora');
+      assert.equal(await dom(view, `!!(${retry}).getClientRects().length && !(${retry}).disabled`), true);
+    }
+    assert.doesNotMatch(await dom(dock, dockLive), /En directo|Grabando|Sin grabar/);
+    assert.equal(await dom(dock, `(${button('Iniciar directo')})?.disabled`), true);
+    const status = (await f.api('GET', '/api/status')).meld;
+    const meld = await f.api('GET', '/api/meld');
+    assert.deepEqual(meld.status, status);
+    assert.deepEqual([status.state, status.streaming, status.streamingKnown, meld.streaming],
+      ['desconectado', false, false, false]);
+    assert.equal((await f.api('GET', '/api/config')).meld.enabled, false);
+    const attempts = connections;
+    await clickWhen(page.cdp, retry);
+    await waitDom(panel.cdp, `${panelState}?.includes('Programa · conectado') && !(${retry})`);
+    await waitDom(dock.cdp, `${dockLive}?.includes('Sin emitir') && ${recordingStatus}?.textContent === 'Sin grabar' && !(${retry})`);
+    assert.equal(connections, attempts + 1);
+    assert.deepEqual(await f.api('GET', '/api/config'), config);
+    assert.deepEqual(await f.api('GET', '/api/session'), before);
+    assert.deepEqual(await f.api('GET', '/api/sessions'), archives);
+    assert.deepEqual(calls(f.meld), []);
+  }
+});
+
 test('an unconfirmed dock start shows the recording timeout warning without starting a recording', { timeout: 60000 }, async t => {
   const clock = recordingClock();
   const f = await setup(t, { recordingTimers: clock.timers }); if (!f) return;

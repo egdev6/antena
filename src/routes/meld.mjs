@@ -58,6 +58,7 @@ export function registerMeldRoutes({ route: register, store, meld, scheduleLayer
     if (st.state !== 'conectado' || st.streamingKnown !== true) return;
     for (const action of pending.keys()) if (st.streaming === (action === 'start')) pending.delete(action);
   });
+  const enableMeld = url => store.patchConfig({ meld: { enabled: true, ...(url ? { url } : {}) } });
   route('GET', '/api/meld', async () => ({ status: meld.status, ...meld.session(), commands: MELD_COMMANDS, events: MELD_STREAM_EVENTS }));
   route('POST', '/api/meld/connect', async ({ url } = {}) => {
     if (store.config.program?.kind === 'obs') {
@@ -68,7 +69,22 @@ export function registerMeldRoutes({ route: register, store, meld, scheduleLayer
       }
       meld.stop(); meld.start(store.config.obs.url); return meld.status;
     }
-    await store.patchConfig({ meld: { enabled: true, ...(url ? { url } : {}) } }); meld.stop(); meld.start(store.config.meld.url); return meld.status;
+    await enableMeld(url); meld.stop(); meld.start(store.config.meld.url); return meld.status;
+  });
+  const needMeldSelected = () => {
+    if (store.config.program?.kind === 'obs') throw httpError(409, 'Meld no es el programa de emisión seleccionado.');
+  };
+  let enablingMeld;
+  route('POST', '/api/meld/retry', async () => {
+    needMeldSelected();
+    // Una acción explícita puede reactivar Meld. Una vez activo, no se reescribe la configuración.
+    if (!store.config.meld.enabled && !enablingMeld) enablingMeld = enableMeld().finally(() => { enablingMeld = null; });
+    if (enablingMeld) {
+      await enablingMeld;
+      needMeldSelected();
+    }
+    if (store.config.meld.enabled) meld.retryNow(store.config.meld.url);
+    return meld.status;
   });
   route('POST', '/api/meld/disconnect', async () => {
     if (store.config.program?.kind !== 'obs') await store.patchConfig({ meld: { enabled: false } });

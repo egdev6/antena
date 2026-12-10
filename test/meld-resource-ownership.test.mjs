@@ -238,7 +238,7 @@ test('S3: timeout ordinario rechaza y reintento vigente vuelve a conectar', asyn
     clock.at(5000)[0].fn();
     assert.equal(FakeWebSocket.created.length, 2);
     assert.equal(clock.active(5000).length, 0);
-    assert.equal(meld.status.state, 'conectando');
+    assert.equal(meld.status.state, 'buscando');
   } finally { cleanup(meld); }
 });
 test('S4: open y notificaciones obsoletas no producen init, idle ni sesión', async t => {
@@ -272,6 +272,123 @@ test('S5: stop/start ordinario sigue siendo reiniciable', async t => {
     assert.equal(meld.status.state, 'desconectado');
     meld.start();
     assert.equal(FakeWebSocket.created.length, 2, 'stop/start vuelve a conectar');
-    assert.equal(meld.status.state, 'conectando');
+    assert.equal(meld.status.state, 'buscando');
+  } finally { cleanup(meld); }
+});
+
+async function finishInit(ws, streaming) {
+  ws.open();
+  const [{ id, type }] = ws.sent;
+  assert.equal(type, T_INIT);
+  ws.message({ type: T_RESPONSE, id, data: { meld: { properties: [[2, 'isStreaming', [], streaming]] } } });
+  await tick();
+}
+
+test('S-133: el backoff crece de 5 a 60 s y se reinicia al completar la conexión', async t => {
+  installWs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const meld = new Meld(() => {});
+  const states = [];
+  meld.on('status', status => states.push(status.state));
+  try {
+    assert.equal(meld.status.state, 'desconectado');
+    meld.start('ws://meld.invalid');
+    const delays = [5000, 10000, 20000, 40000, 60000, 60000];
+    for (const [i, delay] of delays.entries()) {
+      FakeWebSocket.created[i].remoteClose();
+      t.mock.timers.tick(delay - 1);
+      assert.equal(FakeWebSocket.created.length, i + 1, `no reintenta antes de ${delay} ms`);
+      t.mock.timers.tick(1);
+      assert.equal(FakeWebSocket.created.length, i + 2, `reintenta a los ${delay} ms`);
+    }
+    const last = FakeWebSocket.created.at(-1);
+    await finishInit(last, false);
+    assert.equal(meld.connected, true);
+    assert.deepEqual(states, ['buscando', ...delays.flatMap(() => ['desconectado', 'buscando']), 'conectado']);
+    last.remoteClose();
+    t.mock.timers.tick(4999);
+    assert.equal(FakeWebSocket.created.length, delays.length + 1);
+    t.mock.timers.tick(1);
+    assert.equal(FakeWebSocket.created.length, delays.length + 2);
+    assert.ok(FakeWebSocket.created.every(ws => ws.url === 'ws://meld.invalid'));
+    assert.equal(meld.status.state, 'buscando');
+  } finally { cleanup(meld); }
+});
+
+test('S-133: perder la conexión no conserva la emisión ni anuncia un fin de directo', async t => {
+  installWs(t); const clock = installClock(t);
+  const meld = new Meld(() => {});
+  const states = [], edges = [], sessions = [];
+  meld.on('status', s => states.push([s.state, s.streaming, s.streamingKnown, meld.session().streaming]));
+  meld.on('streaming', live => edges.push(live));
+  meld.on('session', session => sessions.push(session.streaming));
+  try {
+    meld.start();
+    let ws = FakeWebSocket.created.at(-1);
+    await finishInit(ws, true);
+    assert.deepEqual(states.at(-1), ['conectado', true, true, true]);
+    ws.remoteClose();
+    assert.deepEqual(states.at(-1), ['desconectado', false, false, false]);
+    assert.equal(meld.status.error, 'No se puede conectar con Meld. ¿Está abierto y con «Allow remote connections» activado?');
+    ws.message({ type: 2, data: [{ object: 'meld', properties: { 2: true } }] });
+    assert.deepEqual(states.at(-1), ['desconectado', false, false, false]);
+
+    clock.active(5000)[0].fn();
+    ws = FakeWebSocket.created.at(-1);
+    await finishInit(ws, true);
+    meld.stop();
+    assert.deepEqual(states, [
+      ['buscando', false, false, false], ['conectado', true, true, true], ['desconectado', false, false, false],
+      ['buscando', false, false, false], ['conectado', true, true, true], ['desconectado', false, false, false],
+    ]);
+    assert.deepEqual(edges, []);
+    assert.deepEqual(sessions, [true, false, true, false], 'el SSE de sesión tampoco puede conservar el último estado');
+    assert.deepEqual(clock.active(5000), []);
+  } finally { cleanup(meld); }
+});
+
+test('S-133: la señal manual cancela la espera sin duplicar conexiones ni borrar el backoff', async t => {
+  installWs(t); const clock = installClock(t);
+  const meld = new Meld(() => {});
+  try {
+    meld.start('ws://meld.invalid');
+    FakeWebSocket.created[0].remoteClose();
+    const delayed = clock.active(5000)[0];
+    meld.retryNow();
+    assert.equal(delayed.cleared, true);
+    assert.equal(meld.status.state, 'buscando');
+    meld.retryNow(); delayed.fn();
+    assert.equal(FakeWebSocket.created.length, 2);
+    FakeWebSocket.created[1].remoteClose();
+    assert.equal(clock.active(10000).length, 1);
+
+    meld.retryNow();
+    await finishInit(FakeWebSocket.created[2], true);
+    meld.retryNow();
+    assert.equal(FakeWebSocket.created.length, 3);
+    assert.deepEqual(clock.active(10000), []);
+    assert.deepEqual([meld.status.state, meld.status.streaming, meld.status.streamingKnown], ['conectado', true, true]);
+    assert.ok(FakeWebSocket.created.every(ws => ws.url === 'ws://meld.invalid'));
+  } finally { cleanup(meld); }
+});
+
+test('S-133: un WebChannel que no responde a la inicialización no bloquea la búsqueda', async t => {
+  installWs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const logs = [];
+  const meld = new Meld((...args) => logs.push(args));
+  try {
+    meld.start('ws://meld.invalid');
+    const ws = FakeWebSocket.created[0]; ws.open();
+    t.mock.timers.tick(7999); await tick();
+    assert.equal(ws.closeCalls, 0);
+    t.mock.timers.tick(1); await tick();
+    assert.equal(ws.closeCalls, 1);
+    assert.deepEqual([meld.status.state, meld.status.streaming, meld.status.streamingKnown, meld.status.error],
+      ['desconectado', false, false, 'Meld no responde']);
+    assert.deepEqual(logs, [['[meld]', 'Meld no responde']]);
+    t.mock.timers.tick(4999); assert.equal(FakeWebSocket.created.length, 1);
+    t.mock.timers.tick(1); assert.equal(FakeWebSocket.created.length, 2);
+    assert.equal(meld.status.state, 'buscando');
   } finally { cleanup(meld); }
 });
