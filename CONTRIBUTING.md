@@ -76,6 +76,20 @@ in CI supports Windows x64 and fails closed on other platforms; local copies rem
 Windows workflow run is needed to confirm the installer, signature, updater manifest
 and environment protection.
 
+### Capability contract
+
+[`capabilities.json`](capabilities.json) is Antena's catalog for other tools. Keep it
+in sync with MCP discovery, the public HTTP routes and browser sources, and the
+Nexo actions. Run `node --test test/capabilities.test.mjs` before preparing the
+release. The initial catalog uses the earliest verifiable release for each `since`.
+
+Keep the catalog's `version` equal to `package.json` in every release. A release
+that adds or changes capabilities must bump the version and set `since` on each
+new or changed entry to that release version; keep `since` on unchanged entries.
+When publishing that release (not when creating the draft), send an inter-session
+message to the **Criterio** session with the release version, Git tag, and the IDs
+and details of the new or changed capabilities. Do not send this notice via Recado.
+
 ## Contribution skill
 
 Assistants can follow the local [contribute skill](.agents/skills/contribute/SKILL.md):

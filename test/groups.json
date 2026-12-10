@@ -4,6 +4,7 @@
     "test/alert-background-position.test.mjs",
     "test/alerts.test.mjs",
     "test/bus-clock.test.mjs",
+    "test/capabilities.test.mjs",
     "test/channel-totals.test.mjs",
     "test/chat-anims.test.mjs",
     "test/chat-css-warnings.test.mjs",

@@ -1,0 +1,4437 @@
+{
+  "format": "antena.capabilities/v1",
+  "version": "0.23.2",
+  "commit": null,
+  "capabilities": [
+    {
+      "id": "api.actions",
+      "kind": "api",
+      "purpose": "Ejecuta acciones encadenadas de programa de emisión, chat o voz; la compatibilidad depende del programa.",
+      "props": [
+        "actions",
+        "vars"
+      ],
+      "limits": {
+        "routes": [
+          "POST /api/actions/run",
+          "POST /api/say"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.alert_queue",
+      "kind": "api",
+      "purpose": "Pausa, reanuda, salta o vacía la cola de alertas del overlay.",
+      "limits": {
+        "routes": [
+          "POST /api/pause",
+          "POST /api/resume",
+          "POST /api/skip",
+          "POST /api/clear"
+        ],
+        "pauseAlsoBlocksTimers": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.alerts",
+      "kind": "api",
+      "purpose": "Configura alertas y variaciones, lanza pruebas o simulaciones y consulta el historial de alertas emitidas.",
+      "limits": {
+        "routes": [
+          "GET /api/alerts",
+          "GET /api/alerts/:type",
+          "PUT /api/alerts/:type",
+          "POST /api/alerts/:type/reset",
+          "POST /api/alerts/:type/variations",
+          "PUT /api/alerts/:type/variations/:id",
+          "DELETE /api/alerts/:type/variations/:id",
+          "POST /api/alerts/:type/variations-order",
+          "GET /api/alerts/:type/sample",
+          "GET /api/history",
+          "POST /api/test",
+          "POST /api/simulate",
+          "POST /api/replay"
+        ],
+        "testPersistedInSession": false,
+        "simulationPersistedInSession": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.chat",
+      "kind": "api",
+      "purpose": "Lee el chat unificado, envía mensajes a Twitch o YouTube y simula entradas para probar los interactivos.",
+      "props": [
+        "limit",
+        "text",
+        "to"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/chat",
+          "POST /api/chat/send",
+          "POST /api/chat/announce",
+          "POST /api/chat/simulate",
+          "POST /api/chat/clear",
+          "POST /api/chat/join"
+        ],
+        "destinations": [
+          "twitch",
+          "youtube",
+          "both"
+        ],
+        "announcementPlatform": "twitch",
+        "readDefaultLimit": 50
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.chat_commands",
+      "kind": "api",
+      "purpose": "Administra disparadores con permisos, esperas, alertas o respuestas directas al chat de origen.",
+      "limits": {
+        "routes": [
+          "GET /api/commands",
+          "POST /api/commands",
+          "PUT /api/commands/:id",
+          "DELETE /api/commands/:id"
+        ],
+        "outputModes": [
+          "alert",
+          "chat"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.chat_preview",
+      "kind": "api",
+      "purpose": "Activa una demo de chat efímera en las fuentes de navegador sin enviar mensajes ni registrar métricas.",
+      "props": [
+        "on",
+        "seconds"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/chat/preview",
+          "POST /api/chat/preview"
+        ],
+        "minSeconds": 1,
+        "maxSeconds": 600,
+        "defaultSeconds": 120
+      },
+      "since": "0.20.1"
+    },
+    {
+      "id": "api.chat_timers",
+      "kind": "api",
+      "purpose": "Administra mensajes periódicos y solicita un envío inmediato con resultado por plataforma.",
+      "limits": {
+        "routes": [
+          "GET /api/timers",
+          "POST /api/timers",
+          "PUT /api/timers/:id",
+          "DELETE /api/timers/:id",
+          "POST /api/timers/:id/fire"
+        ],
+        "destinations": [
+          "twitch",
+          "youtube",
+          "both"
+        ],
+        "maxCharacters": {
+          "twitch": 500,
+          "youtube": 200
+        },
+        "pausedTimersDoNotSend": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.chat_variants",
+      "kind": "api",
+      "purpose": "Administra configuraciones del chat en pantalla con URLs y ajustes visuales independientes.",
+      "limits": {
+        "routes": [
+          "GET /api/widgets/chat/variants",
+          "POST /api/widgets/chat/variants",
+          "PUT /api/widgets/chat/variants/:id",
+          "DELETE /api/widgets/chat/variants/:id"
+        ],
+        "platforms": [
+          "twitch",
+          "youtube"
+        ],
+        "layouts": [
+          "vertical",
+          "horizontal"
+        ]
+      },
+      "since": "0.14.0"
+    },
+    {
+      "id": "api.config",
+      "kind": "api",
+      "purpose": "Lee o actualiza la configuración local, entera o por ruta de campo. Las listas del parche se sustituyen.",
+      "props": [
+        "path",
+        "value"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/config",
+          "PUT /api/config",
+          "POST /api/config/set"
+        ],
+        "credentialValuesMaskedOnRead": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.config_transfer",
+      "kind": "api",
+      "purpose": "Exporta una copia de la configuración; previsualiza la importación antes de aplicar cambios. El ZIP puede llevar medios y directos archivados.",
+      "props": [
+        "format",
+        "sessions"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/config/export",
+          "POST /api/config/import/preview",
+          "POST /api/config/import"
+        ],
+        "version": 1,
+        "formats": [
+          "json",
+          "zip"
+        ],
+        "sessionsOptInOnExport": true,
+        "exportsCredentials": false
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "api.credits",
+      "kind": "api",
+      "purpose": "Arranca o detiene los créditos finales en la capa de navegador.",
+      "limits": {
+        "routes": [
+          "POST /api/credits/play",
+          "POST /api/credits/stop"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.custom_overlays",
+      "kind": "api",
+      "purpose": "Administra fuentes de HTML/CSS/JS y solicita acciones desde el SDK; las aprobaciones se gestionan en el panel.",
+      "props": [
+        "name",
+        "html",
+        "css",
+        "js",
+        "width",
+        "height",
+        "transparent",
+        "fields",
+        "values"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/custom-overlays",
+          "POST /api/custom-overlays",
+          "GET /api/custom-overlays/:id",
+          "PUT /api/custom-overlays/:id",
+          "DELETE /api/custom-overlays/:id",
+          "PUT /api/custom-overlays/:id/permissions",
+          "POST /api/custom-overlays/:id/action",
+          "POST /api/custom-overlays/:id/test"
+        ],
+        "maxOverlays": 50,
+        "maxOverlayBytes": 512000,
+        "maxListBytes": 2500000,
+        "width": {
+          "min": 16,
+          "max": 7680
+        },
+        "height": {
+          "min": 16,
+          "max": 4320
+        },
+        "actionApprovalInPanel": true,
+        "actionsPerOverlay": {
+          "max": 10,
+          "windowMs": 10000
+        }
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "api.discord",
+      "kind": "api",
+      "purpose": "Prueba el webhook del aviso de directo de Discord o republica el aviso de una sesión.",
+      "limits": {
+        "routes": [
+          "POST /api/discord/test",
+          "POST /api/discord/republish"
+        ],
+        "requiresConfiguredWebhook": true
+      },
+      "since": "0.19.0"
+    },
+    {
+      "id": "api.followers",
+      "kind": "api",
+      "purpose": "Consulta seguidores recuperados, recuento anónimo y selección del widget; registra agradecimientos.",
+      "props": [
+        "pending",
+        "shown"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/followers",
+          "POST /api/followers/thank"
+        ],
+        "platforms": [
+          "twitch",
+          "youtube"
+        ],
+        "youtubeNamesFromPublicSubscriptionsOnly": true
+      },
+      "since": "0.14.0"
+    },
+    {
+      "id": "api.giveaway",
+      "kind": "api",
+      "purpose": "Abre o cierra la inscripción, administra participantes y sortea un ganador para mostrarlo en pantalla.",
+      "limits": {
+        "routes": [
+          "GET /api/giveaway",
+          "POST /api/giveaway/open",
+          "POST /api/giveaway/close",
+          "POST /api/giveaway/draw",
+          "POST /api/giveaway/join",
+          "POST /api/giveaway/remove",
+          "POST /api/giveaway/reset"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.goals",
+      "kind": "api",
+      "purpose": "Administra cajas y barras de objetivo y ajusta sus valores desde otra herramienta.",
+      "limits": {
+        "routes": [
+          "POST /api/goals",
+          "PUT /api/goals/:id",
+          "DELETE /api/goals/:id",
+          "POST /api/goals/:id/bars",
+          "PUT /api/goals/:id/bars/:barId",
+          "DELETE /api/goals/:id/bars/:barId",
+          "POST /api/goals/:id/add",
+          "POST /api/goals/:id/set",
+          "POST /api/goals/:id/bars/:barId/add",
+          "POST /api/goals/:id/bars/:barId/set"
+        ],
+        "target": {
+          "min": 1,
+          "max": 1000000
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.interactive",
+      "kind": "api",
+      "purpose": "Consulta y configura las preguntas del chat, la tier list y el sorteo.",
+      "limits": {
+        "routes": [
+          "GET /api/interactive",
+          "PUT /api/interactive/config"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.interview_control",
+      "kind": "api",
+      "purpose": "Consulta el avance y las notas del presentador; navega entre ítems aprobados, oculta la media o vacía el widget.",
+      "limits": {
+        "routes": [
+          "GET /api/interview-control",
+          "POST /api/interview-control/next",
+          "POST /api/interview-control/previous",
+          "POST /api/interview-control/goto",
+          "POST /api/interview-control/media",
+          "POST /api/interview-control/hide"
+        ],
+        "approvedItemsOnly": true
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "api.interviews",
+      "kind": "api",
+      "purpose": "Administra paquetes v1 de entrevistas con rondas, preguntas, medios y notas privadas para el presentador.",
+      "limits": {
+        "routes": [
+          "GET /api/interviews",
+          "POST /api/interviews",
+          "POST /api/interviews/import",
+          "POST /api/interviews/select",
+          "POST /api/interviews/stop",
+          "PUT /api/interviews/:id",
+          "DELETE /api/interviews/:id",
+          "GET /api/interviews/:id"
+        ],
+        "packageVersion": 1,
+        "requiresApprovalToShowItem": true
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "api.lan_access",
+      "kind": "api",
+      "purpose": "Configura el acceso desde otro dispositivo de la red local y la rotación de su clave.",
+      "props": [
+        "lan",
+        "regenerate"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/access",
+          "POST /api/access"
+        ],
+        "lanRequiresKey": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.live_events",
+      "kind": "api",
+      "purpose": "Recibe snapshots y eventos de directo en tiempo real para capas y otros clientes.",
+      "props": [
+        "client"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/stream"
+        ],
+        "transports": [
+          "websocket",
+          "sse"
+        ],
+        "websocketSince": "0.12.0",
+        "reconnectSnapshot": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.media",
+      "kind": "api",
+      "purpose": "Lista medios y fuentes locales, sube un archivo, importa desde el mismo equipo o elimina un archivo de la biblioteca.",
+      "props": [
+        "name"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/media",
+          "POST /api/media/upload",
+          "POST /api/media/import",
+          "POST /api/media/delete"
+        ],
+        "maxUploadBytes": 314572800,
+        "localImportOnly": true,
+        "extensions": [
+          "webm",
+          "mp4",
+          "gif",
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "mp3",
+          "ogg",
+          "wav",
+          "woff2",
+          "woff",
+          "ttf",
+          "otf"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.metrics_v1",
+      "kind": "api",
+      "purpose": "Lee métricas finales de audiencia y chat por plataforma para sesiones automáticas terminadas.",
+      "props": [
+        "limit",
+        "before"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/metrics/v1/sessions",
+          "GET /api/metrics/v1/sessions/:id"
+        ],
+        "readOnly": true,
+        "schema": "antena.session-metrics",
+        "version": 1,
+        "endedAutomaticOnly": true,
+        "defaultPageLimit": 50,
+        "maxPageLimit": 50,
+        "platforms": [
+          "twitch",
+          "youtube"
+        ],
+        "sumsPlatforms": false
+      },
+      "since": "0.13.0"
+    },
+    {
+      "id": "api.platform_connections",
+      "kind": "api",
+      "purpose": "Gestiona la conexión de Twitch o la autorización y escucha de YouTube desde clientes locales.",
+      "limits": {
+        "routes": [
+          "POST /api/twitch/connect",
+          "POST /api/twitch/disconnect",
+          "POST /api/twitch/restart",
+          "POST /api/youtube/start",
+          "POST /api/youtube/stop",
+          "POST /api/youtube/auth",
+          "POST /api/youtube/logout"
+        ],
+        "requiresConnectedAccountToSendChat": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.program",
+      "kind": "api",
+      "purpose": "Consulta y controla el programa de emisión: escenas, capas, filtros, audio, medios y comandos según el adaptador.",
+      "limits": {
+        "routes": [
+          "GET /api/program",
+          "POST /api/program/connect",
+          "POST /api/program/disconnect",
+          "POST /api/program/scene",
+          "POST /api/program/layer",
+          "POST /api/program/effect",
+          "POST /api/program/command",
+          "POST /api/program/event",
+          "POST /api/program/track",
+          "POST /api/program/media",
+          "POST /api/program/property",
+          "POST /api/program/call",
+          "GET /api/meld",
+          "POST /api/meld/connect",
+          "POST /api/meld/disconnect",
+          "POST /api/meld/scene",
+          "POST /api/meld/layer",
+          "POST /api/meld/effect",
+          "POST /api/meld/command",
+          "POST /api/meld/event",
+          "POST /api/meld/track",
+          "POST /api/meld/media",
+          "POST /api/meld/property",
+          "POST /api/meld/call"
+        ],
+        "programs": [
+          "meld",
+          "obs"
+        ],
+        "experimental": [
+          "obs"
+        ],
+        "legacyAliases": "/api/meld",
+        "meldOnly": [
+          "widget events",
+          "raw calls",
+          "v2 properties",
+          "clips"
+        ]
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "api.program_stream",
+      "kind": "api",
+      "purpose": "Solicita iniciar o detener la emisión real. La respuesta indica el estado confirmado antes de la orden, no confirma que haya terminado.",
+      "props": [
+        "action"
+      ],
+      "limits": {
+        "routes": [
+          "POST /api/meld/stream",
+          "POST /api/program/stream"
+        ],
+        "actions": [
+          "start",
+          "stop"
+        ],
+        "requiresConnectedProgram": true
+      },
+      "since": "0.15.0"
+    },
+    {
+      "id": "api.prompter",
+      "kind": "api",
+      "purpose": "Consulta o cambia la pestaña del prompter de presentación.",
+      "props": [
+        "tab"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/prompter",
+          "POST /api/prompter"
+        ],
+        "tabs": [
+          "cronologia",
+          "preguntas",
+          "entrevista"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.questions",
+      "kind": "api",
+      "purpose": "Añade, reordena y presenta preguntas en pantalla, o márcalas como respondidas o descartadas.",
+      "limits": {
+        "routes": [
+          "POST /api/questions",
+          "POST /api/questions/show",
+          "POST /api/questions/next",
+          "POST /api/questions/hide",
+          "POST /api/questions/clear",
+          "POST /api/questions/:id/status",
+          "POST /api/questions/:id/move"
+        ],
+        "states": [
+          "pending",
+          "answered",
+          "discarded"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.saved_themes",
+      "kind": "api",
+      "purpose": "Consulta, previsualiza y administra varios aspectos guardados; el tema activo no se puede borrar.",
+      "limits": {
+        "routes": [
+          "GET /api/themes",
+          "GET /api/themes/:id/look",
+          "GET /api/themes/:id/preview",
+          "POST /api/themes/duplicate",
+          "POST /api/themes/from-default",
+          "PUT /api/themes/:id",
+          "DELETE /api/themes/:id",
+          "POST /api/themes/:id/activate"
+        ],
+        "maxThemes": 10
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "api.schedule_calendar",
+      "kind": "api",
+      "purpose": "Comprueba la conexión al calendario local que aporta el evento programado al iniciar un directo.",
+      "limits": {
+        "routes": [
+          "POST /api/schedule-calendar/test"
+        ],
+        "requiresReadCredential": true
+      },
+      "since": "0.19.0"
+    },
+    {
+      "id": "api.session_delete",
+      "kind": "api",
+      "purpose": "Borra un solo directo archivado; no borra el actual, los medios ni el historial de «Últimos».",
+      "limits": {
+        "routes": [
+          "DELETE /api/sessions/:id"
+        ]
+      },
+      "since": "0.22.0"
+    },
+    {
+      "id": "api.session_end",
+      "kind": "api",
+      "purpose": "Cierra el directo actual sin resetearlo ni archivarlo todavía; permite proteger la operación con el id de sesión.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "routes": [
+          "POST /api/session/end"
+        ],
+        "cannotEndWhenProgramConfirmsLive": true
+      },
+      "since": "0.13.0"
+    },
+    {
+      "id": "api.sessions",
+      "kind": "api",
+      "purpose": "Consulta el directo actual y los archivados, los eventos y el resumen JSON o Markdown; inicia un nuevo directo local.",
+      "limits": {
+        "routes": [
+          "GET /api/sessions",
+          "GET /api/session",
+          "GET /api/session/events",
+          "GET /api/session/summary",
+          "GET /api/session/summary.md",
+          "POST /api/session/new",
+          "PUT /api/session",
+          "PUT /api/sessions/:id"
+        ],
+        "eventsDefaultLimit": 500,
+        "eventsMaxLimit": 1000,
+        "summaryFormats": [
+          "json",
+          "markdown"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.shortcuts",
+      "kind": "api",
+      "purpose": "Descubre los atajos y administra o lanza botones personalizados con una secuencia de pasos.",
+      "limits": {
+        "routes": [
+          "POST /api/shortcuts",
+          "PUT /api/shortcuts/:id",
+          "DELETE /api/shortcuts/:id",
+          "POST /api/shortcuts/:id/run",
+          "GET /api/shortcuts"
+        ],
+        "maxSteps": 20
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.sources",
+      "kind": "api",
+      "purpose": "Descubre las URLs de las fuentes de navegador y sus tamaños recomendados para un programa de emisión.",
+      "limits": {
+        "routes": [
+          "GET /api/sources"
+        ],
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.status",
+      "kind": "api",
+      "purpose": "Consulta el estado de las conexiones, el directo, las capas y la pausa, o toma un snapshot para el panel.",
+      "limits": {
+        "routes": [
+          "GET /api/status",
+          "GET /api/state"
+        ],
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.stream_deck",
+      "kind": "api",
+      "purpose": "Llama atajos personalizados desde Stream Deck u otro cliente local. El catálogo de atajos enumera también las acciones integradas.",
+      "limits": {
+        "routes": [
+          "GET /sd/custom/:id",
+          "POST /sd/custom/:id",
+          "GET /api/shortcuts"
+        ],
+        "executesActions": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.teleprompter",
+      "kind": "api",
+      "purpose": "Administra guiones por bloques y controla la reproducción sincronizada del teleprompter privado.",
+      "limits": {
+        "routes": [
+          "GET /api/teleprompter",
+          "PUT /api/teleprompter/settings",
+          "POST /api/teleprompter/select",
+          "POST /api/teleprompter/control",
+          "POST /api/teleprompter/scripts",
+          "PUT /api/teleprompter/scripts/:id",
+          "DELETE /api/teleprompter/scripts/:id",
+          "GET /api/teleprompter/scripts/:id"
+        ],
+        "maxScripts": 50,
+        "maxBlocksPerScript": 500,
+        "maxScriptsBytes": 1000000,
+        "wpm": {
+          "min": 60,
+          "max": 300
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.theme",
+      "kind": "api",
+      "purpose": "Configura la apariencia de las capas en emisión y consume las variables de estilo del tema.",
+      "limits": {
+        "routes": [
+          "GET /api/theme",
+          "PUT /api/theme/draft",
+          "DELETE /api/theme/draft",
+          "PUT /api/theme",
+          "POST /api/theme/import",
+          "POST /api/theme/reset",
+          "POST /api/theme/preset",
+          "GET /theme.css"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.theme_transfer",
+      "kind": "api",
+      "purpose": "Exporta un tema guardado con sus medios y permite previsualizar e importar un ZIP como tema inactivo.",
+      "limits": {
+        "routes": [
+          "GET /api/themes/:id/export",
+          "POST /api/themes/import/preview",
+          "POST /api/themes/import"
+        ],
+        "format": "zip",
+        "importActivatesTheme": false
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "api.tierlist",
+      "kind": "api",
+      "purpose": "Edita listas y elementos, elige la lista en pantalla y conduce una votación del chat.",
+      "limits": {
+        "routes": [
+          "POST /api/tierlists",
+          "PUT /api/tierlists/:id",
+          "DELETE /api/tierlists/:id",
+          "POST /api/tierlists/:id/items",
+          "PUT /api/tierlists/:id/items/:item",
+          "DELETE /api/tierlists/:id/items/:item",
+          "POST /api/tierlists/:id/place",
+          "POST /api/tierlists/:id/reset",
+          "POST /api/tierlists/:id/show",
+          "POST /api/tierlists/hide",
+          "POST /api/tierlists/:id/vote",
+          "POST /api/vote/close",
+          "POST /api/vote/cancel"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.timeline",
+      "kind": "api",
+      "purpose": "Lee la cronología y guarda marcas o notas del directo para su revisión.",
+      "props": [
+        "kinds"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/timeline",
+          "POST /api/timeline",
+          "PUT /api/timeline/:id",
+          "DELETE /api/timeline/:id",
+          "POST /api/timeline/:id/done",
+          "POST /api/markers"
+        ],
+        "maxItems": 300
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.viewers",
+      "kind": "api",
+      "purpose": "Lee espectadores actuales, pico y récord por plataforma; configura o corrige la alerta de récord.",
+      "limits": {
+        "routes": [
+          "GET /api/viewers",
+          "PUT /api/viewers/settings",
+          "PUT /api/viewers/records/:platform",
+          "POST /api/viewers/check"
+        ],
+        "platforms": [
+          "twitch",
+          "youtube"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "api.widgets",
+      "kind": "api",
+      "purpose": "Consulta el estado de los widgets y cambia sus ajustes visuales.",
+      "limits": {
+        "routes": [
+          "GET /api/widgets",
+          "PUT /api/widgets"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "integration.metrics_push",
+      "kind": "integration",
+      "purpose": "Envía el documento v1 de métricas finales a un receptor HTTP local, sin bloquear la captura del directo.",
+      "props": [
+        "ANTENA_PUSH_URL",
+        "ANTENA_PUSH_TOKEN"
+      ],
+      "limits": {
+        "enabledByDefault": false,
+        "hosts": [
+          "127.0.0.1",
+          "::1"
+        ],
+        "explicitPort": true,
+        "delivery": "at-least-once",
+        "maxBytes": 262144,
+        "maxAttempts": 5,
+        "maxPending": 100
+      },
+      "since": "0.14.0"
+    },
+    {
+      "id": "mcp_prompt.disenar_tema",
+      "kind": "mcp_prompt",
+      "purpose": "Guía el diseño de un tema guardado sin activarlo.",
+      "props": [],
+      "limits": {
+        "activationRequiresConfirmation": true
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.abrir_sorteo",
+      "kind": "mcp_tool",
+      "purpose": "Abre el sorteo: el chat entra escribiendo el comando configurado.",
+      "props": [
+        "confirmar",
+        "reiniciar"
+      ],
+      "limits": {
+        "confirmation": "conditional"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.abrir_votacion",
+      "kind": "mcp_tool",
+      "purpose": "Abre la votación del chat para un elemento: el chat escribe la letra del tier (S, A…) o «!tier S».",
+      "props": [
+        "elemento",
+        "id",
+        "segundos"
+      ],
+      "limits": {
+        "required": [
+          "elemento",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.acceso_movil",
+      "kind": "mcp_tool",
+      "purpose": "Configura el acceso por LAN y devuelve el enlace, con opción de rotar su clave.",
+      "props": [
+        "activar",
+        "confirmar",
+        "nueva_clave"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.activar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Activa un tema guardado inmediatamente en las capas del directo.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.anadir_elementos",
+      "kind": "mcp_tool",
+      "purpose": "Añade elementos a una tier list (texto o {label, image} con una imagen de media/).",
+      "props": [
+        "elementos",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "elementos",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.anadir_participante",
+      "kind": "mcp_tool",
+      "purpose": "Añade a alguien al sorteo a mano.",
+      "props": [
+        "miembro",
+        "usuario"
+      ],
+      "limits": {
+        "required": [
+          "usuario"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.anadir_pregunta",
+      "kind": "mcp_tool",
+      "purpose": "Añade una pregunta a la cola a mano.",
+      "props": [
+        "texto",
+        "usuario"
+      ],
+      "limits": {
+        "required": [
+          "texto"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.anunciar_chat",
+      "kind": "mcp_tool",
+      "purpose": "Publica un anuncio destacado en tu chat de Twitch.",
+      "props": [
+        "color",
+        "confirmar",
+        "texto"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "texto"
+        ],
+        "enums": {
+          "color": [
+            "primary",
+            "blue",
+            "green",
+            "orange",
+            "purple"
+          ]
+        },
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_archivo",
+      "kind": "mcp_tool",
+      "purpose": "Borra un archivo de media/.",
+      "props": [
+        "confirmar",
+        "nombre"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "nombre"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_atajo",
+      "kind": "mcp_tool",
+      "purpose": "Borra un atajo personalizado.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_barra",
+      "kind": "mcp_tool",
+      "purpose": "Borra una barra de un objetivo (la caja conserva las demás).",
+      "props": [
+        "barra",
+        "confirmar",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "barra",
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_comando",
+      "kind": "mcp_tool",
+      "purpose": "Borra un comando.",
+      "props": [
+        "confirmar",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Borra una entrevista guardada.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.borrar_guion",
+      "kind": "mcp_tool",
+      "purpose": "Borra un guion del teleprompter.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_mensaje",
+      "kind": "mcp_tool",
+      "purpose": "Borra un mensaje programado.",
+      "props": [
+        "confirmar",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_nota_cronologia",
+      "kind": "mcp_tool",
+      "purpose": "Borra una nota de la cronología (las alertas no se borran).",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_objetivo",
+      "kind": "mcp_tool",
+      "purpose": "Borra un objetivo (caja con todas sus barras).",
+      "props": [
+        "confirmar",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_overlay",
+      "kind": "mcp_tool",
+      "purpose": "Borra un overlay propio: desaparece de «Fuentes del programa de emisión» y las capas abiertas dejan de cargar.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.borrar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Borra un tema inactivo; el activo no se puede borrar.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.borrar_tierlist",
+      "kind": "mcp_tool",
+      "purpose": "Borra una tier list.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_valor",
+      "kind": "mcp_tool",
+      "purpose": "Borra un valor de la configuración por ruta (en listas, elimina ese elemento).",
+      "props": [
+        "confirmar",
+        "ruta",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "ruta"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.borrar_variacion",
+      "kind": "mcp_tool",
+      "purpose": "Borra una variación.",
+      "props": [
+        "confirmar",
+        "tema",
+        "tipo",
+        "variacion"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "tipo",
+          "variacion"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        },
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cambiar_config",
+      "kind": "mcp_tool",
+      "purpose": "Cambia la configuración fusionando un objeto parcial (las listas se sustituyen enteras).",
+      "props": [
+        "cambios",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cambiar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el tema de todo lo que sale en pantalla (solo los campos que pases).",
+      "props": [
+        "cambios",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cancelar_votacion",
+      "kind": "mcp_tool",
+      "purpose": "Cancela la votación sin colocar nada.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cerrar_sorteo",
+      "kind": "mcp_tool",
+      "purpose": "Cierra la inscripción del sorteo.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cerrar_votacion",
+      "kind": "mcp_tool",
+      "purpose": "Cierra la votación y coloca el elemento en el tier ganador (o solo la cierra).",
+      "props": [
+        "aplicar"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.colocar_elemento",
+      "kind": "mcp_tool",
+      "purpose": "Coloca un elemento en un tier (vacío = sin colocar).",
+      "props": [
+        "elemento",
+        "id",
+        "tier"
+      ],
+      "limits": {
+        "required": [
+          "elemento",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.configurar_espectadores",
+      "kind": "mcp_tool",
+      "purpose": "Ajustes de la alerta de récord de espectadores.",
+      "props": [
+        "cambios"
+      ],
+      "limits": {
+        "required": [
+          "cambios"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.configurar_interactivos",
+      "kind": "mcp_tool",
+      "purpose": "Configura la cola de preguntas, las tier lists y el sorteo.",
+      "props": [
+        "cambios",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.configurar_teleprompter",
+      "kind": "mcp_tool",
+      "purpose": "Ajusta velocidad, tamaño, espejo, línea de lectura, pausas en notas y cuenta atrás.",
+      "props": [
+        "cambios"
+      ],
+      "limits": {
+        "required": [
+          "cambios"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.controlar_teleprompter",
+      "kind": "mcp_tool",
+      "purpose": "Reproduce, pausa, salta a un bloque o palabra y ajusta la velocidad de lectura del teleprompter.",
+      "props": [
+        "accion",
+        "arg"
+      ],
+      "limits": {
+        "required": [
+          "accion"
+        ],
+        "enums": {
+          "accion": [
+            "play",
+            "pause",
+            "toggle",
+            "reset",
+            "next",
+            "prev",
+            "block",
+            "seek",
+            "faster",
+            "slower"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_atajo",
+      "kind": "mcp_tool",
+      "purpose": "Crea un atajo personalizado: un botón que lanza varios pasos seguidos.",
+      "props": [
+        "color",
+        "nombre",
+        "pasos"
+      ],
+      "limits": {
+        "required": [
+          "nombre",
+          "pasos"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_barra",
+      "kind": "mcp_tool",
+      "purpose": "Añade una barra a un objetivo (caja).",
+      "props": [
+        "id",
+        "meta",
+        "metrica",
+        "plataforma",
+        "tema",
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "meta",
+          "metrica",
+          "plataforma"
+        ],
+        "enums": {
+          "metrica": [
+            "follows",
+            "subs",
+            "bits",
+            "raids",
+            "subscribers",
+            "superchats",
+            "members",
+            "events"
+          ],
+          "plataforma": [
+            "twitch",
+            "youtube"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_comando",
+      "kind": "mcp_tool",
+      "purpose": "Crea un comando de chat.",
+      "props": [
+        "comando",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "comando"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Crea una entrevista con título e invitado y, si quieres, sus rondas.",
+      "props": [
+        "id",
+        "invitado",
+        "rondas",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "invitado",
+          "titulo"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.crear_guion",
+      "kind": "mcp_tool",
+      "purpose": "Crea un guion de teleprompter y lo deja activo.",
+      "props": [
+        "bloques",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "titulo"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_marca",
+      "kind": "mcp_tool",
+      "purpose": "Marca el momento actual para un short: queda en la cronología con su minuto y, si estás emitiendo, también como marcador en Twitch.",
+      "props": [
+        "nombre"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_mensaje",
+      "kind": "mcp_tool",
+      "purpose": "Crea un mensaje programado.",
+      "props": [
+        "mensaje",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "mensaje"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_objetivo",
+      "kind": "mcp_tool",
+      "purpose": "Crea un objetivo (caja con una barra).",
+      "props": [
+        "id",
+        "meta",
+        "metrica",
+        "plataforma",
+        "tema",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "meta",
+          "metrica",
+          "titulo"
+        ],
+        "enums": {
+          "metrica": [
+            "follows",
+            "subs",
+            "bits",
+            "raids",
+            "subscribers",
+            "superchats",
+            "members",
+            "events"
+          ],
+          "plataforma": [
+            "twitch",
+            "youtube"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_overlay",
+      "kind": "mcp_tool",
+      "purpose": "Crea un overlay propio: una página HTML/CSS/JS que se añade como fuente de navegador en el programa de emisión.",
+      "props": [
+        "alto",
+        "ancho",
+        "campos",
+        "css",
+        "html",
+        "js",
+        "nombre",
+        "permisos",
+        "transparente",
+        "valores"
+      ],
+      "limits": {
+        "required": [
+          "nombre"
+        ]
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.crear_tema",
+      "kind": "mcp_tool",
+      "purpose": "Crea un tema inactivo desde Color de cada plataforma o como copia completa de otro; el avatar es opcional.",
+      "props": [
+        "color",
+        "desde",
+        "imagen",
+        "nombre"
+      ],
+      "limits": {
+        "required": [
+          "nombre"
+        ]
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.crear_tierlist",
+      "kind": "mcp_tool",
+      "purpose": "Crea una tier list.",
+      "props": [
+        "elementos",
+        "tiers",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "titulo"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.crear_variacion",
+      "kind": "mcp_tool",
+      "purpose": "Crea una variación de una alerta: otra versión que sale cuando se cumplen sus condiciones (la primera que encaja gana).",
+      "props": [
+        "cambios",
+        "condiciones",
+        "nombre",
+        "tema",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.cronologia",
+      "kind": "mcp_tool",
+      "purpose": "Lee la cronología de alertas, notas y marcas del directo actual.",
+      "props": [
+        "tipos"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.css_global",
+      "kind": "mcp_tool",
+      "purpose": "Lee o cambia el CSS común a TODAS las alertas (se aplica antes que el CSS de cada alerta).",
+      "props": [
+        "css",
+        "tema"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.css_overlay_tema",
+      "kind": "mcp_tool",
+      "purpose": "Lee o sustituye el CSS adicional de un overlay propio para el tema, sin cambiar su código ni permisos.",
+      "props": [
+        "css",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.decir",
+      "kind": "mcp_tool",
+      "purpose": "Lee un texto en voz alta en el overlay.",
+      "props": [
+        "texto",
+        "tono",
+        "velocidad",
+        "voz"
+      ],
+      "limits": {
+        "required": [
+          "texto"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.duplicar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Crea un tema como copia completa de otro, sin copiar su avatar.",
+      "props": [
+        "id",
+        "nombre"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.editar_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Edita la configuración de una alerta (diseño, medios, texto, sonido o acciones).",
+      "props": [
+        "cambios",
+        "tema",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_atajo",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el nombre, el color o los pasos de un atajo.",
+      "props": [
+        "color",
+        "id",
+        "nombre",
+        "pasos"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_barra",
+      "kind": "mcp_tool",
+      "purpose": "Edita una barra de un objetivo (plataforma, métrica, meta, visible).",
+      "props": [
+        "barra",
+        "id",
+        "meta",
+        "metrica",
+        "plataforma",
+        "tema",
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "barra",
+          "id"
+        ],
+        "enums": {
+          "metrica": [
+            "follows",
+            "subs",
+            "bits",
+            "raids",
+            "subscribers",
+            "superchats",
+            "members",
+            "events"
+          ],
+          "plataforma": [
+            "twitch",
+            "youtube"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_comando",
+      "kind": "mcp_tool",
+      "purpose": "Edita un comando (por id o disparador).",
+      "props": [
+        "cambios",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_elemento",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el nombre o la imagen de un elemento.",
+      "props": [
+        "elemento",
+        "id",
+        "imagen",
+        "nombre"
+      ],
+      "limits": {
+        "required": [
+          "elemento",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Sustituye campos de una entrevista: title, guest y/o rounds (las rondas se envían completas).",
+      "props": [
+        "cambios",
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.editar_guion",
+      "kind": "mcp_tool",
+      "purpose": "Sustituye el título y/o los bloques de un guion (los bloques se envían completos).",
+      "props": [
+        "bloques",
+        "id",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_mensaje",
+      "kind": "mcp_tool",
+      "purpose": "Edita un mensaje programado (por id o nombre).",
+      "props": [
+        "cambios",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_nota_cronologia",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el nombre o el texto de una nota de la cronología (por ejemplo ponerle nombre a una marca de short).",
+      "props": [
+        "hecho",
+        "id",
+        "nombre",
+        "texto"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_objetivo",
+      "kind": "mcp_tool",
+      "purpose": "Edita un objetivo (caja: título, visible, showMetric, css).",
+      "props": [
+        "css",
+        "id",
+        "showMetric",
+        "tema",
+        "titulo",
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_overlay",
+      "kind": "mcp_tool",
+      "purpose": "Cambia lo que pases de un overlay (actualización parcial: lo que no mandes se queda como está).",
+      "props": [
+        "alto",
+        "ancho",
+        "campos",
+        "css",
+        "html",
+        "id",
+        "js",
+        "nombre",
+        "permisos",
+        "transparente",
+        "valores"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.editar_tierlist",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el título o los tiers ([{id?, label, color}], en orden de mejor a peor).",
+      "props": [
+        "id",
+        "tiers",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_variacion",
+      "kind": "mcp_tool",
+      "purpose": "Edita una variación (por id o nombre).",
+      "props": [
+        "activa",
+        "cambios",
+        "condiciones",
+        "nombre",
+        "tema",
+        "tipo",
+        "variacion"
+      ],
+      "limits": {
+        "required": [
+          "tipo",
+          "variacion"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.editar_variante_chat",
+      "kind": "mcp_tool",
+      "purpose": "Cambia los ajustes visuales y filtros de una variante de chat sin cambiar su id.",
+      "props": [
+        "cambios",
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "id"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.editar_widget",
+      "kind": "mcp_tool",
+      "purpose": "Edita un widget.",
+      "props": [
+        "cambios",
+        "tema",
+        "widget"
+      ],
+      "limits": {
+        "required": [
+          "cambios",
+          "widget"
+        ],
+        "enums": {
+          "widget": [
+            "chat",
+            "latest",
+            "ticker",
+            "credits",
+            "viewers",
+            "thanks",
+            "rotator",
+            "socials",
+            "interview"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ejecutar_acciones",
+      "kind": "mcp_tool",
+      "purpose": "Ejecuta ahora una lista de acciones (las mismas que puede llevar una alerta).",
+      "props": [
+        "acciones",
+        "confirmar",
+        "datos"
+      ],
+      "limits": {
+        "required": [
+          "acciones",
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.elegir_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Deja activa una entrevista y, con item, un ítem concreto.",
+      "props": [
+        "id",
+        "item"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.elegir_guion",
+      "kind": "mcp_tool",
+      "purpose": "Deja activo otro guion (vuelve al principio).",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_anterior",
+      "kind": "mcp_tool",
+      "purpose": "Vuelve al ítem aprobado anterior de la entrevista activa.",
+      "props": [],
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_estado",
+      "kind": "mcp_tool",
+      "purpose": "Consulta avance, ítems aprobados, pregunta actual y siguiente y notas privadas de la entrevista en directo.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_ir",
+      "kind": "mcp_tool",
+      "purpose": "Muestra un ítem concreto de la entrevista activa.",
+      "props": [
+        "item"
+      ],
+      "limits": {
+        "required": [
+          "item"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_media",
+      "kind": "mcp_tool",
+      "purpose": "Muestra u oculta la media del ítem en pantalla; oculta, el widget enseña solo la pregunta.",
+      "props": [
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "visible"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_ocultar",
+      "kind": "mcp_tool",
+      "purpose": "Quita el ítem del widget (queda vacío) sin desactivar la entrevista.",
+      "props": [],
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.entrevista_siguiente",
+      "kind": "mcp_tool",
+      "purpose": "Pasa al siguiente ítem aprobado de la entrevista activa (sin nada en pantalla empieza por el primero) y lo muestra en el widget.",
+      "props": [],
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.enviar_mensaje_ahora",
+      "kind": "mcp_tool",
+      "purpose": "Publica ya un mensaje programado (y reinicia su cuenta atrás).",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.escribir_chat",
+      "kind": "mcp_tool",
+      "purpose": "Escribe un mensaje en tu chat con tu cuenta: Twitch, YouTube (hace falta conectar la cuenta de YouTube y estar escuchando su chat) o los dos.",
+      "props": [
+        "confirmar",
+        "plataforma",
+        "texto"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "texto"
+        ],
+        "enums": {
+          "plataforma": [
+            "twitch",
+            "youtube",
+            "both"
+          ]
+        },
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.estado",
+      "kind": "mcp_tool",
+      "purpose": "Consulta conexiones, pausa, directo, capas, recuperación de alertas retenidas y estado del envío de métricas.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.estado_espectadores",
+      "kind": "mcp_tool",
+      "purpose": "Espectadores a la vez ahora, pico del directo y récord histórico de Twitch y YouTube, con los ajustes anti-spam de la alerta de récord.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.estado_interactivos",
+      "kind": "mcp_tool",
+      "purpose": "Estado de la cola de preguntas, las tier lists (con la votación abierta) y el sorteo, y su configuración.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.estado_sorteo",
+      "kind": "mcp_tool",
+      "purpose": "Participantes, ganadores e historial del sorteo.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.estado_teleprompter",
+      "kind": "mcp_tool",
+      "purpose": "Guion activo, bloques, posición, velocidad y ajustes del teleprompter, y la lista de guiones.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.eventos_directo",
+      "kind": "mcp_tool",
+      "purpose": "Eventos del directo actual.",
+      "props": [
+        "limite"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.exportar_configuracion",
+      "kind": "mcp_tool",
+      "purpose": "Exporta toda la configuración en JSON v1 sin credenciales; los medios se indican solo por ruta.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.exportar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Exporta un tema guardado y sus medios a un ZIP nuevo en la ruta indicada; nunca sobrescribe un archivo.",
+      "props": [
+        "id",
+        "ruta"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "ruta"
+        ]
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.fijar_barra",
+      "kind": "mcp_tool",
+      "purpose": "Fija el valor actual de una barra concreta de un objetivo.",
+      "props": [
+        "barra",
+        "id",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "barra",
+          "id",
+          "valor"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.fijar_objetivo",
+      "kind": "mcp_tool",
+      "purpose": "Fija el valor actual de un objetivo.",
+      "props": [
+        "barra",
+        "id",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "valor"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.fijar_record_espectadores",
+      "kind": "mcp_tool",
+      "purpose": "Cambia a mano el récord guardado de una plataforma (0 = empezar de cero).",
+      "props": [
+        "plataforma",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "plataforma",
+          "valor"
+        ],
+        "enums": {
+          "plataforma": [
+            "twitch",
+            "youtube"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.fijar_valor",
+      "kind": "mcp_tool",
+      "purpose": "Fija un valor por ruta con puntos.",
+      "props": [
+        "ruta",
+        "tema",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "ruta",
+          "valor"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.fuentes_meld",
+      "kind": "mcp_tool",
+      "purpose": "URL y tamaño de cada fuente de navegador para añadir en el programa de emisión (alertas, chat, objetivos, preguntas…), y las vistas de dock, prompter y teleprompter.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.historial_alertas",
+      "kind": "mcp_tool",
+      "purpose": "Últimas alertas reales que han salido.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.importar_archivo",
+      "kind": "mcp_tool",
+      "purpose": "Copia un archivo de media de tu PC a la carpeta media/ para usarlo en alertas.",
+      "props": [
+        "confirmar",
+        "nombre",
+        "ruta"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "ruta"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.importar_configuracion",
+      "kind": "mcp_tool",
+      "purpose": "Previsualiza una copia v1 y, con confirmación, la aplica tras guardar una copia privada.",
+      "props": [
+        "archivo",
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "archivo"
+        ],
+        "previewByDefault": true,
+        "confirmation": "required-to-apply"
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.importar_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Importa un paquete de entrevista completo (JSON con version: 1, ver docs/entrevista-formato.md).",
+      "props": [
+        "paquete"
+      ],
+      "limits": {
+        "required": [
+          "paquete"
+        ]
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.importar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Sustituye el tema entero por uno exportado (JSON del tema); lo que falte vuelve al de serie.",
+      "props": [
+        "aspecto",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "tema"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.importar_tema_guardado",
+      "kind": "mcp_tool",
+      "purpose": "Previsualiza un ZIP de tema y, con confirmación, lo importa como tema inactivo.",
+      "props": [
+        "confirmar",
+        "nombre",
+        "ruta"
+      ],
+      "limits": {
+        "required": [
+          "ruta"
+        ],
+        "previewByDefault": true,
+        "confirmation": "required-to-apply"
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.lanzar_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Lanza ahora una alerta libre con el diseño que quieras (por ejemplo un aviso propio en pantalla).",
+      "props": [
+        "diseño",
+        "sub",
+        "text",
+        "title"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.lanzar_atajo",
+      "kind": "mcp_tool",
+      "purpose": "Ejecuta un atajo personalizado ahora.",
+      "props": [
+        "confirmar",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.lanzar_creditos",
+      "kind": "mcp_tool",
+      "purpose": "Lanza los créditos finales en su widget.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.leer_chat",
+      "kind": "mcp_tool",
+      "purpose": "Últimos mensajes del chat (Twitch y YouTube), ya filtrados.",
+      "props": [
+        "limite"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_alertas",
+      "kind": "mcp_tool",
+      "purpose": "Lista las alertas con su estado, diseño, recurso y variaciones.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_archivos",
+      "kind": "mcp_tool",
+      "purpose": "Vídeos, imágenes y sonidos disponibles para las alertas (carpeta media/).",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_atajos",
+      "kind": "mcp_tool",
+      "purpose": "Atajos personalizados (botones para Stream Deck, el dock y el panel) y acciones disponibles.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_comandos",
+      "kind": "mcp_tool",
+      "purpose": "Lista los comandos de chat, con alerta o solo chat.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_directos",
+      "kind": "mcp_tool",
+      "purpose": "Lista el directo actual y los archivados con identificadores de plataforma y métricas resumidas.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_entrevistas",
+      "kind": "mcp_tool",
+      "purpose": "Entrevistas guardadas (id, título, invitado, rondas, ítems y cuántos aprobados) y cuál está activa, con su ítem activo si lo hay.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.listar_mensajes",
+      "kind": "mcp_tool",
+      "purpose": "Mensajes programados: se publican en el chat cada X minutos.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_overlays",
+      "kind": "mcp_tool",
+      "purpose": "Lista los overlays propios con tamaño, URL y permisos solicitados y aprobados.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.listar_preguntas",
+      "kind": "mcp_tool",
+      "purpose": "Cola de preguntas del chat (pendientes, en pantalla, respondidas y descartadas).",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_temas",
+      "kind": "mcp_tool",
+      "purpose": "Lista los temas guardados e indica cuál está activo.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.marcar_agradecido",
+      "kind": "mcp_tool",
+      "purpose": "Marca una alerta de la cronología como agradecida (o la desmarca).",
+      "props": [
+        "id",
+        "valor"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.marcar_pregunta",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el estado de una pregunta.",
+      "props": [
+        "estado",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "estado",
+          "id"
+        ],
+        "enums": {
+          "estado": [
+            "pending",
+            "answered",
+            "discarded"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_audio",
+      "kind": "mcp_tool",
+      "purpose": "Silencia o fija el volumen de una pista de audio del programa de emisión.",
+      "props": [
+        "accion",
+        "ganancia",
+        "pista"
+      ],
+      "limits": {
+        "required": [
+          "pista"
+        ],
+        "enums": {
+          "accion": [
+            "mute",
+            "gain"
+          ]
+        },
+        "aliasOf": "mcp_tool.programa_audio"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_capa",
+      "kind": "mcp_tool",
+      "purpose": "Muestra, oculta o alterna una capa.",
+      "props": [
+        "capa",
+        "escena",
+        "segundos",
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "capa"
+        ],
+        "aliasOf": "mcp_tool.programa_capa"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_comando",
+      "kind": "mcp_tool",
+      "purpose": "Lanza un comando de Meld.",
+      "props": [
+        "comando",
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "comando"
+        ],
+        "enums": {
+          "comando": [
+            "meld.screenshot",
+            "meld.screenshot.vertical",
+            "meld.startStreamingAction",
+            "meld.stopStreamingAction",
+            "meld.toggleStreamingAction",
+            "meld.startRecordingAction",
+            "meld.stopRecordingAction",
+            "meld.toggleRecordingAction",
+            "meld.toggleVirtualCameraAction",
+            "meld.recordClip",
+            "meld.replay.show",
+            "meld.replay.dismiss"
+          ]
+        },
+        "confirmation": "conditional",
+        "aliasOf": "mcp_tool.programa_comando"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_conectar",
+      "kind": "mcp_tool",
+      "purpose": "Conecta con el programa de emisión.",
+      "props": [
+        "url"
+      ],
+      "limits": {
+        "aliasOf": "mcp_tool.programa_conectar"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_desconectar",
+      "kind": "mcp_tool",
+      "purpose": "Desconecta del programa de emisión.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required",
+        "aliasOf": "mcp_tool.programa_desconectar"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_efecto",
+      "kind": "mcp_tool",
+      "purpose": "Activa o desactiva un efecto de una capa.",
+      "props": [
+        "capa",
+        "efecto",
+        "escena"
+      ],
+      "limits": {
+        "required": [
+          "capa",
+          "efecto"
+        ],
+        "aliasOf": "mcp_tool.programa_efecto"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_escena",
+      "kind": "mcp_tool",
+      "purpose": "Cambia a una escena (por nombre o id).",
+      "props": [
+        "escena"
+      ],
+      "limits": {
+        "required": [
+          "escena"
+        ],
+        "aliasOf": "mcp_tool.programa_escena"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_estado",
+      "kind": "mcp_tool",
+      "purpose": "Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio.",
+      "props": [],
+      "limits": {
+        "readOnly": true,
+        "aliasOf": "mcp_tool.programa_estado"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_evento",
+      "kind": "mcp_tool",
+      "purpose": "Dispara un evento de los widgets de Meld (confeti, ruleta, contador, cronómetros…).",
+      "props": [
+        "cantidad",
+        "evento"
+      ],
+      "limits": {
+        "required": [
+          "evento"
+        ],
+        "enums": {
+          "evento": [
+            "CONFETTIFALL_TRIGGER",
+            "CONFETTIPOP_TRIGGER",
+            "WHEELSPIN_SPIN",
+            "COUNTER_INCREMENT",
+            "COUNTER_DECREMENT",
+            "STOPWATCH_RESET",
+            "STOPWATCH_PAUSE",
+            "STOPWATCH_RESUME",
+            "COUNTDOWN_RESET",
+            "COUNTDOWN_PAUSE",
+            "COUNTDOWN_RESUME",
+            "SUBATHONTIMER_RESET",
+            "SUBATHONTIMER_PAUSE",
+            "SUBATHONTIMER_RESUME",
+            "SUBATHONTIMER_ADDTIME"
+          ]
+        },
+        "aliasOf": "mcp_tool.programa_evento"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_llamar",
+      "kind": "mcp_tool",
+      "purpose": "Llama a cualquier método de la API de Meld (para lo que no tenga herramienta propia).",
+      "props": [
+        "args",
+        "confirmar",
+        "metodo"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "metodo"
+        ],
+        "confirmation": "required",
+        "aliasOf": "mcp_tool.programa_llamar"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_media",
+      "kind": "mcp_tool",
+      "purpose": "Controla una capa de vídeo del programa de emisión.",
+      "props": [
+        "accion",
+        "capa",
+        "segundos"
+      ],
+      "limits": {
+        "required": [
+          "accion",
+          "capa"
+        ],
+        "enums": {
+          "accion": [
+            "play",
+            "pause",
+            "seekTo"
+          ]
+        },
+        "aliasOf": "mcp_tool.programa_media"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.meld_propiedad",
+      "kind": "mcp_tool",
+      "purpose": "Cambia una propiedad de un objeto de Meld (API v2: x, y, width, height, rotation, visible, name…).",
+      "props": [
+        "id",
+        "propiedad",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "propiedad",
+          "valor"
+        ],
+        "aliasOf": "mcp_tool.programa_propiedad"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.metricas_directo",
+      "kind": "mcp_tool",
+      "purpose": "Devuelve métricas finales v1 por plataforma de una sesión automática terminada; sin id, elige la última.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.13.0"
+    },
+    {
+      "id": "mcp_tool.mostrar_pregunta",
+      "kind": "mcp_tool",
+      "purpose": "Pone en pantalla una pregunta (o la siguiente pendiente si no se indica).",
+      "props": [
+        "id"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.mostrar_tierlist",
+      "kind": "mcp_tool",
+      "purpose": "Elige qué tier list se ve en el widget (vacío = ocultar).",
+      "props": [
+        "id"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.mover_pregunta",
+      "kind": "mcp_tool",
+      "purpose": "Sube o baja una pregunta en la cola.",
+      "props": [
+        "direccion",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "direccion",
+          "id"
+        ],
+        "enums": {
+          "direccion": [
+            "arriba",
+            "abajo"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.nota_cronologia",
+      "kind": "mcp_tool",
+      "purpose": "Añade una nota a la cronología (por ejemplo, guardar un mensaje del chat).",
+      "props": [
+        "nombre",
+        "plataforma",
+        "texto",
+        "tipo",
+        "usuario"
+      ],
+      "limits": {
+        "enums": {
+          "plataforma": [
+            "twitch",
+            "youtube",
+            "manual"
+          ],
+          "tipo": [
+            "saved",
+            "highlight",
+            "marker",
+            "question",
+            "winner"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.nuevo_directo",
+      "kind": "mcp_tool",
+      "purpose": "Cierra el directo actual (lo archiva) y empieza uno nuevo: las métricas por directo y los créditos vuelven a cero; los totales de canal no se reinician.",
+      "props": [
+        "titulo"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ocultar_pregunta",
+      "kind": "mcp_tool",
+      "purpose": "Quita de pantalla la pregunta actual.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ordenar_variaciones",
+      "kind": "mcp_tool",
+      "purpose": "Cambia la prioridad de las variaciones (la primera que encaja es la que sale).",
+      "props": [
+        "ids",
+        "tema",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "ids",
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.parar_creditos",
+      "kind": "mcp_tool",
+      "purpose": "Para los créditos.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.parar_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Para la entrevista activa y vacía el widget sin borrar la entrevista ni sus datos; no cambia nada si no hay una activa.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.18.1"
+    },
+    {
+      "id": "mcp_tool.pausar_alertas",
+      "kind": "mcp_tool",
+      "purpose": "Pausa las alertas y los mensajes programados; el chat escrito a mano sigue activo.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.probar_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Lanza una alerta de prueba (no se guarda en el directo).",
+      "props": [
+        "comando",
+        "datos",
+        "destino",
+        "tipo",
+        "variacion"
+      ],
+      "limits": {
+        "enums": {
+          "destino": [
+            "directo",
+            "vista_previa"
+          ],
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.probar_overlay",
+      "kind": "mcp_tool",
+      "purpose": "Envía un evento sintético a un único overlay abierto, también en vista previa.",
+      "props": [
+        "datos",
+        "evento",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "evento",
+          "id"
+        ],
+        "enums": {
+          "evento": [
+            "alert",
+            "chat",
+            "viewers",
+            "widgets"
+          ]
+        }
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.programa_audio",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Silencia o fija el volumen de una pista de audio del programa de emisión.",
+      "props": [
+        "accion",
+        "ganancia",
+        "pista"
+      ],
+      "limits": {
+        "required": [
+          "pista"
+        ],
+        "enums": {
+          "accion": [
+            "mute",
+            "gain"
+          ]
+        }
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_capa",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Muestra, oculta o alterna una capa.",
+      "props": [
+        "capa",
+        "escena",
+        "segundos",
+        "visible"
+      ],
+      "limits": {
+        "required": [
+          "capa"
+        ]
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_comando",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Lanza un comando del programa de emisión.",
+      "props": [
+        "comando",
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "comando"
+        ],
+        "enums": {
+          "comando": [
+            "meld.screenshot",
+            "meld.screenshot.vertical",
+            "meld.startStreamingAction",
+            "meld.stopStreamingAction",
+            "meld.toggleStreamingAction",
+            "meld.startRecordingAction",
+            "meld.stopRecordingAction",
+            "meld.toggleRecordingAction",
+            "meld.toggleVirtualCameraAction",
+            "meld.recordClip",
+            "meld.replay.show",
+            "meld.replay.dismiss"
+          ]
+        },
+        "confirmation": "conditional"
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_conectar",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Conecta con el programa de emisión.",
+      "props": [
+        "url"
+      ],
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_desconectar",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Desconecta del programa de emisión.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_efecto",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Activa o desactiva un efecto de una capa.",
+      "props": [
+        "capa",
+        "efecto",
+        "escena"
+      ],
+      "limits": {
+        "required": [
+          "capa",
+          "efecto"
+        ]
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_escena",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Cambia a una escena (por nombre o id).",
+      "props": [
+        "escena"
+      ],
+      "limits": {
+        "required": [
+          "escena"
+        ]
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_estado",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio.",
+      "props": [],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_evento",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Dispara un evento de los widgets del programa de emisión (confeti, ruleta, contador, cronómetros…).",
+      "props": [
+        "cantidad",
+        "evento"
+      ],
+      "limits": {
+        "required": [
+          "evento"
+        ],
+        "enums": {
+          "evento": [
+            "CONFETTIFALL_TRIGGER",
+            "CONFETTIPOP_TRIGGER",
+            "WHEELSPIN_SPIN",
+            "COUNTER_INCREMENT",
+            "COUNTER_DECREMENT",
+            "STOPWATCH_RESET",
+            "STOPWATCH_PAUSE",
+            "STOPWATCH_RESUME",
+            "COUNTDOWN_RESET",
+            "COUNTDOWN_PAUSE",
+            "COUNTDOWN_RESUME",
+            "SUBATHONTIMER_RESET",
+            "SUBATHONTIMER_PAUSE",
+            "SUBATHONTIMER_RESUME",
+            "SUBATHONTIMER_ADDTIME"
+          ]
+        }
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_llamar",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Llama a cualquier método de la API del programa de emisión (para lo que no tenga herramienta propia).",
+      "props": [
+        "args",
+        "confirmar",
+        "metodo"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "metodo"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_media",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Controla una capa de vídeo del programa de emisión.",
+      "props": [
+        "accion",
+        "capa",
+        "segundos"
+      ],
+      "limits": {
+        "required": [
+          "accion",
+          "capa"
+        ],
+        "enums": {
+          "accion": [
+            "play",
+            "pause",
+            "seekTo"
+          ]
+        }
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.programa_propiedad",
+      "kind": "mcp_tool",
+      "purpose": "Control del programa de emisión: Cambia una propiedad de un objeto del programa de emisión (API v2: x, y, width, height, rotation, visible, name…).",
+      "props": [
+        "id",
+        "propiedad",
+        "valor"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "propiedad",
+          "valor"
+        ]
+      },
+      "since": "0.16.0"
+    },
+    {
+      "id": "mcp_tool.prompter_pestana",
+      "kind": "mcp_tool",
+      "purpose": "Cambia la vista del prompter entre Eventos, Preguntas y Entrevista.",
+      "props": [
+        "pestana"
+      ],
+      "limits": {
+        "required": [
+          "pestana"
+        ],
+        "enums": {
+          "pestana": [
+            "cronologia",
+            "preguntas",
+            "entrevista"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.quitar_elemento",
+      "kind": "mcp_tool",
+      "purpose": "Quita un elemento de una tier list.",
+      "props": [
+        "confirmar",
+        "elemento",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "elemento",
+          "id"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.quitar_participante",
+      "kind": "mcp_tool",
+      "purpose": "Quita a alguien del sorteo.",
+      "props": [
+        "confirmar",
+        "usuario"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "usuario"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.reanudar_alertas",
+      "kind": "mcp_tool",
+      "purpose": "Reanuda las alertas, los comandos y los timers, con opción de descartar la cola en pausa.",
+      "props": [
+        "confirmar",
+        "descartar"
+      ],
+      "limits": {
+        "confirmation": "conditional"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.reiniciar_sorteo",
+      "kind": "mcp_tool",
+      "purpose": "Vacía participantes y ganadores.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.reiniciar_tierlist",
+      "kind": "mcp_tool",
+      "purpose": "Deja todos los elementos sin colocar.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.renombrar_directo",
+      "kind": "mcp_tool",
+      "purpose": "Pone título a un directo: el actual o, con id, uno anterior archivado (ids en listar_directos).",
+      "props": [
+        "id",
+        "titulo"
+      ],
+      "limits": {
+        "required": [
+          "titulo"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.renombrar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Cambia el nombre y opcionalmente el avatar de un tema guardado.",
+      "props": [
+        "color",
+        "id",
+        "imagen",
+        "nombre"
+      ],
+      "limits": {
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.repetir_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Repite una alerta del historial.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.restaurar_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Devuelve una alerta a sus valores por defecto (borra sus variaciones).",
+      "props": [
+        "confirmar",
+        "tema",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "confirmar",
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        },
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.restaurar_tema",
+      "kind": "mcp_tool",
+      "purpose": "Restaura el aspecto de serie (Color de cada plataforma) del tema activo.",
+      "props": [
+        "tema"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.resumen_directo",
+      "kind": "mcp_tool",
+      "purpose": "Resumen de un directo: totales, a quién dar las gracias y cronología con el minuto de cada evento.",
+      "props": [
+        "formato",
+        "id"
+      ],
+      "limits": {
+        "enums": {
+          "formato": [
+            "markdown",
+            "json"
+          ]
+        },
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.saltar_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Quita la alerta que se está viendo.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.simular_chat",
+      "kind": "mcp_tool",
+      "purpose": "Simula un mensaje de chat (útil para probar comandos y el widget de chat); no cuenta en las métricas.",
+      "props": [
+        "mod",
+        "plataforma",
+        "texto",
+        "usuario"
+      ],
+      "limits": {
+        "required": [
+          "texto"
+        ],
+        "enums": {
+          "plataforma": [
+            "twitch",
+            "youtube"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.simular_evento",
+      "kind": "mcp_tool",
+      "purpose": "Simula un evento real (pasa por filtros y variaciones y SE GUARDA en el directo, cuenta para objetivos y créditos).",
+      "props": [
+        "datos",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        }
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.sortear",
+      "kind": "mcp_tool",
+      "purpose": "Elige un ganador y lo anima en el widget del sorteo; luego lo anuncia en el chat.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.sumar_barra",
+      "kind": "mcp_tool",
+      "purpose": "Suma (o resta) a mano a una barra concreta de un objetivo.",
+      "props": [
+        "barra",
+        "cantidad",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "barra",
+          "cantidad",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.sumar_objetivo",
+      "kind": "mcp_tool",
+      "purpose": "Suma (o resta) a mano a un objetivo.",
+      "props": [
+        "barra",
+        "cantidad",
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "cantidad",
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.tema_de_partida",
+      "kind": "mcp_tool",
+      "purpose": "Compatibilidad: aplica «Color de cada plataforma» al tema activo.",
+      "props": [
+        "id",
+        "tema"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.twitch_conectar",
+      "kind": "mcp_tool",
+      "purpose": "Inicia el login de Twitch: devuelve el código y la web donde introducirlo.",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.twitch_desconectar",
+      "kind": "mcp_tool",
+      "purpose": "Cierra la sesión de Twitch.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.unir_chat",
+      "kind": "mcp_tool",
+      "purpose": "Lee el chat de otro canal de Twitch (vacío = el tuyo).",
+      "props": [
+        "canal"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.vaciar_cola",
+      "kind": "mcp_tool",
+      "purpose": "Quita la alerta actual y vacía la cola del overlay.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.vaciar_preguntas",
+      "kind": "mcp_tool",
+      "purpose": "Quita las respondidas y descartadas (o todas).",
+      "props": [
+        "confirmar",
+        "todas"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ver_alerta",
+      "kind": "mcp_tool",
+      "purpose": "Configuración completa de una alerta, con sus variaciones.",
+      "props": [
+        "tema",
+        "tipo"
+      ],
+      "limits": {
+        "required": [
+          "tipo"
+        ],
+        "enums": {
+          "tipo": [
+            "follow",
+            "sub",
+            "resub",
+            "giftsub",
+            "cheer",
+            "raid",
+            "redemption",
+            "superchat",
+            "supersticker",
+            "member",
+            "milestone",
+            "giftmember",
+            "jewels",
+            "viewers",
+            "ytviewers",
+            "welcome",
+            "streak"
+          ]
+        },
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ver_config",
+      "kind": "mcp_tool",
+      "purpose": "Lee la configuración completa o un valor concreto por ruta con puntos (por ejemplo «alerts.raid.title», «widgets.chat», «filters.blockedWords»).",
+      "props": [
+        "ruta",
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ver_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Una entrevista completa: invitado, rondas e ítems (pregunta, media, fuente, notas privadas del presentador y aprobado).",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ],
+        "readOnly": true
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.ver_overlay",
+      "kind": "mcp_tool",
+      "purpose": "Lee el código, tamaño, URL, ajustes y permisos de un overlay propio.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ],
+        "readOnly": true
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "mcp_tool.ver_tema",
+      "kind": "mcp_tool",
+      "purpose": "Aspecto del tema activo, aspecto de serie por plataforma, fuentes e iconos disponibles.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ver_widgets",
+      "kind": "mcp_tool",
+      "purpose": "Configuración y datos de los widgets (chat y sus variantes, objetivos, últimos, ticker, créditos, espectadores, agradecimientos, mensajes en pantalla, redes sociales y entrevista) y sus URLs.",
+      "props": [
+        "tema"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.vista_previa_chat",
+      "kind": "mcp_tool",
+      "purpose": "Hace que tus fuentes de chat en el programa de emisión (también variantes y huecos de overlays) reproduzcan los mensajes de ejemplo de la vista previa durante unos segundos (120 por defecto, máx.",
+      "props": [
+        "activar",
+        "segundos"
+      ],
+      "limits": {
+        "required": [
+          "activar"
+        ]
+      },
+      "since": "0.20.1"
+    },
+    {
+      "id": "mcp_tool.youtube_conectar_cuenta",
+      "kind": "mcp_tool",
+      "purpose": "Devuelve el enlace para dar permiso a antena a escribir en tu chat de YouTube (ábrelo en el navegador del PC).",
+      "props": [],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.youtube_desconectar_cuenta",
+      "kind": "mcp_tool",
+      "purpose": "Quita el permiso de tu cuenta de YouTube.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.youtube_escuchar",
+      "kind": "mcp_tool",
+      "purpose": "Empieza a leer el chat del directo de YouTube (alertas y chat).",
+      "props": [
+        "video"
+      ],
+      "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.youtube_parar",
+      "kind": "mcp_tool",
+      "purpose": "Deja de leer YouTube.",
+      "props": [
+        "confirmar"
+      ],
+      "limits": {
+        "required": [
+          "confirmar"
+        ],
+        "confirmation": "required"
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "nexo_action.browser",
+      "kind": "nexo_action",
+      "purpose": "Abre el panel de Antena en el navegador predeterminado desde Nexo.",
+      "limits": {
+        "platform": "windows"
+      },
+      "since": "0.17.0"
+    },
+    {
+      "id": "nexo_action.dock",
+      "kind": "nexo_action",
+      "purpose": "Abre o cierra la ventana del dock desde Nexo.",
+      "limits": {
+        "platform": "windows",
+        "toggleSince": "0.23.1"
+      },
+      "since": "0.17.0"
+    },
+    {
+      "id": "nexo_action.open",
+      "kind": "nexo_action",
+      "purpose": "Abre o muestra el panel de Antena desde el menú de Nexo.",
+      "limits": {
+        "platform": "windows"
+      },
+      "since": "0.17.0"
+    },
+    {
+      "id": "nexo_action.prompter",
+      "kind": "nexo_action",
+      "purpose": "Abre o cierra la ventana de prompter desde Nexo.",
+      "limits": {
+        "platform": "windows",
+        "toggleSince": "0.23.1"
+      },
+      "since": "0.17.0"
+    },
+    {
+      "id": "nexo_action.record",
+      "kind": "nexo_action",
+      "purpose": "Inicia o detiene la grabación real y muestra el resultado de la solicitud en Nexo.",
+      "limits": {
+        "platform": "windows",
+        "requiresConnectedProgram": true,
+        "deferredOnLaunch": true
+      },
+      "since": "0.23.0"
+    },
+    {
+      "id": "nexo_action.stream",
+      "kind": "nexo_action",
+      "purpose": "Inicia o detiene la emisión real y muestra el resultado de la solicitud en Nexo.",
+      "limits": {
+        "platform": "windows",
+        "requiresConnectedProgram": true,
+        "deferredOnLaunch": true
+      },
+      "since": "0.23.0"
+    },
+    {
+      "id": "overlay.alerts",
+      "kind": "overlay",
+      "purpose": "Muestra las alertas de directo con variaciones, medios, sonido y voz como fuente de navegador.",
+      "limits": {
+        "routes": [
+          "GET /overlay",
+          "POST /api/overlay/shown"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "overlay.custom",
+      "kind": "overlay",
+      "purpose": "Muestra un overlay propio y entrega datos públicos a su código, aislado del panel y de la API.",
+      "limits": {
+        "routes": [
+          "GET /custom/:id",
+          "GET /custom/:id/frame"
+        ],
+        "sandboxedFrame": true,
+        "opaqueOrigin": true
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "overlay.custom_sdk",
+      "kind": "overlay",
+      "purpose": "Escucha datos en vivo o solicita acciones aprobadas desde un overlay propio.",
+      "props": [
+        "on",
+        "state",
+        "ready",
+        "run"
+      ],
+      "limits": {
+        "routes": [
+          "GET /custom/sdk.js"
+        ],
+        "userApprovedActionsOnly": true
+      },
+      "since": "0.10.0"
+    },
+    {
+      "id": "overlay.settings",
+      "kind": "overlay",
+      "purpose": "Declara campos editables y lee sus valores en vivo desde el overlay propio.",
+      "props": [
+        "fields",
+        "values",
+        "settings"
+      ],
+      "limits": {
+        "routes": [
+          "GET /custom/sdk.js"
+        ],
+        "maxFields": 30,
+        "types": [
+          "text",
+          "number",
+          "toggle",
+          "select",
+          "color",
+          "list",
+          "media"
+        ]
+      },
+      "since": "0.21.0"
+    },
+    {
+      "id": "overlay.widget_slots",
+      "kind": "overlay",
+      "purpose": "Incrusta y anima widgets reales en huecos con nombre dentro de un overlay propio.",
+      "props": [
+        "place",
+        "clear"
+      ],
+      "limits": {
+        "routes": [
+          "GET /custom/sdk.js"
+        ],
+        "maxSlots": 12,
+        "maxUpdatesPerSecond": 20,
+        "arbitraryUrls": false
+      },
+      "since": "0.20.0"
+    },
+    {
+      "id": "panel.dock",
+      "kind": "panel",
+      "purpose": "Ofrece controles estrechos de directo en el panel de chat de Meld o como ventana flotante.",
+      "limits": {
+        "routes": [
+          "GET /dock"
+        ]
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "panel.prompter",
+      "kind": "panel",
+      "purpose": "Muestra la vista del presentador para una pantalla Elgato, con cronología, preguntas y entrevista.",
+      "limits": {
+        "routes": [
+          "GET /prompter"
+        ],
+        "recommendedWidth": 1024,
+        "recommendedHeight": 600
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.chat",
+      "kind": "widget",
+      "purpose": "Muestra el chat de Twitch y YouTube en pantalla; selecciona una variante con su URL.",
+      "props": [
+        "variant"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/chat"
+        ],
+        "recommendedWidth": 600,
+        "recommendedHeight": 900,
+        "platforms": [
+          "twitch",
+          "youtube"
+        ],
+        "maxConfiguredMessages": 200
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.credits",
+      "kind": "widget",
+      "purpose": "Reproduce los créditos del directo como capa de navegador.",
+      "props": [
+        "autoplay",
+        "loop",
+        "transparent",
+        "scale"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/credits"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.giveaway",
+      "kind": "widget",
+      "purpose": "Muestra la inscripción y anima el sorteo de un ganador.",
+      "props": [
+        "winnerSeconds"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/giveaway"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.goal",
+      "kind": "widget",
+      "purpose": "Muestra las barras de una caja de objetivos del canal o del directo.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/goal"
+        ],
+        "recommendedWidth": 1000,
+        "recommendedBaseHeight": 210,
+        "extraHeightPerVisibleBar": 60
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.interview",
+      "kind": "widget",
+      "purpose": "Presenta la pregunta aprobada y sus medios; las notas de quien conduce nunca salen en la capa.",
+      "limits": {
+        "routes": [
+          "GET /widget/interview"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.18.0"
+    },
+    {
+      "id": "widget.latest",
+      "kind": "widget",
+      "purpose": "Muestra los últimos apoyos de cada tipo, aunque pertenezcan a un directo anterior.",
+      "props": [
+        "items",
+        "layout"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/latest"
+        ],
+        "recommendedWidth": 1400,
+        "recommendedHeight": 200
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.question",
+      "kind": "widget",
+      "purpose": "Muestra la pregunta actual y, opcionalmente, cuántas quedan pendientes.",
+      "props": [
+        "nocount"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/question"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.rotator",
+      "kind": "widget",
+      "purpose": "Rota tus propios mensajes en pantalla sin escribir al chat.",
+      "props": [
+        "label",
+        "messages",
+        "intervalSec",
+        "durationSec",
+        "order"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/rotator"
+        ],
+        "recommendedWidth": 1200,
+        "recommendedHeight": 120,
+        "maxMessages": 50,
+        "intervalSec": {
+          "min": 5,
+          "max": 3600
+        },
+        "orders": [
+          "sequential",
+          "random"
+        ]
+      },
+      "since": "0.20.1"
+    },
+    {
+      "id": "widget.socials",
+      "kind": "widget",
+      "purpose": "Muestra una fila ordenada de perfiles con sus iconos y nombres de usuario.",
+      "props": [
+        "label",
+        "items",
+        "css"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/socials"
+        ],
+        "recommendedWidth": 1600,
+        "recommendedHeight": 80,
+        "maxProfiles": 12
+      },
+      "since": "0.21.0"
+    },
+    {
+      "id": "widget.teleprompter",
+      "kind": "widget",
+      "purpose": "Presenta la lectura sincronizada del guion, con notas privadas. No se debe añadir a una escena en emisión.",
+      "props": [
+        "embed"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/teleprompter"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080,
+        "onAir": false
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.thanks",
+      "kind": "widget",
+      "purpose": "Rota seguidores pendientes de agradecimiento y puede mostrar el recuento anónimo de YouTube.",
+      "limits": {
+        "routes": [
+          "GET /widget/thanks"
+        ],
+        "recommendedWidth": 900,
+        "recommendedHeight": 200
+      },
+      "since": "0.14.0"
+    },
+    {
+      "id": "widget.ticker",
+      "kind": "widget",
+      "purpose": "Presenta apoyos recientes en una marquesina con tipos, velocidad y etiqueta configurables.",
+      "limits": {
+        "routes": [
+          "GET /widget/ticker"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 64
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.tierlist",
+      "kind": "widget",
+      "purpose": "Muestra la tier list elegida y el estado de la votación.",
+      "props": [
+        "id",
+        "nopool"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/tierlist"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080
+      },
+      "since": "0.9.0"
+    },
+    {
+      "id": "widget.viewers",
+      "kind": "widget",
+      "purpose": "Muestra los espectadores actuales y opcionalmente el pico y el total.",
+      "props": [
+        "platforms",
+        "layout",
+        "peak",
+        "total"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/viewers"
+        ],
+        "recommendedWidth": 900,
+        "recommendedHeight": 160,
+        "platforms": [
+          "twitch",
+          "youtube"
+        ]
+      },
+      "since": "0.10.0"
+    }
+  ]
+}

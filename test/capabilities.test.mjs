@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/server.mjs';
+
+const read = file => readFile(new URL('../' + file, import.meta.url), 'utf8');
+const readJson = async file => JSON.parse(await read(file));
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const routePattern = /^(GET|POST|PUT|DELETE) (\/(?:[a-z0-9_.-]+|:[a-zA-Z]+)(?:\/(?:[a-z0-9_.-]+|:[a-zA-Z]+))*)$/;
+const routeKinds = ['api', 'overlay', 'widget', 'panel'];
+const kinds = [...routeKinds, 'integration', 'mcp_tool', 'mcp_prompt', 'nexo_action'];
+const entries = async kind => (await readJson('capabilities.json')).capabilities.filter(cap => cap.kind === kind);
+const names = caps => caps.map(cap => cap.id.slice(cap.kind.length + 1)).sort();
+
+test('capabilities.json: formato, versión de la release, campos e ids únicos', async () => {
+  const [catalog, pkg] = await Promise.all([readJson('capabilities.json'), readJson('package.json')]);
+  assert.equal(catalog.format, 'antena.capabilities/v1');
+  assert.equal(catalog.version, pkg.version);
+  assert.match(catalog.version, versionPattern);
+  if (catalog.commit !== null) assert.match(catalog.commit, /^[a-f0-9]{40}$/);
+  assert.ok(Array.isArray(catalog.capabilities) && catalog.capabilities.length > 0);
+  const ids = new Set();
+  for (const cap of catalog.capabilities) {
+    assert.ok(kinds.includes(cap.kind), `kind: ${cap.id}`);
+    assert.match(cap.id, /^[a-z_]+\.[a-z][a-z0-9_]*$/);
+    assert.ok(cap.id.startsWith(cap.kind + '.'), cap.id);
+    assert.ok(!ids.has(cap.id), `id duplicado: ${cap.id}`);
+    ids.add(cap.id);
+    assert.ok(nonempty(cap.purpose), `purpose: ${cap.id}`);
+    assert.match(cap.since, versionPattern, `since: ${cap.id}`);
+    if (cap.status !== undefined) assert.ok(['stable', 'experimental', 'blocked'].includes(cap.status), cap.id);
+    assert.ok(cap.props !== undefined || cap.limits !== undefined, `props/limits: ${cap.id}`);
+    if (cap.props !== undefined) {
+      assert.ok(Array.isArray(cap.props) && cap.props.every(nonempty), `props: ${cap.id}`);
+      assert.equal(new Set(cap.props).size, cap.props.length, `props duplicadas: ${cap.id}`);
+    }
+    if (cap.limits !== undefined) assert.ok(isObject(cap.limits), `limits: ${cap.id}`);
+    if (routeKinds.includes(cap.kind)) assert.ok(cap.limits?.routes?.length > 0, `routes: ${cap.id}`);
+    if (cap.limits?.routes !== undefined) {
+      assert.ok(Array.isArray(cap.limits.routes), `routes: ${cap.id}`);
+      for (const route of cap.limits.routes) assert.match(route, routePattern, cap.id);
+    }
+  }
+});
+
+test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async () => {
+  // Listar no llama herramientas ni arranca el servidor. El opt-out protege también el fixture.
+  const input = ['tools/list', 'prompts/list'].map((method, id) => JSON.stringify({ jsonrpc: '2.0', id, method }) + '\n').join('');
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp.mjs', import.meta.url))], {
+    input, encoding: 'utf8', timeout: 10000,
+    env: { ...process.env, ANTENA_NO_EMBED: '1', ANTENA_URL: 'http://127.0.0.1:1' },
+  });
+  assert.ifError(child.error);
+  assert.equal(child.signal, null);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stderr, '');
+  const replies = child.stdout.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(replies.length, 2, child.stdout);
+  const tools = new Map(replies.find(reply => reply.id === 0).result.tools.map(tool => [tool.name, tool]));
+  const toolCaps = await entries('mcp_tool');
+  for (const cap of toolCaps) {
+    const tool = tools.get(cap.id.slice('mcp_tool.'.length));
+    assert.ok(tool, `${cap.id}: herramienta no anunciada por tools/list`);
+    const { properties, required } = tool.inputSchema;
+    assert.deepEqual([...(cap.props ?? [])].sort(), Object.keys(properties).sort(), cap.id);
+    assert.deepEqual([...(cap.limits?.required ?? [])].sort(), [...required].sort(), cap.id);
+    const enums = Object.fromEntries(Object.entries(properties).filter(([, prop]) => prop.enum)
+      .map(([key, prop]) => [key, prop.enum]));
+    assert.deepEqual(cap.limits?.enums ?? {}, enums, cap.id);
+    assert.equal(cap.limits?.readOnly ?? false, tool.annotations?.readOnlyHint ?? false, cap.id);
+    if (tool.annotations?.destructiveHint) {
+      assert.equal(cap.limits?.confirmation, required.includes('confirmar') ? 'required' : 'conditional', cap.id);
+    }
+  }
+  assert.deepEqual(names(toolCaps), [...tools.keys()].sort(), 'tools/list');
+  const prompts = replies.find(reply => reply.id === 1).result.prompts.map(prompt => prompt.name).sort();
+  assert.deepEqual(names(await entries('mcp_prompt')), prompts, 'prompts/list');
+});
+
+test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }, async t => {
+  const { capabilities } = await readJson('capabilities.json');
+  const routes = new Set(capabilities.flatMap(cap => cap.limits?.routes ?? []));
+  const root = await mkdtemp(path.join(tmpdir(), 'antena-capabilities-'));
+  let app;
+  t.after(async () => {
+    try { await app?.closeHttp(); }
+    finally { await rm(root, { force: true, recursive: true }); }
+  });
+  // createApp monta el router; startServer activaría los productores e integraciones de directo.
+  app = await createApp({ dataDir: root, mediaDir: path.join(root, 'media'), appDist: root, push: {}, log: () => {} });
+  const listening = once(app.server, 'listening');
+  app.server.listen(0, '127.0.0.1');
+  await listening;
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const request = (method, pathname, body) => fetch(base + pathname, {
+    method, body, signal: AbortSignal.timeout(5000), redirect: 'error',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+  });
+  let overlayId, themeId;
+  if ([...routes].some(route => /^GET \/(?:api\/custom-overlays|custom)\/:id/.test(route))) {
+    const created = await request('POST', '/api/custom-overlays', JSON.stringify({ name: 'Catálogo de prueba' }));
+    assert.equal(created.status, 200);
+    overlayId = (await created.json()).overlay.id;
+  }
+  if ([...routes].some(route => route.startsWith('GET /api/themes/:id/'))) {
+    const response = await request('GET', '/api/themes');
+    assert.equal(response.status, 200);
+    themeId = (await response.json()).themes[0].id;
+  }
+  const missingId = 'catalog-fixture';
+  const missing = {
+    '/api/metrics/v1/sessions/:id': 'No existe ese directo',
+    '/api/interviews/:id': `No existe la entrevista «${missingId}»`,
+    '/api/teleprompter/scripts/:id': `No existe el guion «${missingId}»`,
+    '/sd/custom/:id': `No existe el atajo «${missingId}»`,
+  };
+  for (const route of routes) {
+    const parsed = routePattern.exec(route);
+    assert.ok(parsed, route);
+    const [, method, pattern] = parsed;
+    const id = /^\/(?:api\/custom-overlays|custom)\//.test(pattern) ? overlayId :
+      pattern.startsWith('/api/themes/') ? themeId : undefined;
+    const pathname = pattern.replace(/:[a-zA-Z]+/g, param => param === ':type' ? 'follow' : (id ?? missingId));
+    if (pathname === '/api/media/upload' && method === 'POST') {
+      // El upload binario no pasa por readBody: sin nombre, no llega a crear un archivo.
+      const response = await request(method, pathname);
+      assert.equal(response.status, 400, route);
+      assert.match((await response.json()).error, /^Formato no admitido\./, route);
+    } else if (method !== 'GET') {
+      // El dispatcher solo lee JSON tras encontrar la ruta; no se ejecuta el handler de escritura.
+      const response = await request(method, pathname, '{');
+      assert.equal(response.status, 400, route);
+      assert.deepEqual(await response.json(), { error: 'JSON no válido' }, route);
+    } else {
+      const response = await request(method, pathname);
+      if (Object.hasOwn(missing, pattern)) {
+        assert.equal(response.status, 404, route);
+        assert.deepEqual(await response.json(), { error: missing[pattern] }, route);
+      } else {
+        assert.equal(response.status, 200, route);
+        if (pathname === '/api/stream') {
+          assert.match(response.headers.get('content-type'), /^text\/event-stream/, route);
+          await response.body.cancel();
+        } else {
+          await response.arrayBuffer();
+        }
+      }
+    }
+  }
+});
+
+test('las acciones Nexo del catálogo son las publicadas por el menú de Windows', async () => {
+  const source = await read('src-tauri/src/nexo_policy.rs');
+  // Leer los ids publicados, no los labels dinámicos, ni las otras acciones de la bandeja.
+  const menu = [...source.matchAll(/^pub fn hub_menu(?:_items)?\([^\n]*\{\n([\s\S]*?)^\}/gm)].map(match => match[1]).join('\n');
+  const ids = [...new Set([...menu.matchAll(/(?:^\s*\(|\bitem\()"([a-z]+)",/gm)].map(match => match[1]))].sort();
+  assert.ok(ids.length > 0, 'menú de Nexo vacío');
+  assert.deepEqual(names(await entries('nexo_action')), ids);
+});
