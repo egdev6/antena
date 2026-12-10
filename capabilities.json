@@ -1,6 +1,6 @@
 {
   "format": "antena.capabilities/v1",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "commit": null,
   "capabilities": [
     {
@@ -62,7 +62,7 @@
     {
       "id": "api.chat",
       "kind": "api",
-      "purpose": "Lee el chat unificado, envía mensajes a Twitch o YouTube y simula entradas para probar los interactivos.",
+      "purpose": "Lee el chat unificado, envía mensajes a Twitch o YouTube y simula entradas para probar los interactivos. Marca el eco reconocido de los mensajes programados, aunque salgan desde otra cuenta.",
       "props": [
         "limit",
         "text",
@@ -85,7 +85,7 @@
         "announcementPlatform": "twitch",
         "readDefaultLimit": 50
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.chat_commands",
@@ -152,7 +152,10 @@
     {
       "id": "api.chat_variants",
       "kind": "api",
-      "purpose": "Administra configuraciones del chat en pantalla con URLs y ajustes visuales independientes.",
+      "purpose": "Administra configuraciones del chat en pantalla con URLs y ajustes visuales independientes. Cada variante puede ocultar los mensajes programados.",
+      "props": [
+        "hideTimers"
+      ],
       "limits": {
         "routes": [
           "GET /api/widgets/chat/variants",
@@ -167,14 +170,16 @@
         "layouts": [
           "vertical",
           "horizontal"
-        ]
+        ],
+        "hideTimersDefault": false,
+        "newVariantInheritsHideTimers": true
       },
-      "since": "0.14.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.config",
       "kind": "api",
-      "purpose": "Lee o actualiza la configuración local, entera o por ruta de campo. Las listas del parche se sustituyen.",
+      "purpose": "Lee o actualiza la configuración local, entera o por ruta de campo. Las listas del parche se sustituyen. Admite el filtro widgets.chat.hideTimers y el ajuste hideTimers de cada variante.",
       "props": [
         "path",
         "value"
@@ -187,7 +192,7 @@
         ],
         "credentialValuesMaskedOnRead": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.config_transfer",
@@ -414,7 +419,7 @@
     {
       "id": "api.live_events",
       "kind": "api",
-      "purpose": "Recibe snapshots y eventos de directo en tiempo real para capas y otros clientes.",
+      "purpose": "Recibe snapshots y eventos de directo en tiempo real para capas y otros clientes. El panel recibe el estado actualizado de Meld y los cambios de título del directo por cronología.",
       "props": [
         "client"
       ],
@@ -429,7 +434,7 @@
         "websocketSince": "0.12.0",
         "reconnectSnapshot": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.media",
@@ -514,7 +519,7 @@
     {
       "id": "api.program",
       "kind": "api",
-      "purpose": "Consulta y controla el programa de emisión: escenas, capas, filtros, audio, medios y comandos según el adaptador.",
+      "purpose": "Consulta y controla el programa de emisión: escenas, capas, filtros, audio, medios y comandos según el adaptador. Al perder Meld, deja de indicar la última emisión como confirmada.",
       "limits": {
         "routes": [
           "GET /api/program",
@@ -555,16 +560,40 @@
           "raw calls",
           "v2 properties",
           "clips"
+        ],
+        "meldConnectionStates": [
+          "conectado",
+          "desconectado",
+          "buscando"
         ]
       },
-      "since": "0.16.0"
+      "since": "0.24.0"
+    },
+    {
+      "id": "api.program_retry",
+      "kind": "api",
+      "purpose": "Reintenta la conexión con Meld usando la dirección guardada, sin esperar al próximo intento ni duplicar una conexión en curso.",
+      "limits": {
+        "routes": [
+          "POST /api/program/retry",
+          "POST /api/meld/retry"
+        ],
+        "programs": [
+          "meld"
+        ],
+        "reenablesMeld": true,
+        "obsStatus": 409,
+        "connectionConfirmedByResponse": false
+      },
+      "since": "0.24.0"
     },
     {
       "id": "api.program_stream",
       "kind": "api",
-      "purpose": "Solicita iniciar o detener la emisión real. La respuesta indica el estado confirmado antes de la orden, no confirma que haya terminado.",
+      "purpose": "Solicita iniciar o detener la emisión real. La respuesta indica el estado confirmado antes de la orden, no confirma que haya terminado. En un inicio, record: true solicita la grabación automática si está habilitada.",
       "props": [
-        "action"
+        "action",
+        "record"
       ],
       "limits": {
         "routes": [
@@ -575,9 +604,14 @@
           "start",
           "stop"
         ],
-        "requiresConnectedProgram": true
+        "requiresConnectedProgram": true,
+        "recordOnStart": {
+          "requestValue": true,
+          "requiresSetting": "program.recordOnStart",
+          "streamConfirmationTimeoutSec": 120
+        }
       },
-      "since": "0.15.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.prompter",
@@ -681,7 +715,7 @@
     {
       "id": "api.sessions",
       "kind": "api",
-      "purpose": "Consulta el directo actual y los archivados, los eventos y el resumen JSON o Markdown; inicia un nuevo directo local.",
+      "purpose": "Consulta el directo actual y los archivados, los eventos y el resumen JSON o Markdown; inicia un nuevo directo local. Al renombrar el directo actual, envía el título actualizado al panel por cronología.",
       "limits": {
         "routes": [
           "GET /api/sessions",
@@ -700,7 +734,7 @@
           "markdown"
         ]
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.shortcuts",
@@ -733,7 +767,7 @@
     {
       "id": "api.status",
       "kind": "api",
-      "purpose": "Consulta el estado de las conexiones, el directo, las capas y la pausa, o toma un snapshot para el panel.",
+      "purpose": "Consulta el estado de las conexiones, el directo, las capas y la pausa, o toma un snapshot para el panel. Si Meld está desconectado, el estado de la emisión queda sin confirmar.",
       "limits": {
         "routes": [
           "GET /api/status",
@@ -741,7 +775,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "api.stream_deck",
@@ -879,14 +913,18 @@
     {
       "id": "api.widgets",
       "kind": "api",
-      "purpose": "Consulta el estado de los widgets y cambia sus ajustes visuales.",
+      "purpose": "Consulta el estado de los widgets y cambia sus ajustes visuales, incluido el filtro de mensajes programados del chat predeterminado.",
+      "props": [
+        "chat.hideTimers"
+      ],
       "limits": {
         "routes": [
           "GET /api/widgets",
           "PUT /api/widgets"
-        ]
+        ],
+        "hideTimersDefault": false
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "integration.metrics_push",
@@ -2098,7 +2136,7 @@
     {
       "id": "mcp_tool.editar_variante_chat",
       "kind": "mcp_tool",
-      "purpose": "Cambia los ajustes visuales y filtros de una variante de chat sin cambiar su id.",
+      "purpose": "Cambia los ajustes visuales y filtros de una variante de chat sin cambiar su id. Usa cambios.hideTimers para ocultar sus mensajes programados.",
       "props": [
         "cambios",
         "id",
@@ -2110,12 +2148,12 @@
           "id"
         ]
       },
-      "since": "0.18.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.editar_widget",
       "kind": "mcp_tool",
-      "purpose": "Edita un widget.",
+      "purpose": "Edita un widget. Para chat, admite cambios.hideTimers para ocultar los mensajes programados; está desactivado de serie.",
       "props": [
         "cambios",
         "tema",
@@ -2140,7 +2178,7 @@
           ]
         }
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.ejecutar_acciones",
@@ -2293,12 +2331,12 @@
     {
       "id": "mcp_tool.estado",
       "kind": "mcp_tool",
-      "purpose": "Consulta conexiones, pausa, directo, capas, recuperación de alertas retenidas y estado del envío de métricas.",
+      "purpose": "Consulta conexiones, pausa, directo, capas, recuperación de alertas retenidas y estado del envío de métricas. Si se pierde Meld, la emisión queda sin confirmar.",
       "props": [],
       "limits": {
         "readOnly": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.estado_espectadores",
@@ -2595,14 +2633,14 @@
     {
       "id": "mcp_tool.leer_chat",
       "kind": "mcp_tool",
-      "purpose": "Últimos mensajes del chat (Twitch y YouTube), ya filtrados.",
+      "purpose": "Últimos mensajes del chat (Twitch y YouTube), ya filtrados. Incluye la marca de los ecos reconocidos de mensajes programados.",
       "props": [
         "limite"
       ],
       "limits": {
         "readOnly": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.listar_alertas",
@@ -2820,19 +2858,19 @@
     {
       "id": "mcp_tool.meld_conectar",
       "kind": "mcp_tool",
-      "purpose": "Conecta con el programa de emisión.",
+      "purpose": "Conecta con el programa de emisión. Con Meld, puede devolver «buscando» mientras no se confirme la conexión.",
       "props": [
         "url"
       ],
       "limits": {
         "aliasOf": "mcp_tool.programa_conectar"
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.meld_desconectar",
       "kind": "mcp_tool",
-      "purpose": "Desconecta del programa de emisión.",
+      "purpose": "Desconecta del programa de emisión. Con Meld, el estado de emisión queda sin confirmar.",
       "props": [
         "confirmar"
       ],
@@ -2843,7 +2881,7 @@
         "confirmation": "required",
         "aliasOf": "mcp_tool.programa_desconectar"
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.meld_efecto",
@@ -2881,13 +2919,13 @@
     {
       "id": "mcp_tool.meld_estado",
       "kind": "mcp_tool",
-      "purpose": "Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio.",
+      "purpose": "Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio. Meld informa si está conectado, desconectado o buscando, sin conservar un estado de emisión obsoleto.",
       "props": [],
       "limits": {
         "readOnly": true,
         "aliasOf": "mcp_tool.programa_estado"
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.meld_evento",
@@ -3290,16 +3328,16 @@
     {
       "id": "mcp_tool.programa_conectar",
       "kind": "mcp_tool",
-      "purpose": "Control del programa de emisión: Conecta con el programa de emisión.",
+      "purpose": "Control del programa de emisión: conecta con el programa seleccionado. Con Meld, puede devolver «buscando» mientras no se confirme la conexión.",
       "props": [
         "url"
       ],
-      "since": "0.16.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.programa_desconectar",
       "kind": "mcp_tool",
-      "purpose": "Control del programa de emisión: Desconecta del programa de emisión.",
+      "purpose": "Control del programa de emisión: desconecta del programa seleccionado. Con Meld, el estado de emisión queda sin confirmar.",
       "props": [
         "confirmar"
       ],
@@ -3309,7 +3347,7 @@
         ],
         "confirmation": "required"
       },
-      "since": "0.16.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.programa_efecto",
@@ -3345,12 +3383,12 @@
     {
       "id": "mcp_tool.programa_estado",
       "kind": "mcp_tool",
-      "purpose": "Control del programa de emisión: Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio.",
+      "purpose": "Estado del programa de emisión y sus escenas, capas (con efectos) y pistas de audio. Meld informa si está conectado, desconectado o buscando, sin conservar un estado de emisión obsoleto.",
       "props": [],
       "limits": {
         "readOnly": true
       },
-      "since": "0.16.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.programa_evento",
@@ -3548,7 +3586,7 @@
     {
       "id": "mcp_tool.renombrar_directo",
       "kind": "mcp_tool",
-      "purpose": "Pone título a un directo: el actual o, con id, uno anterior archivado (ids en listar_directos).",
+      "purpose": "Pone título a un directo: el actual o, con id, uno anterior archivado (ids en listar_directos). El panel recibe el nuevo título del directo actual por cronología.",
       "props": [
         "id",
         "titulo"
@@ -3558,7 +3596,7 @@
           "titulo"
         ]
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.renombrar_tema",
@@ -3939,14 +3977,14 @@
     {
       "id": "mcp_tool.ver_widgets",
       "kind": "mcp_tool",
-      "purpose": "Configuración y datos de los widgets (chat y sus variantes, objetivos, últimos, ticker, créditos, espectadores, agradecimientos, mensajes en pantalla, redes sociales y entrevista) y sus URLs.",
+      "purpose": "Configuración, datos y URLs de los widgets, incluido el ajuste hideTimers del chat en pantalla y de las variantes que lo tengan guardado.",
       "props": [
         "tema"
       ],
       "limits": {
         "readOnly": true
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "mcp_tool.vista_previa_chat",
@@ -4061,18 +4099,18 @@
     {
       "id": "nexo_action.stream",
       "kind": "nexo_action",
-      "purpose": "Inicia o detiene la emisión real y muestra el resultado de la solicitud en Nexo.",
+      "purpose": "Inicia o detiene la emisión real y muestra el resultado de la solicitud en Nexo. Al iniciar, no solicita la grabación automática.",
       "limits": {
         "platform": "windows",
         "requiresConnectedProgram": true,
         "deferredOnLaunch": true
       },
-      "since": "0.23.0"
+      "since": "0.24.0"
     },
     {
       "id": "overlay.alerts",
       "kind": "overlay",
-      "purpose": "Muestra las alertas de directo con variaciones, medios, sonido y voz como fuente de navegador.",
+      "purpose": "Muestra las alertas de directo con variaciones, medios, sonido y voz como fuente de navegador. Conserva el texto de los Power-ups de Twitch, descarta regalos Jewels con importe no válido y muestra una alerta por lote de membresías regaladas de YouTube.",
       "limits": {
         "routes": [
           "GET /overlay",
@@ -4081,7 +4119,7 @@
         "recommendedWidth": 1920,
         "recommendedHeight": 1080
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "overlay.custom",
@@ -4162,13 +4200,13 @@
     {
       "id": "panel.dock",
       "kind": "panel",
-      "purpose": "Ofrece controles estrechos de directo en el panel de chat de Meld o como ventana flotante.",
+      "purpose": "Ofrece controles estrechos de directo en el panel de chat de Meld o como ventana flotante. Muestra el estado de grabación confirmado y permite reintentar la conexión con Meld.",
       "limits": {
         "routes": [
           "GET /dock"
         ]
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "panel.prompter",
@@ -4186,9 +4224,10 @@
     {
       "id": "widget.chat",
       "kind": "widget",
-      "purpose": "Muestra el chat de Twitch y YouTube en pantalla; selecciona una variante con su URL.",
+      "purpose": "Muestra el chat de Twitch y YouTube en pantalla; selecciona una variante con su URL. El ajuste hideTimers oculta los mensajes programados sin depender del filtro de mensajes del propietario.",
       "props": [
-        "variant"
+        "variant",
+        "hideTimers"
       ],
       "limits": {
         "routes": [
@@ -4200,9 +4239,10 @@
           "twitch",
           "youtube"
         ],
-        "maxConfiguredMessages": 200
+        "maxConfiguredMessages": 200,
+        "hideTimersDefault": false
       },
-      "since": "0.9.0"
+      "since": "0.24.0"
     },
     {
       "id": "widget.credits",
