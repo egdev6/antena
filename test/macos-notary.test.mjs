@@ -73,7 +73,8 @@ function mockTools() {
     }
     if (command === 'codesign') {
       if (args[0] === '--verify') return '';
-      if (args.includes('--entitlements')) return 'plist fixture';
+      // Since macOS 12, `codesign -d --entitlements -` prints a human-readable dump unless --xml is passed.
+      if (args.includes('--entitlements') && args.includes('--xml')) return 'plist fixture';
     }
     // lipo takes the input file before -verify_arch (lipo <file> -verify_arch arm64 x86_64);
     // the reverse order makes lipo read the path as an architecture and fail on a real Mac.
