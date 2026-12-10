@@ -1,6 +1,6 @@
 {
   "format": "antena.capabilities/v1",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "commit": null,
   "capabilities": [
     {
@@ -452,6 +452,13 @@
         ],
         "maxUploadBytes": 314572800,
         "localImportOnly": true,
+        "dataDirImport": {
+          "allowed": false,
+          "caseInsensitiveCheckPlatforms": [
+            "win32",
+            "darwin"
+          ]
+        },
         "extensions": [
           "webm",
           "mp4",
@@ -469,7 +476,7 @@
           "otf"
         ]
       },
-      "since": "0.9.0"
+      "since": "0.25.0"
     },
     {
       "id": "api.metrics_v1",
@@ -2526,9 +2533,16 @@
           "confirmar",
           "ruta"
         ],
-        "confirmation": "required"
+        "confirmation": "required",
+        "dataDirImport": {
+          "allowed": false,
+          "caseInsensitiveCheckPlatforms": [
+            "win32",
+            "darwin"
+          ]
+        }
       },
-      "since": "0.9.0"
+      "since": "0.25.0"
     },
     {
       "id": "mcp_tool.importar_configuracion",
