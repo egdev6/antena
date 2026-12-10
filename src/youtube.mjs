@@ -40,6 +40,8 @@ export class YouTube extends EventEmitter {
   }
 
   get token() { return this.store.secrets.youtube; }
+  // Identidad de quien escribe, no del canal cuyo chat se está escuchando.
+  get chatAuthorId() { return this.token?.channelId; }
 
   // ---------- cuenta (OAuth) ----------
   /** URL de Google para dar permiso. redirect = http://127.0.0.1:<puerto>/oauth/youtube */
@@ -59,9 +61,13 @@ export class YouTube extends EventEmitter {
     if (!p || Date.now() - p.at > 15 * 60_000) throw new Error('El permiso ha caducado: vuelve a pulsar «Conectar cuenta».');
     const t = await this.tokenCall({ code, client_id: this.cfg.clientId, client_secret: this.cfg.clientSecret, redirect_uri: p.redirect, grant_type: 'authorization_code', code_verifier: p.verifier });
     await this.store.setSecret('youtube', { access: t.access_token, refresh: t.refresh_token, expiresAt: Date.now() + (t.expires_in - 60) * 1000 });
-    let channel = null;
-    try { const d = await this.api('/channels', { part: 'snippet', mine: 'true' }, { auth: true }); channel = d.items?.[0]?.snippet?.title || null; } catch {}
-    await this.store.setSecret('youtube', { ...this.token, channel });
+    let account;
+    try {
+      const d = await this.api('/channels', { part: 'snippet', mine: 'true' }, { auth: true });
+      account = d.items?.[0];
+    } catch {}
+    const channel = account?.snippet?.title || null;
+    await this.store.setSecret('youtube', { ...this.token, channel, ...(account?.id && { channelId: account.id }) });
     this.setStatus({ account: channel || 'tu cuenta' });
     this.log(`[youtube] cuenta conectada: ${channel || '(sin nombre)'}`);
     return channel;

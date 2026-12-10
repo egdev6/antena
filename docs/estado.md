@@ -36,6 +36,15 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
 - **Racha (#290):** alerta editable con notificación oficial de Twitch y cálculo local de YouTube sobre los archivos de antena que tienen estadísticas de chat. En YouTube se anuncia en vez de la bienvenida si alcanza el mínimo configurable (3 por defecto); se puede apagar. Twitch pide reconectar para conceder `user:read:chat` sin interrumpir las demás suscripciones cuando falta el permiso.
 - **Chat y moderación local:** Twitch y YouTube unificados, envío a una o a las dos
   plataformas con resultado por plataforma, filtro local y reflejo de la moderación de Twitch.
+- **Chat en pantalla (#131):** en **Widgets › Chat en pantalla**, activa «Ocultar mensajes
+  programados» y pulsa **Guardar** en el chat predeterminado o en la variante que quieras
+  cambiar. `hideTimers` está apagado de serie (también si falta en una configuración antigua);
+  una variante nueva copia el valor guardado del chat predeterminado. Es independiente de
+  «Ocultar mis mensajes»: puedes mostrar tus mensajes manuales sin mostrar los de los timers,
+  incluso si estos salen desde otra cuenta. No cambia el chat real ni los anuncios de Twitch.
+  Antena espera el eco durante dos minutos: lo reconoce por su ID o, si todavía no lo conoce,
+  por la cuenta de envío, el tiempo y el texto final (tolera cambios de espacios y de composición
+  Unicode). Sin una cuenta verificable no empareja por texto.
 - **Comandos y timers multicanal:** comandos con permisos y esperas, y mensajes programados
   con destino Twitch, YouTube o ambos y pausa global. Los mensajes «Solo mientras emito» pausan la cuenta fuera de directo y esperan un intervalo completo al empezar a emitir; los demás siguen contando. Los comandos pueden usar «Solo chat»:
   `outputMode: "chat"` envía `chatReply` (con `{user}` y `{args}`) a la plataforma de origen,

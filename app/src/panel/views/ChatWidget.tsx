@@ -31,6 +31,7 @@ function ChatFields({ value, set, anims }: { value: WidgetSection; set: (field: 
         <label className="check" key={id}><input type="checkbox" checked={platforms.includes(id)} onChange={e => set('platforms', e.target.checked ? [...platforms, id] : platforms.filter(x => x !== id))} /> {name}</label>)}</div></div>
       <Switch checked={!!value.hideCommands} onChange={v => set('hideCommands', v)}>Ocultar los comandos (!…)</Switch>
       <Switch checked={!!value.hideOwner} onChange={v => set('hideOwner', v)}>Ocultar mis mensajes (lo que escribo desde antena, el móvil o el prompter)</Switch>
+      <Switch checked={value.hideTimers === true} onChange={v => set('hideTimers', v)}>Ocultar mensajes programados</Switch>
       <Switch checked={!!value.showPlatform} onChange={v => set('showPlatform', v)}>Mostrar el icono de la plataforma</Switch>
       {select('layout', 'Disposición', [['vertical', 'Vertical'], ['horizontal', 'Horizontal']])}
       <Switch checked={!!value.reverse} onChange={v => set('reverse', v)}>{value.layout === 'horizontal' ? 'Chat invertido (los mensajes nuevos aparecen a la izquierda)' : 'Chat invertido (los mensajes nuevos aparecen arriba)'}</Switch>

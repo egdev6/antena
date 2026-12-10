@@ -57,7 +57,7 @@ export const DEFAULT_CONFIG = {
   theme: DEFAULT_THEME,               // Apariencia: tema de overlay y widgets (src/theme.mjs)
   prompter: { fontSize: 22, mirror: false, hideCommands: true, hideTimers: false, autoSwitch: true, chatLines: 60, micTrack: '', css: '' },  // micTrack: pista de Meld del micro (vacío = la primera que se llame «mic…»)
   widgets: {
-    chat: { platforms: ['twitch', 'youtube'], maxMessages: 12, fadeAfterSec: 0, fontSize: 26, hideCommands: true, hideOwner: true, showPlatform: true, reverse: false, animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '' },  // hideOwner: tus mensajes no salen en pantalla; animIn/animOut #130
+    chat: { platforms: ['twitch', 'youtube'], maxMessages: 12, fadeAfterSec: 0, fontSize: 26, hideCommands: true, hideOwner: true, hideTimers: false, showPlatform: true, reverse: false, animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '' },  // hideOwner: tus mensajes no salen en pantalla; animIn/animOut #130
     chatVariants: [],
     goals: [{ id: 'principal', title: 'Objetivo de seguidores', visible: true, showMetric: true, css: '', bars: [{ id: 'principal-1', platform: 'twitch', metric: 'follows', target: 20, visible: true }] }],
     latest: { items: ['follow', 'sub', 'cheer', 'superchat'], label: '', scope: 'stream', css: '' },

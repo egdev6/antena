@@ -70,8 +70,8 @@ const CHAT_FIELDS = {
   maxMessages: num({ int: true, min: 1, max: 200 }),
   fadeAfterSec: num({ min: 0, max: 600 }),
   fontSize: num({ min: 8, max: 80 }),
-  hideCommands: bool, hideOwner: bool, showPlatform: bool, reverse: bool,
-  animIn: en(CHAT_ANIMS), animOut: en(CHAT_ANIMS),
+  hideCommands: bool, hideOwner: bool, hideTimers: { ...bool, optional: true, rejectNull: true },
+  showPlatform: bool, reverse: bool, animIn: en(CHAT_ANIMS), animOut: en(CHAT_ANIMS),
   layout: en(['vertical', 'horizontal']), css: str,
 };
 const CHAT_VARIANTS = list({ id: str, name: str, ...CHAT_FIELDS });
@@ -459,8 +459,8 @@ function checkNode(node, value, path, errors) {
         errors.push({ path: itemPath, message: `${itemPath}: se esperaba un objeto de variante` });
         continue;
       }
-      for (const field of Object.keys(CHAT_VARIANTS.item)) {
-        if (item[field] == null) errors.push({ path: `${itemPath}.${field}`, message: `${itemPath}.${field}: campo obligatorio de la variante` });
+      for (const [field, rule] of Object.entries(CHAT_VARIANTS.item)) {
+        if (!rule.optional && item[field] == null) errors.push({ path: `${itemPath}.${field}`, message: `${itemPath}.${field}: campo obligatorio de la variante` });
       }
       if (typeof item.id !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.id) || item.id === 'default') {
         errors.push({ path: `${itemPath}.id`, message: `${itemPath}.id: id de variante no válido o reservado (default)` });
@@ -567,14 +567,15 @@ export function validateChatVariantsTransition(previous, next, defaultChat) {
     errors.push({ path: 'widgets.chatVariants', message: 'widgets.chatVariants: no se puede cambiar el id de una variante; crea o borra por separado' });
     return errors;
   }
-  const { id: _id, name: _name, css: _css, ...chat } = defaultChat || {};
+  const { id: _id, name: _name, css: _css, hideTimers = false, ...chat } = defaultChat || {};
   for (const [i, variant] of next.entries()) {
     if (before.has(variant.id)) continue;
     const expectedId = chatVariantId(variant.name, existing);
-    const { id, name, css, ...fields } = variant;
+    const { id, name, css, hideTimers: variantHideTimers = false, ...fields } = variant;
     if (id !== expectedId) errors.push({ path: `widgets.chatVariants.${i}.id`, message: `widgets.chatVariants.${i}.id: el id debe ser el slug único del nombre (${expectedId})` });
     if (css !== '') errors.push({ path: `widgets.chatVariants.${i}.css`, message: NEW_CHAT_VARIANT_CSS_ERROR });
-    if (!isDeepStrictEqual(fields, chat)) errors.push({ path: `widgets.chatVariants.${i}`, message: `widgets.chatVariants.${i}: una variante nueva debe copiar el chat predeterminado completo` });
+    // Las listas guardadas antes de #131 equivalen a haber dejado este filtro apagado.
+    if (variantHideTimers !== hideTimers || !isDeepStrictEqual(fields, chat)) errors.push({ path: `widgets.chatVariants.${i}`, message: `widgets.chatVariants.${i}: una variante nueva debe copiar el chat predeterminado completo` });
     existing.push(variant);
   }
   return errors;

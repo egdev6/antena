@@ -2,6 +2,9 @@
 // Each test owns an isolated server and Chrome profile; no production config or mock panel.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,8 +23,8 @@ const button = text => `Array.from(document.querySelectorAll('main button')).fin
 const selected = field('Variante de chat');
 const frame = `document.querySelector('main .preview-col iframe')`;
 
-async function fixture(t) {
-  await access(new URL('../app/dist/index.html', import.meta.url)); // absence is failure, never a source fallback/skip
+async function fixture(t, { buildFromSource = false } = {}) {
+  if (!buildFromSource) await access(new URL('../app/dist/index.html', import.meta.url));
   const bin = await findChrome();
   assert.ok(bin, 'Chrome is required for the real panel test');
   const dir = await mkdtemp(path.join(tmpdir(), 'antena-panel-variants-'));
@@ -35,7 +38,12 @@ async function fixture(t) {
       }
     }, () => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   });
-  app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), log: () => {} });
+  const appDist = buildFromSource ? path.join(dir, 'dist') : undefined;
+  if (appDist) {
+    const build = fileURLToPath(new URL('../scripts/build-app.mjs', import.meta.url));
+    await promisify(execFile)(process.execPath, [build, '--dist', appDist], { timeout: 60000 });
+  }
+  app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), appDist, push: {}, log: () => {} });
   await new Promise((resolve, reject) => { app.server.once('error', reject); app.server.listen(0, '127.0.0.1', resolve); });
   const port = app.server.address().port;
   assert.notEqual(port, 4500);
@@ -105,15 +113,17 @@ async function screenshot(c, name) {
 
 const baseline = {
   platforms: ['youtube'], maxMessages: 17, fadeAfterSec: 12, fontSize: 32,
-  hideCommands: false, hideOwner: false, showPlatform: false, reverse: true,
+  hideCommands: false, hideOwner: false, hideTimers: false, showPlatform: false, reverse: true,
   animIn: 'bounce', animOut: 'zoom', layout: 'vertical', css: '.msg { color: red; }',
 };
 
-test('panel creates a saved-default snapshot, edits one variant manually and previews its exact URL', { timeout: 90000 }, async t => {
-  const f = await fixture(t);
+test('S-131: panel creates a saved-default snapshot, edits one variant manually and previews its exact URL', { timeout: 90000 }, async t => {
+  const f = await fixture(t, { buildFromSource: true });
   await f.ok('PUT', '/api/widgets', { chat: baseline });
   const c = await f.open();
   assert.equal(await dom(c, `${selected}.value`), 'default');
+  const timerSwitch = field('Ocultar mensajes programados');
+  assert.equal(await dom(c, `(${timerSwitch})?.checked`), false, 'off by default');
   assert.equal(await dom(c, `!!(${button('Borrar variante…')})`), false, 'the default has no delete action');
   assert.equal(await dom(c, `!!(${button('Renombrar')})`), false, 'the default cannot be renamed');
   assert.equal(await dom(c, `document.querySelector('main .browser-source code').textContent`), f.base + '/widget/chat');
@@ -157,6 +167,7 @@ test('panel creates a saved-default snapshot, edits one variant manually and pre
   await check(c, 'Twitch', true); await check(c, 'YouTube', false);
   await check(c, 'Ocultar los comandos', true);
   await check(c, 'Ocultar mis mensajes', true);
+  await check(c, 'Ocultar mensajes programados', true);
   await check(c, 'Mostrar el icono', true);
   await check(c, 'Chat invertido', false);
   await setValue(c, 'Animación de entrada', 'flip'); await setValue(c, 'Animación al desaparecer', 'fade');
@@ -164,7 +175,7 @@ test('panel creates a saved-default snapshot, edits one variant manually and pre
   assert.deepEqual(await f.ok('GET', route), [{ ...baseline, css: '', id: 'programa', name: 'Programa' }], 'no autosave');
   await save(c);
   const expected = { ...baseline, id: 'programa', name: 'Programa', layout: 'horizontal', maxMessages: 7, fontSize: 41, fadeAfterSec: 5,
-    platforms: ['twitch'], hideCommands: true, hideOwner: true, showPlatform: true, reverse: false, animIn: 'flip', animOut: 'fade', css: '.msg { color: lime; }' };
+    platforms: ['twitch'], hideCommands: true, hideOwner: true, hideTimers: true, showPlatform: true, reverse: false, animIn: 'flip', animOut: 'fade', css: '.msg { color: lime; }' };
   assert.deepEqual(await f.ok('GET', route), [expected]);
   assert.deepEqual((await f.ok('GET', '/api/widgets')).widgets.chat, baseline, 'default untouched');
   const writes = await dom(c, `window.__requests.filter(r => r.method === 'PUT')`);
@@ -181,6 +192,7 @@ test('panel creates a saved-default snapshot, edits one variant manually and pre
   await sleep(200); await screenshot(c, 'panel-narrow-top.png');
   await c.send('Emulation.clearDeviceMetricsOverride');
   await choose(c, 'default');
+  assert.equal(await dom(c, `(${timerSwitch}).checked`), false, 'default stays off');
   assert.equal(await dom(c, `${field('Tamaño de letra')}.value`), '32');
   assert.equal(await dom(c, `document.querySelector('main .browser-source .overlay-url .hint').textContent`), '600×900');
   assert.deepEqual(await dom(c, `[${frame}.style.width, ${frame}.style.height]`), ['600px', '900px']);
@@ -192,6 +204,7 @@ test('panel creates a saved-default snapshot, edits one variant manually and pre
   await choose(c, 'programa');
   assert.equal(await dom(c, `${field('Disposición')}.value`), 'horizontal');
   assert.equal(await dom(c, `${field('CSS personalizado')}.value`), expected.css);
+  assert.equal(await dom(c, `(${timerSwitch}).checked`), true, 'the variant retains its filter after reload');
 });
 
 test('panel renames without changing URL and confirms deletion of only the chosen variant', { timeout: 90000 }, async t => {

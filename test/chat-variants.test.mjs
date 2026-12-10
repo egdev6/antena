@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,11 +12,11 @@ import { createApp } from '../src/server.mjs';
 const ROUTE = '/api/widgets/chat/variants';
 const CHAT = {
   platforms: ['youtube'], maxMessages: 37, fadeAfterSec: 23, fontSize: 41,
-  hideCommands: false, hideOwner: false, showPlatform: false, reverse: true,
+  hideCommands: false, hideOwner: false, hideTimers: false, showPlatform: false, reverse: true,
   animIn: 'bounce', animOut: 'zoom', layout: 'horizontal', css: '.root{inset:15px 5px auto auto;width:430px;height:600px}',
 };
 
-async function fixture(t) {
+async function fixture(t, initialConfig) {
   const dir = await mkdtemp(path.join(tmpdir(), 'antena-chat-variants-'));
   let app;
   t.after(async () => {
@@ -28,7 +28,8 @@ async function fixture(t) {
     }
     await rm(dir, { recursive: true, force: true });
   });
-  app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), log: () => {} });
+  if (initialConfig) await writeFile(path.join(dir, 'config.json'), JSON.stringify(initialConfig));
+  app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), push: {}, log: () => {} });
   await new Promise((resolve, reject) => { app.server.once('error', reject); app.server.listen(0, '127.0.0.1', resolve); });
   const port = app.server.address().port;
   assert.notEqual(port, 4500);
@@ -110,6 +111,59 @@ async function publicState(f) {
     persistence: (await f.ok('GET', '/api/status')).persistence,
   };
 }
+
+test('S-131: el filtro nace apagado y cada variante guarda su propio valor', async t => {
+  const f = await fixture(t);
+  const readChat = async () => (await f.ok('GET', '/api/widgets')).widgets.chat;
+  const initial = await readChat();
+  assert.equal(initial.hideTimers, false);
+  const first = (await f.ok('POST', ROUTE, { name: 'Primera' })).variant;
+  assert.deepEqual(first, { ...initial, id: 'primera', name: 'Primera', css: '' });
+  const filtered = { ...first, hideTimers: true };
+  assert.deepEqual(await f.ok('PUT', `${ROUTE}/primera`, { hideTimers: true }), { variant: filtered });
+  assert.deepEqual(await readChat(), initial);
+  assert.deepEqual(await f.ok('GET', ROUTE), [filtered]);
+  await f.ok('PUT', `${ROUTE}/primera`, { hideTimers: false });
+  await f.ok('PUT', '/api/widgets', { chat: { hideTimers: true } });
+  const second = (await f.ok('POST', ROUTE, { name: 'Segunda' })).variant;
+  assert.deepEqual(second, { ...first, id: 'segunda', name: 'Segunda', hideTimers: true });
+  assert.deepEqual(await f.ok('GET', ROUTE), [first, second]);
+  assert.deepEqual(await readChat(), { ...initial, hideTimers: true });
+});
+
+test('S-131: una variante guardada antes del filtro sigue siendo editable sin heredar su valor', async t => {
+  // Sin el campo nuevo tanto en el default como en los elementos de la lista guardada.
+  const legacyChat = { ...CHAT };
+  delete legacyChat.hideTimers;
+  const old = { ...legacyChat, id: 'antigua', name: 'Antigua', css: '' };
+  const f = await fixture(t, { widgets: { chat: legacyChat, chatVariants: [old] } });
+  const renamed = (await f.ok('PUT', `${ROUTE}/antigua`, { name: 'Conservada' })).variant;
+  assert.equal(renamed.hideTimers ?? false, false);
+  assert.deepEqual(renamed, { ...old, name: 'Conservada' });
+  // Un cliente antiguo también puede seguir enviando listas completas sin el campo nuevo.
+  const next = { ...old, id: 'nueva', name: 'Nueva' };
+  const oldClient = await f.ok('PUT', '/api/widgets', { chatVariants: [renamed, next] });
+  assert.equal(oldClient.widgets.chat.hideTimers, false);
+  assert.deepEqual(oldClient.widgets.chatVariants, [renamed, next]);
+  await f.ok('PUT', '/api/widgets', { chat: { hideTimers: true } });
+  assert.deepEqual(await f.ok('GET', ROUTE), [renamed, next]);
+});
+
+test('S-131: rechazar un filtro no booleano no cambia ajustes ni contadores', async t => {
+  const f = await fixture(t);
+  const { variant } = await f.ok('POST', ROUTE, { name: 'Válida' });
+  const before = await publicState(f);
+  for (const [url, wrap, field] of [
+    ['/api/widgets', chat => ({ chat }), 'widgets.chat.hideTimers'],
+    [`${ROUTE}/${variant.id}`, chat => chat, 'widgets.chatVariants.0.hideTimers'],
+  ]) {
+    for (const hideTimers of ['false', null]) {
+      const result = await f.request('PUT', url, wrap({ hideTimers, css: '.no-guardar{}' }));
+      assert.deepEqual(result, { status: 400, body: { error: `${field}: se esperaba true o false` } });
+      assert.deepEqual(await publicState(f), before);
+    }
+  }
+});
 
 test('CSS S2: crear acepta CSS explícitamente vacío con los demás campos iguales', async t => {
   const f = await fixture(t);
