@@ -131,6 +131,22 @@ jobs:
         with:
           chrome-version: stable
           install-dependencies: true
+      - name: Calentar Chrome (macOS)
+        # Like Windows (#282): the first launch of the freshly installed Chrome on the macOS runner
+        # outlasts the 30 s close-chrome tests (#407); pay it here so no test starts cold.
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          warmup_dir="$RUNNER_TEMP/chrome-warmup"
+          start=$(date +%s)
+          "$CHROME_BIN" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
+            --user-data-dir="$warmup_dir" --dump-dom about:blank > /dev/null &
+          pid=$!
+          for _ in $(seq 180); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; echo 'Chrome warm-up did not finish within 180 s'; exit 1; fi
+          wait "$pid" || { echo "Chrome warm-up exited with $?"; exit 1; }
+          echo "Chrome warm-up took $(( $(date +%s) - start )) s"
+          rm -rf "$warmup_dir"
       - name: Baseline con cobertura (macOS)
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
