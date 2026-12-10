@@ -47,7 +47,7 @@ function verifyApp(app) {
   if (info.CFBundleIdentifier !== 'es.egdev.antena' || !process.env.VERSION || info.CFBundleShortVersionString !== process.env.VERSION) {
     throw new Error('El identificador o la versión de la app no coincide con la release.');
   }
-  run('lipo', ['-verify_arch', ...architectures, node]);
+  run('lipo', [node, '-verify_arch', ...architectures]);
   verifySignature(app, true);
   verifySignature(node, true);
   for (const arch of architectures) {
