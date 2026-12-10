@@ -66,15 +66,23 @@ No contributor is required to use Pi or any particular coding assistant.
 A maintainer must configure the GitHub Actions environment `PROD-release` with required
 reviewers and store `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` as environment secrets there, not in the
-repository or workflow. Dependency install, font and Node preparation, and builds
-run without the environment or signing secrets. A fresh Windows job, gated by that
-environment, receives only the unsigned installer and notes; it signs using the exact
-Tauri CLI packages verified against the lockfile SHA-512 pins, without installing or
-running repository dependencies. Keep those pins in sync when updating the CLI. The
-workflow creates a draft for review, not a published release. Node sidecar verification
-in CI supports Windows x64 and fails closed on other platforms; local copies remain offline. A real
-Windows workflow run is needed to confirm the installer, signature, updater manifest
-and environment protection.
+repository or workflow. Windows dependencies, fonts, bundled Node and the installer
+are prepared without the environment or signing secrets. A fresh Windows job, gated
+by that environment, receives the unsigned installer and notes plus the macOS updater
+archive if that build succeeds. It signs using the exact Tauri CLI packages verified
+against the lockfile SHA-512 pins, without installing or running repository
+dependencies. Keep those pins in sync when updating the CLI. Windows sidecar
+verification in CI supports Windows x64 and fails closed on other platforms; local
+Windows copies remain offline. The workflow creates a draft for review, not a
+published release. A real Windows workflow run is needed to confirm the installer,
+signature, updater manifest and environment protection.
+
+macOS Developer ID and notarization use a separate `macos-signing` environment,
+not the minisign key. Uncheck `macos` in the Release dispatch to prepare a
+Windows-only draft without macOS approval. Rejecting that approval also leaves
+Windows able to proceed under `PROD-release`. The draft gets the DMG only after
+the manual resume workflow has stapled and verified it. See [Firma y notarización
+de macOS](docs/firma-macos.md) for credentials, recovery and the real Mac checklist.
 
 ### Capability contract
 

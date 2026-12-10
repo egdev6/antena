@@ -112,20 +112,92 @@ test('el workflow de release es manual, solo desde main y crea un borrador: inst
   assert.match(yml, /pnpm desktop:build:mac/, 'compilación universal de macOS (app + dmg)');
   const firma = pasosDe(jobDe(yml, 'sign-and-release'));
   const borrador = firma.find(p => p.startsWith('Borrador de release')) || '';
-  assert.match(borrador, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" "\$DMG" "\$TGZ" "\$TGZ\.sig" latest\.json [^\n]*--draft/, 'el borrador lleva los archivos de Windows y de macOS');
-  // El updater nativo (ODD antena-ux-ajustes L3) firma la actualización con minisign; el instalador
-  // sigue sin firma de código de Windows (Authenticode) y la app de macOS sin firma de Apple (#244).
-  assert.doesNotMatch(yml, /certificate|signtool|authenticode/i, 'sin firma de código de Windows');
-  assert.doesNotMatch(yml, /secrets\.APPLE_|APPLE_CERTIFICATE|APPLE_ID|APPLE_PASSWORD|APPLE_TEAM_ID/, 'la notarización de Apple (#244) queda fuera de este cambio');
-  const secretos = new Set([...yml.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m => m[1]));
-  for (const s of secretos) assert.ok(['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'GITHUB_TOKEN'].includes(s), `secreto no previsto: ${s}`);
-  for (const linea of yml.split('\n').filter(l => /\$\{\{\s*secrets\./.test(l))) {
-    assert.match(linea, /^ {10}TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)? \}\}$/, `los secretos solo van en env: ${linea.trim()}`);
-  }
-  for (const job of ['build-windows', 'build-macos', 'sign-and-release']) {
-    for (const p of pasosDe(jobDe(yml, job)).filter(p => /secrets\./.test(p))) assert.match(p, /^ {8}env:\n/m, `«${p.split('\n')[0]}» (${job}): los secretos entran por env`);
-  }
+  assert.match(borrador, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" "\$TGZ" "\$TGZ\.sig" latest\.json [^\n]*--draft/, 'el borrador junta Windows y el actualizador de macOS, sin DMG');
+  const win = jobDe(yml, 'build-windows') + jobDe(yml, 'sign-and-release');
+  // Windows mantiene minisign en lugar de Authenticode. S3 permite Apple solo en los pasos
+  // autorizados de macOS, cuya allowlist se prueba en release-security.test.mjs.
+  assert.doesNotMatch(win, /certificate|signtool|authenticode|APPLE_/i, 'sin firma de código de Windows ni secretos de Apple');
   for (const uses of yml.match(/uses: \S+/g) || []) assert.match(uses, /@[0-9a-f]{40}$/, `${uses} fijada por SHA`);
+});
+
+const runDe = p => {
+  const run = p.match(/^ {8}run: (.*)$/m);
+  assert.ok(run, 'el paso tiene run');
+  if (run[1] !== '|') return run[1];
+  return p.slice(run.index + run[0].length + 1).replace(/^ {10}/gm, '');
+};
+const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : '/bin/bash';
+const shell = (prefix, run, env) => spawnSync(bash, ['-e', '-o', 'pipefail', '-c', `${prefix}\n${run}`], {
+  encoding: 'utf8', timeout: 60_000,
+  env: { PATH: process.env.PATH, HOME: process.env.HOME, SystemRoot: process.env.SystemRoot, ...env },
+});
+
+test('release: tauri build recibe el certificado pero no credenciales heredadas de notarización', () => {
+  const pasos = pasosDe(jobDe(readFileSync(WORKFLOW, 'utf8'), 'build-macos'));
+  const run = runDe(pasos[paso(pasos, 'Compilar la app y el dmg de macOS')]);
+  const probe = `pnpm() {
+    test "$APPLE_CERTIFICATE/$APPLE_CERTIFICATE_PASSWORD/$APPLE_SIGNING_IDENTITY" = 'cert/pass/id'
+    test -z "\${APPLE_API_KEY+x}\${APPLE_API_KEY_PATH+x}\${APPLE_API_FUTURE+x}\${APPLE_ID+x}\${APPLE_PASSWORD+x}\${APPLE_TEAM_ID+x}" || return 42
+    printf '%s\\n' "$*"
+  }`;
+  const r = shell(probe, run, {
+    APPLE_CERTIFICATE: 'cert', APPLE_CERTIFICATE_PASSWORD: 'pass', APPLE_SIGNING_IDENTITY: 'id',
+    APPLE_API_KEY: '', APPLE_API_KEY_PATH: 'fixture', APPLE_API_FUTURE: 'fixture',
+    APPLE_ID: 'fixture', APPLE_PASSWORD: 'fixture', APPLE_TEAM_ID: 'fixture',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'desktop:build:mac\n');
+  assert.equal(r.stderr, '');
+});
+
+test('release: el borrador de Windows no necesita un DMG ni un artefacto de macOS si se omite, falla o se cancela', () => {
+  const pasos = pasosDe(jobDe(readFileSync(WORKFLOW, 'utf8'), 'sign-and-release'));
+  const run = runDe(pasos[paso(pasos, 'Borrador de release')]);
+  for (const status of ['success', 'failure', 'cancelled', 'skipped']) {
+    const macAssets = status === 'success' ? 'antena.app.tar.gz antena.app.tar.gz.sig ' : '';
+    const r = shell('gh() { printf "%s\\n" "$*"; }', run, {
+      VERSION: '1.2.3', GITHUB_SHA: 'a'.repeat(40), GITHUB_REPOSITORY: 'egdev6/antena',
+      EXE: 'antena_1.2.3_x64-setup.exe', TGZ: status === 'success' ? 'antena.app.tar.gz' : '', MAC_OK: status,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.equal(r.stdout, `release create v1.2.3 antena_1.2.3_x64-setup.exe antena_1.2.3_x64-setup.exe.sig ${macAssets}latest.json --draft --target ${'a'.repeat(40)} --title antena 1.2.3 --notes-file docs/releases/v1.2.3.md --repo egdev6/antena\n`);
+  }
+});
+
+test('macOS resume: restaura sin compilar ni reenviar, verifica el DMG aceptado y solo lo adjunta al borrador', () => {
+  const yml = readFileSync(path.join(path.dirname(WORKFLOW), 'macos-release-resume.yml'), 'utf8');
+  assert.match(yml, /group: release\n\s+cancel-in-progress: false/);
+  for (const input of ['version', 'source_run_id', 'source_run_attempt', 'submission_id']) assert.match(yml, new RegExp(`^ {6}${input}:$`, 'm'));
+  const preflight = pasosDe(jobDe(yml, 'preflight'));
+  assert.match(preflight[paso(preflight, 'Validar el run y localizar los artefactos')], /node scripts\/macos-notary-checkpoint\.mjs preflight/);
+  const pasos = pasosDe(jobDe(yml, 'resume'));
+  const order = [
+    'Restaurar y verificar el checkpoint', 'Comprobar el borrador', 'Consultar el envío a Apple',
+    'Grapar y verificar el DMG aceptado', 'Adjuntar el DMG al borrador',
+  ].map(name => paso(pasos, name));
+  assert.ok(order.every((i, index) => i >= 0 && (index === 0 || i > order[index - 1])));
+  const [restore, draft, check, verify, attach] = order.map(i => pasos[i]);
+  assert.match(restore, /node scripts\/macos-notary-checkpoint\.mjs restore/);
+  assert.match(draft, /node scripts\/macos-notary-checkpoint\.mjs draft/);
+  assert.match(check, /node scripts\/macos-notary\.mjs check/);
+  assert.match(check, /SUBMISSION_ID: \$\{\{ steps\.restore\.outputs\.submission_id \}\}/);
+  assert.match(check, /DMG_SHA256: \$\{\{ steps\.restore\.outputs\.sha256 \}\}/);
+  for (const step of [verify, attach]) assert.match(step, /if: steps\.notary\.outputs\.accepted == 'true'/);
+  assert.match(verify, /xcrun stapler staple "\$DMG"[\s\S]*xcrun stapler validate "\$DMG"[\s\S]*spctl --assess --type open/);
+  assert.match(verify, /hdiutil attach -readonly -nobrowse[\s\S]*spctl --assess --type execute "\$mount\/antena\.app"/);
+  assert.match(verify, /hdiutil detach/);
+  assert.match(attach, /node scripts\/macos-notary-checkpoint\.mjs attach/);
+  assert.doesNotMatch(yml, /\bsubmit\b|\bpnpm\b|gh release (?:create|edit)|--clobber/);
+  assert.match(pasos[paso(pasos, 'Eliminar la clave temporal de notarización')], /if: always\(\)[\s\S]*node scripts\/macos-notary\.mjs cleanup/);
+});
+
+test('macOS diagnostics: solo consulta el historial y opcionalmente el envío; limpia la clave', () => {
+  const yml = readFileSync(path.join(path.dirname(WORKFLOW), 'macos-notary-diagnostics.yml'), 'utf8');
+  const pasos = pasosDe(jobDe(yml, 'diagnostics'));
+  assert.match(pasos[paso(pasos, 'Consultar historial, estado y log de Apple')], /node scripts\/macos-notary\.mjs diagnostics/);
+  assert.match(pasos[paso(pasos, 'Eliminar la clave temporal de notarización')], /if: always\(\)[\s\S]*node scripts\/macos-notary\.mjs cleanup/);
+  assert.doesNotMatch(yml, /\bsubmit\b|\bstapler\b|gh release|upload-artifact/);
 });
 
 // Updater signing guards (ODD antena-ux-ajustes L3): without them a release could ship with the

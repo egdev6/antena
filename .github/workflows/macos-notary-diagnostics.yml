@@ -1,0 +1,39 @@
+name: 'macOS: diagnóstico de notarización'
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission_id:
+        description: UUID opcional de Apple (vacío lista los últimos envíos)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    if: github.ref == 'refs/heads/main'
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.2'
+      - name: Consultar historial, estado y log de Apple
+        env:
+          SUBMISSION_ID: ${{ inputs.submission_id }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/macos-notary.mjs diagnostics
+      - name: Eliminar la clave temporal de notarización
+        if: always()
+        run: node scripts/macos-notary.mjs cleanup

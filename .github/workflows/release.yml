@@ -1,13 +1,10 @@
-# Release manual (#162): compila el instalador de Windows (NSIS, sin firma de código de Windows) y
-# la app universal de macOS (sin firma de Apple por ahora: #244) y crea un BORRADOR de release con
-# el .exe, el .dmg y el .app.tar.gz del actualizador adjuntos. Solo se lanza a mano y desde main.
-# No publica ni crea tags: el tag v<versión> nace cuando el mantenedor publica el borrador tras revisarlo.
-# Actualizaciones (Ajustes › Acerca de): los artefactos de ambas plataformas se firman con la clave
-# del updater de Tauri (minisign, secretos TAURI_SIGNING_PRIVATE_KEY y TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
-# la misma clave para Windows y macOS; esa firma del updater no es la firma de Apple de #244) y se
-# adjuntan sus .sig y un único latest.json con windows-x86_64, darwin-aarch64 y darwin-x86_64 (el
-# .app.tar.gz universal sirve a las dos arquitecturas de macOS). La app solo ve la versión cuando el
-# borrador se publica (releases/latest).
+# Release manual desde main: crea un BORRADOR con NSIS (sin firma de código de Windows) y,
+# si macOS termina bien, el actualizador universal de la app firmada con Developer ID (#244).
+# El .dmg se envía a Apple sin esperar y queda en Actions: solo macos-release-resume.yml puede
+# adjuntarlo al borrador tras Accepted, staple y verificación. Ningún workflow publica ni crea tags.
+# Minisign (TAURI_SIGNING_PRIVATE_KEY) sigue siendo independiente de Apple: firma el .exe y el
+# .app.tar.gz de la app ya firmada. latest.json comparte ese .tar.gz entre darwin-aarch64 y
+# darwin-x86_64. Ajustes › Acerca de solo ve la release cuando el mantenedor publica el borrador.
 name: Release
 
 on:
@@ -17,6 +14,11 @@ on:
         description: 'Versión (igual que package.json, sin «v»; p. ej. 0.9.0)'
         required: true
         type: string
+      macos:
+        description: 'Preparar macOS (desmarca para una release solo de Windows)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -114,11 +116,16 @@ jobs:
           retention-days: 14
 
   build-macos:
-    name: Compilar la app de macOS
+    name: Firmar la app de macOS y enviar el DMG a Apple
+    # Desactivar macOS omite el job antes de pedir aprobación. Los reruns del mismo
+    # run tampoco deben volver a enviar un DMG que quizá ya llegó a Apple.
+    if: inputs.macos && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    environment: macos-signing
     runs-on: macos-15
     timeout-minutes: 120   # Rust compila las dos arquitecturas del binario universal + dmg, sin caché
     permissions:
       contents: read
+      actions: read
     env:
       VERSION: ${{ inputs.version }}
     steps:
@@ -181,12 +188,21 @@ jobs:
           CI: 'true'
         run: pnpm desktop:node:universal
       - name: Compilar la app y el dmg de macOS
-        # desktop:build:mac compila universal-apple-darwin con --bundles app,dmg; beforeBuildCommand
-        # compila el panel. Como en Windows, ni los hooks ni cargo reciben la clave de firma.
-        # FIRMA DE APPLE PENDIENTE (#244, bloqueada en la cuenta de Apple Developer): sin Developer
-        # ID ni notarización por ahora; cuando exista, este paso es donde se engancharían los
-        # secretos de codesign/notarización. La clave del updater (minisign) es otra cosa y sí va.
-        run: pnpm desktop:build:mac
+        # Tauri firma durante el build (incluidos los binarios externos). El job aprobado
+        # ejecuta el build de main; ni la instalación ni los demás pasos reciben el p12.
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          : "${APPLE_CERTIFICATE:?Falta APPLE_CERTIFICATE}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Falta APPLE_CERTIFICATE_PASSWORD}"
+          : "${APPLE_SIGNING_IDENTITY:?Falta APPLE_SIGNING_IDENTITY}"
+          # Tauri comprueba presencia, no solo el valor: elimina ambas vías de autenticación.
+          for key in "${!APPLE_API_@}"; do unset "$key"; done
+          unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          pnpm desktop:build:mac
       - name: Localizar la app y el dmg
         id: mac
         shell: bash
@@ -197,6 +213,15 @@ jobs:
           test -f "$dmg"
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+      - name: Verificar las firmas de la app, Node y el DMG
+        shell: bash
+        env:
+          APP: ${{ steps.mac.outputs.app }}
+          DMG: ${{ steps.mac.outputs.dmg }}
+        run: |
+          node scripts/macos-verify.mjs app "$APP"
+          hdiutil verify "$DMG"
+          node scripts/macos-verify.mjs dmg "$DMG"
       - name: Empaquetar el actualizador (.app.tar.gz)
         # Igual que el bundler de Tauri (updater_bundle.rs: el .app en la raíz del tar.gz): el
         # actualizador de macOS descarta ese primer componente al extraer. --no-mac-metadata y
@@ -208,24 +233,75 @@ jobs:
           cd "$(dirname "$APP")"
           COPYFILE_DISABLE=1 tar --no-mac-metadata -czf antena.app.tar.gz antena.app
           test -s antena.app.tar.gz
-      - name: Conservar la app de macOS sin firmar
+      - name: Conservar el actualizador de macOS
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: antena-macos-unsigned
-          path: |
-            ${{ steps.mac.outputs.app }}.tar.gz
-            ${{ steps.mac.outputs.dmg }}
+          name: antena-macos-updater
+          path: ${{ steps.mac.outputs.app }}.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - name: Preparar el checkpoint firmado
+        # Falla si hay una marca de esta versión en cualquier run, o si GitHub
+        # no puede confirmarlo. El grupo release serializa el check y la subida.
+        env:
+          DMG: ${{ steps.mac.outputs.dmg }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/macos-notary-checkpoint.mjs stage
+      - name: Conservar el checkpoint firmado
+        id: checkpoint
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-notary-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/antena-notary/checkpoint/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: false
+      - name: Conservar la marca de intento de notarización
+        id: attempt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-notary-attempt-${{ inputs.version }}
+          path: ${{ runner.temp }}/antena-notary/attempt.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: false
+      - name: Confirmar la marca de intento de notarización
+        id: attempt_ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPT_ID: ${{ steps.attempt.outputs.artifact-id }}
+        run: node scripts/macos-notary-checkpoint.mjs confirm-attempt
+      - name: Enviar el DMG a notarizar sin esperar
+        # Tras la marca de GitHub, consulta history con la misma clave de Apple
+        # para bloquear reenvíos aunque ya no exista la marca de un run previo.
+        env:
+          ATTEMPT_ID: ${{ steps.attempt_ready.outputs.attempt_id }}
+          CHECKPOINT_ID: ${{ steps.checkpoint.outputs.artifact-id }}
+          CHECKPOINT_DIGEST: ${{ steps.checkpoint.outputs.artifact-digest }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/macos-notary.mjs submit
+      - name: Conservar el recibo de notarización
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-notary-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/antena-notary/receipt.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: false
+      - name: Eliminar la clave temporal de notarización
+        if: always()
+        run: node scripts/macos-notary.mjs cleanup
 
   sign-and-release:
     name: Firmar y preparar la release
     needs:
       - build-windows
       - build-macos
-    # Un fallo del build de macOS no bloquea la release de Windows: el job corre siempre que
-    # Windows haya compilado bien; los pasos de macOS y su entrada en latest.json se omiten si
-    # el build de macOS no terminó bien (#245).
+    # Windows no depende del éxito de macOS (#416). En caso de fallo, cancelación u
+    # omisión de build-macos (macos: false), se prepara un borrador solo Windows.
     if: ${{ always() && needs.build-windows.result == 'success' }}
     runs-on: windows-2022
     environment: PROD-release
@@ -260,11 +336,11 @@ jobs:
         with:
           name: antena-windows-unsigned
           path: ${{ runner.temp }}/antena-unsigned
-      - name: Descargar la app de macOS sin firmar
+      - name: Descargar el actualizador de macOS
         if: ${{ needs.build-macos.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: antena-macos-unsigned
+          name: antena-macos-updater
           path: ${{ runner.temp }}/antena-macos
       - name: Localizar el instalador para firma
         id: exe
@@ -277,18 +353,14 @@ jobs:
           cp "$RUNNER_TEMP/antena-unsigned/$notes" "$notes"
           test -f "$exe"
           echo "path=$exe" >> "$GITHUB_OUTPUT"
-      - name: Localizar la app de macOS para firma
+      - name: Localizar el actualizador de macOS para firma
         if: ${{ needs.build-macos.result == 'success' }}
-        # el artefacto conserva la estructura relativa al ancestro común (bundle/): macos/ y dmg/
         id: mac
         shell: bash
         run: |
-          tgz="$RUNNER_TEMP/antena-macos/macos/antena.app.tar.gz"
-          dmg="$RUNNER_TEMP/antena-macos/dmg/antena_"$VERSION"_universal.dmg"
+          tgz="$RUNNER_TEMP/antena-macos/antena.app.tar.gz"
           test -f "$tgz"
-          test -f "$dmg"
           echo "tgz=$tgz" >> "$GITHUB_OUTPUT"
-          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
       - name: Preparar signer verificado
         # Ambos paquetes y sus SHA-512 corresponden a pnpm-lock.yaml, pero no se ejecuta código del repo.
         shell: bash
@@ -412,7 +484,6 @@ jobs:
             ${{ steps.exe.outputs.path }}.sig
             ${{ steps.mac.outputs.tgz }}
             ${{ steps.mac.outputs.tgz }}.sig
-            ${{ steps.mac.outputs.dmg }}
             latest.json
           if-no-files-found: error
           retention-days: 14
@@ -422,11 +493,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXE: ${{ steps.exe.outputs.path }}
           TGZ: ${{ steps.mac.outputs.tgz }}
-          DMG: ${{ steps.mac.outputs.dmg }}
           MAC_OK: ${{ needs.build-macos.result }}
         run: |
           if [ "$MAC_OK" = "success" ]; then
-            gh release create "v$VERSION" "$EXE" "$EXE.sig" "$DMG" "$TGZ" "$TGZ.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+            gh release create "v$VERSION" "$EXE" "$EXE.sig" "$TGZ" "$TGZ.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
           else
             gh release create "v$VERSION" "$EXE" "$EXE.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
           fi
