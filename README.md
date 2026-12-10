@@ -93,6 +93,17 @@ pnpm desktop:dev     # app in development mode (uses the code in src/ directly)
 pnpm desktop:build   # installer into src-tauri/target/release/bundle/nsis
 ```
 
+On **macOS**, build the universal app (Apple Silicon and Intel in one binary):
+
+```sh
+pnpm desktop:node:universal   # downloads the official arm64 + x64 Node 24 LTS binaries, pinned version (SHA-256 verified)
+pnpm desktop:build:mac        # universal .app and .dmg into src-tauri/target/universal-apple-darwin/release/bundle
+```
+
+Both are separate from the Windows build: `desktop:build` still produces the same NSIS installer.
+
+**Known limitation — unsigned macOS build.** The `.app` and `.dmg` are not signed or notarized yet, so Gatekeeper blocks them on first open ("cannot be opened because the developer cannot be verified"). To open it anyway: right-click the app › **Open** › **Open** again in the dialog, or run `xattr -dr com.apple.quarantine /Applications/antena.app` after copying it to Applications. Signing and notarization are tracked separately.
+
 The app starts the server on `http://127.0.0.1:4500`, opens the panel and leaves an icon in the tray. **Closing the window leaves it in the tray**: the broadcast program's sources and the Stream Deck keep working. To shut everything down, use «Exit» in the tray menu (it saves and stops the server cleanly).
 
 **Nexo (Windows):** With the Nexo hub open and unified, antena appears in its menu instead of showing its own tray icon. The Nexo quick-actions widget also offers **Iniciar directo / Detener directo** and **Iniciar grabación / Detener grabación** for the connected broadcast program (Meld or OBS). The label follows the current state, and each action reports its result in the widget (for example, when the program is not connected). The prompter and dock items toggle between open and close (**Abrir el prompter / Cerrar el prompter**, **Abrir el dock / Cerrar el dock**) according to whether that window is open. If antena is closed, Nexo opens it and the action runs as soon as the server is ready. Without Nexo, nothing changes; if the hub closes or fails, the normal icon returns. A quit request from Nexo is refused while server settings are dirty or writes are pending. If the status cannot be read (for example, the server is already down), quit is accepted; unsaved drafts in the webview are not visible to this check.
@@ -120,6 +131,8 @@ Panel: http://127.0.0.1:4500/ · prompter: `/prompter` · dock: `/dock`. Without
 | `pnpm app:dev` | Rebuilds the interface on save |
 | `pnpm desktop:dev` | Desktop app in development mode (Tauri) |
 | `pnpm desktop:build` | Builds the Windows installer (NSIS) |
+| `pnpm desktop:node:universal` | Downloads the official arm64 + x64 Node sidecars (macOS universal) |
+| `pnpm desktop:build:mac` | Builds the universal macOS app (.app and .dmg) |
 | `pnpm desktop:node` | Copies your Node into `src-tauri/binaries` (sidecar) |
 | `pnpm fonts` | Downloads Barlow and JetBrains Mono into `public/fonts` |
 | `pnpm test` | Runs the test suite (`node --test`) |

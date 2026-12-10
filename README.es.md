@@ -93,6 +93,17 @@ pnpm desktop:dev     # app en modo desarrollo (usa el código de src/ directamen
 pnpm desktop:build   # instalador en src-tauri/target/release/bundle/nsis
 ```
 
+En **macOS**, genera la app universal (Apple Silicon e Intel en un mismo binario):
+
+```sh
+pnpm desktop:node:universal   # descarga los binarios oficiales de Node 24 LTS arm64 + x64, versión fija (SHA-256 verificado)
+pnpm desktop:build:mac        # .app y .dmg universales en src-tauri/target/universal-apple-darwin/release/bundle
+```
+
+Ambos comandos son independientes del build de Windows: `desktop:build` sigue generando el mismo instalador NSIS.
+
+**Limitación conocida — build de macOS sin firmar.** El `.app` y el `.dmg` todavía no están firmados ni notarizados, así que Gatekeeper los bloquea al abrirlos por primera vez («no se puede abrir porque el desarrollador no está verificado»). Para abrirlo igualmente: clic derecho sobre la app › **Abrir** › **Abrir** de nuevo en el diálogo, o ejecutá `xattr -dr com.apple.quarantine /Applications/antena.app` después de copiarla a Aplicaciones. El firmado y la notarización se siguen por separado.
+
 La app arranca el servidor en `http://127.0.0.1:4500`, abre el panel y deja un icono en la bandeja. **Cerrar la ventana la deja en la bandeja**: las fuentes del programa de emisión y el Stream Deck siguen funcionando. Para apagarlo todo, «Salir» en el menú de la bandeja (guarda y cierra el servidor con orden).
 
 **Nexo (Windows):** Con el hub de Nexo abierto y unificado, antena aparece en su menú en vez de mostrar su propio icono en la bandeja. El widget de acciones rápidas de Nexo ofrece además **Iniciar directo / Detener directo** e **Iniciar grabación / Detener grabación** en el programa de emisión conectado (Meld u OBS). La etiqueta sigue el estado actual y cada acción muestra su resultado en el widget (por ejemplo, si el programa no está conectado). Los elementos del prompter y del dock alternan entre abrir y cerrar (**Abrir el prompter / Cerrar el prompter**, **Abrir el dock / Cerrar el dock**) según esa ventana esté abierta o no. Si antena está cerrada, Nexo la abre y la acción se ejecuta en cuanto el servidor está listo. Sin Nexo no cambia nada; si el hub se cierra o falla, vuelve el icono normal. Se rechaza la salida desde Nexo mientras haya ajustes del servidor sin guardar o escrituras pendientes. Si no se puede leer el estado (por ejemplo, si el servidor ya está cerrado), se acepta la salida; esta comprobación no ve los borradores sin guardar del panel.
@@ -120,6 +131,8 @@ Panel: http://127.0.0.1:4500/ · prompter: `/prompter` · dock: `/dock`. Sin `ap
 | `pnpm app:dev` | Recompila la interfaz al guardar |
 | `pnpm desktop:dev` | App de escritorio en modo desarrollo (Tauri) |
 | `pnpm desktop:build` | Genera el instalador de Windows (NSIS) |
+| `pnpm desktop:node:universal` | Descarga los sidecars de Node arm64 + x64 oficiales (universal de macOS) |
+| `pnpm desktop:build:mac` | Genera la app universal de macOS (.app y .dmg) |
 | `pnpm desktop:node` | Copia tu Node a `src-tauri/binaries` (sidecar) |
 | `pnpm fonts` | Descarga Barlow y JetBrains Mono en `public/fonts` |
 | `pnpm test` | Ejecuta los tests (`node --test`) |
