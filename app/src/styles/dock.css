@@ -22,8 +22,10 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:none;box-shadow
 .d-top{padding:8px 10px;background:var(--gradient-sheen),var(--s1);border-bottom:1px solid var(--line);box-shadow:var(--shadow-edge)}
 .dock-wide .d-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .d-live{display:flex;align-items:center;gap:7px;font:700 13px/1 var(--font-display);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.d-live i{width:9px;height:9px;border-radius:50%;background:var(--color-primitive-neutral-600)}
-.d-live.on{color:var(--pink)}.d-live.on i{background:var(--red);box-shadow:var(--shadow-glow-hot)}
+.d-recording{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;color:var(--muted);white-space:nowrap}
+.d-live>i,.d-recording>i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--color-primitive-neutral-600)}
+.d-live.on,.d-recording.on{color:var(--pink)}
+.d-live.on>i,.d-recording.on>i{background:var(--red);box-shadow:var(--shadow-glow-hot)}
 .d-live b{margin-left:auto;font:600 13px/1 var(--font-mono);letter-spacing:0;color:var(--text);font-variant-numeric:tabular-nums}
 .dock-wide .d-live b{margin-left:8px}
 .d-warns{display:flex;flex-wrap:wrap;gap:4px}

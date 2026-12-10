@@ -52,7 +52,7 @@ test('DEFAULT_CONFIG conserva los campos originales del chat y añade layout ver
   const { DEFAULT_CONFIG } = await import('../src/store.mjs');
   assert.deepEqual(DEFAULT_CONFIG.widgets.chat, {
     platforms: ['twitch', 'youtube'], maxMessages: 12, fadeAfterSec: 0, fontSize: 26,
-    hideCommands: true, hideOwner: true, showPlatform: true, reverse: false,
+    hideCommands: true, hideOwner: true, hideTimers: false, showPlatform: true, reverse: false,
     animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '',
   });
   assert.deepEqual(DEFAULT_CONFIG.widgets.chatVariants, []);
@@ -80,7 +80,7 @@ test('Store.load conserva el chat legacy y completa layout y chatVariants ausent
     const s = await new Store(dir).load();
     assert.deepEqual(s.config.widgets.chat, {
       platforms: ['youtube'], maxMessages: 7, fadeAfterSec: 0, fontSize: 26,
-      hideCommands: true, hideOwner: true, showPlatform: true, reverse: true,
+      hideCommands: true, hideOwner: true, hideTimers: false, showPlatform: true, reverse: true,
       animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '.antiguo{}',
     });
     assert.deepEqual(s.config.widgets.chatVariants, []);

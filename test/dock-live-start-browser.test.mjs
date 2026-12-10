@@ -1,9 +1,10 @@
 // #158: prueba el dock compilado contra Meld simulado, sin conexiones a plataformas.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { buildInto } from '../scripts/perf.mjs';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
 import { findChrome, closeChrome, openChromePage, waitDom, buttonByText, clickWhen } from './helpers/react-browser.mjs';
@@ -32,11 +33,18 @@ const card = `document.querySelector('[aria-label="Control de emisión"]')`;
 const dialog = `document.querySelector('dialog[open]')`;
 const counter = platform => `${card}.querySelector('[data-platform="${platform}"]')`;
 
+let bin, appDist;
+before(async () => {
+  bin = await findChrome();
+  if (!bin) return;
+  // Se prueba el código candidato sin depender de un app/dist anterior.
+  appDist = await mkdtemp(path.join(tmpdir(), 'dock-stream-ui-'));
+  await buildInto(appDist);
+});
+after(async () => { if (appDist) await rm(appDist, { recursive: true, force: true }); });
+
 async function start(t) {
-  const bin = await findChrome();
   if (!bin) { t.skip('sin Chrome local; define CHROME_PATH'); return null; }
-  // Si hay Chrome, un build ausente es un fallo y no un skip silencioso.
-  await stat(new URL('../app/dist/index.html', import.meta.url));
   const dir = await mkdtemp(path.join(tmpdir(), 'dock-stream-control-'));
   const meld = streamFake(); let app;
   t.after(async () => {
@@ -50,7 +58,7 @@ async function start(t) {
     await rm(dir, { recursive: true, force: true });
   });
   await new Promise(resolve => meld.server.listen(0, '127.0.0.1', resolve));
-  app = await createApp({ dataDir: path.join(dir, 'data'), mediaDir: path.join(dir, 'media'), push: {}, log: () => {} });
+  app = await createApp({ dataDir: path.join(dir, 'data'), mediaDir: path.join(dir, 'media'), appDist, push: {}, log: () => {} });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const api = async (method, url, body) => {
@@ -78,11 +86,16 @@ async function start(t) {
       window.clearTimeout = id => { if (id === fakeId) callback = null; else realClear(id); };
       window.__expireStream = () => { const fn = callback; callback = null; if (fn) fn(); return !!fn; };
       window.__hasStreamDeadline = () => !!callback;
-      window.__streamResponses = 0; const realFetch = window.fetch.bind(window);
-      window.fetch = (url, opts) => realFetch(url, opts).then(response => {
-        if (String(url).includes('/api/meld/stream')) window.__streamResponses++;
-        return response;
-      });
+      window.__streamResponses = 0; window.__streamBodies = [];
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) => {
+        const stream = String(url).includes('/api/meld/stream');
+        if (stream) window.__streamBodies.push(JSON.parse(opts.body));
+        return realFetch(url, opts).then(response => {
+          if (stream) window.__streamResponses++;
+          return response;
+        });
+      };
     })();` });
     await chrome.cdp.send('Page.navigate', { url: `${base}/dock` });
     await waitDom(chrome.cdp, `!!document.querySelector('.dock')`, { timeoutMs: 20000 });
@@ -123,6 +136,7 @@ test('iniciar y terminar esperan la confirmación de Meld y cada uno pide confir
   const previous = await f.api('GET', '/api/session');
   await openConfirmation(chrome, 'Iniciar directo'); await confirm(chrome);
   await waitDom(chrome.cdp, `!!(${button('Iniciando…')}) && window.__hasStreamDeadline() && window.__streamResponses === 1`);
+  assert.deepEqual(await dom(chrome, 'window.__streamBodies'), [{ action: 'start', record: true }]);
   assert.deepEqual(calls(f.meld), [[12, 'meld.startStreamingAction']]);
   assert.equal((await f.api('GET', '/api/session')).id, previous.id);
   assert.doesNotMatch(await dom(chrome, `${card}.textContent`), /En directo/i);
@@ -138,6 +152,7 @@ test('iniciar y terminar esperan la confirmación de Meld y cada uno pide confir
   assert.deepEqual(calls(f.meld), [[12, 'meld.startStreamingAction']]);
   await openConfirmation(chrome, 'Terminar directo'); await confirm(chrome);
   await waitDom(chrome.cdp, `!!(${button('Terminando…')}) && window.__streamResponses === 2`);
+  assert.deepEqual(await dom(chrome, 'window.__streamBodies'), [{ action: 'start', record: true }, { action: 'stop' }]);
   assert.deepEqual(calls(f.meld), [[12, 'meld.startStreamingAction'], [12, 'meld.stopStreamingAction']]);
   await f.report(false);
   await waitDom(chrome.cdp, `!!(${button('Iniciar directo')}) && !window.__hasStreamDeadline()`);

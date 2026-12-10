@@ -174,7 +174,8 @@ test('release: las guardas rechazan releases y tags existentes y fallan cerradas
         const prefix = 'gh() { return "$GH_STATUS"; }\ngit() { printf "%s\\n" "$*" >> "$CALLS"; return "$GIT_STATUS"; }\n';
         const r = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', prefix + guard.run], {
           encoding: 'utf8', timeout: 60_000,
-          env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, VERSION: '1.2.3', GITHUB_REPOSITORY: 'egdev6/antena', GH_STATUS: String(row.gh), GIT_STATUS: String(row.git), CALLS: calls },
+          // HOME: on the hosted macOS runner a Homebrew shim on PATH writes «$HOME must be set to run brew» to stderr without it (#407).
+          env: { PATH: process.env.PATH, HOME: process.env.HOME, SystemRoot: process.env.SystemRoot, VERSION: '1.2.3', GITHUB_REPOSITORY: 'egdev6/antena', GH_STATUS: String(row.gh), GIT_STATUS: String(row.git), CALLS: calls },
         });
         assert.equal(r.status, row.status, r.stderr);
         assert.equal(r.stdout, row.out);

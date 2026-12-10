@@ -136,7 +136,7 @@ import { connect, DEMO, demoChat, setCss, qs } from '/widgets/widget.js';
 import { CHAT_ANIMS } from '/widgets/chat-anims.js';
 const root = document.getElementById('root');
 const variantId = qs.get('variant');
-const DEFAULT_CHAT = { platforms: ['twitch', 'youtube'], maxMessages: 12, fadeAfterSec: 0, fontSize: 26, hideCommands: true, hideOwner: true, showPlatform: true, reverse: false, animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '' };
+const DEFAULT_CHAT = { platforms: ['twitch', 'youtube'], maxMessages: 12, fadeAfterSec: 0, fontSize: 26, hideCommands: true, hideOwner: true, hideTimers: false, showPlatform: true, reverse: false, animIn: 'slide', animOut: 'slide', layout: 'vertical', css: '' };
 let cfg = { ...DEFAULT_CHAT };
 // Las mismas animaciones para entrar y salir: las direccionales siguen al orden y al layout.
 // En vertical se conserva la caída por gravedad; en horizontal sigue el eje de la fila.
@@ -149,7 +149,8 @@ let demoN = 0;
 function visible(m) {
   if (!cfg.platforms?.includes(m.platform)) return false;
   if (cfg.hideCommands && m.command) return false;
-  return !(cfg.hideOwner !== false && m.owner); // lo que escribes tú (y los mensajes programados) no sale en pantalla
+  if (cfg.hideTimers === true && m.timer === true) return false;
+  return !(cfg.hideOwner !== false && m.owner);
 }
 
 // Icono de plataforma en la cabecera del mensaje (se añade o se quita al cambiar showPlatform).
@@ -280,7 +281,7 @@ function setPreview(on) {
   if (on) playDemo();
   else real.filter(visible).slice(-(Number(cfg.maxMessages) || 12)).forEach(render);
 }
-// Backlog: the last maxMessages visible messages, so hidden ones (yours, commands, other platforms) do not use up the limit.
+// Backlog: the last maxMessages visible messages. Filtered messages do not use up the limit.
 connect({
   widgets: s => { apply(s.widgets); if (first && !DEMO) { (s.chat || []).forEach(keep); if (!preview) (s.chat || []).filter(visible).slice(-(Number(cfg.maxMessages) || 12)).forEach(render); } first = false; },
   chat: m => { if (DEMO) return; keep(m); if (!preview) render(m); },

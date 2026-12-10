@@ -3,6 +3,7 @@
 import { EventEmitter } from 'node:events';
 
 const T = { signal: 1, propertyUpdate: 2, init: 3, idle: 4, debug: 5, invokeMethod: 6, connectToSignal: 7, disconnectFromSignal: 8, setProperty: 9, response: 10 };
+const RETRY_MIN_MS = 5000, RETRY_MAX_MS = 60_000;
 
 // Observadores de pista (S10): Meld avisa del volumen real con gainUpdated(trackId, gain, muted),
 // solo de las pistas registradas con registerTrackObserver(contexto, trackId). Mientras se
@@ -36,6 +37,7 @@ export class Meld extends EventEmitter {
     this.pending = new Map();
     this.sockets = new Set();
     this.retryTimer = null;
+    this.retryDelay = RETRY_MIN_MS;
     this.closePromise = null;
     this.methods = {};   // nombre → índice
     this.signals = {};   // índice → nombre
@@ -53,12 +55,27 @@ export class Meld extends EventEmitter {
   setStatus(p) { this.status = { ...this.status, ...p }; this.emit('status', this.status); }
   get connected() { return this.status.state === 'conectado'; }
 
+  // Perder el transporte no es una confirmación de fin de directo.
+  setUnavailable(state, error = null) {
+    const wasStreaming = this.status.streaming;
+    this.setStatus({ state, streaming: false, streamingKnown: false, recordingKnown: false, error });
+    if (wasStreaming) this.emitSession(); // Sustituye también el snapshot SSE de la sesión.
+  }
+
   start(url) {
     if (this.closePromise) return;
     if (url) this.url = url;
     this.stopped = false;
+    this.retryDelay = RETRY_MIN_MS;
     this.connect();
   }
+
+  retryNow(url) {
+    if (this.closePromise || this.ws) return;
+    if (this.stopped) this.start(url);
+    else this.connect(); // Salta la espera, sin reiniciar el backoff ni sustituir un socket activo.
+  }
+
   stop() {
     if (this.closePromise) return this.closePromise;
     this.stopped = true;
@@ -68,7 +85,7 @@ export class Meld extends EventEmitter {
     for (const ws of this.sockets) {
       try { ws.close(); } catch {}
     }
-    this.setStatus({ state: 'desconectado', streamingKnown: false, recordingKnown: false });
+    this.setUnavailable('desconectado');
   }
 
   /** Corte terminal: conserva RPC aceptadas y espera cierre físico, sin deadline propio. */
@@ -96,7 +113,7 @@ export class Meld extends EventEmitter {
         if (result.status === 'rejected') errors.push(result.reason);
       }
       this.ws = null;
-      try { this.setStatus({ state: 'desconectado', streamingKnown: false, recordingKnown: false }); } catch (error) { errors.push(error); }
+      try { this.setUnavailable('desconectado'); } catch (error) { errors.push(error); }
       if (errors.length) throw new AggregateError(errors, 'No se pudo cerrar la conexión con Meld.');
     });
     return this.closePromise;
@@ -114,12 +131,16 @@ export class Meld extends EventEmitter {
     try { ws = new WebSocket(this.url); } catch (e) { return this.retry(e); }
     this.ws = ws;
     this.sockets.add(ws);
-    this.setStatus({ state: 'conectando', streamingKnown: false, recordingKnown: false, error: null });
     ws.onopen = () => {
       if (this.stopped || ws !== this.ws) return;
       this.send({ type: T.init }, true).then(data => {
         if (!this.stopped && ws === this.ws) this.onInit(data);
-      }).catch(e => { try { this.log('[meld]', e.message); } catch {} });
+      }).catch(e => {
+        try { this.log('[meld]', e.message); } catch {}
+        if (this.stopped || ws !== this.ws) return;
+        this.retry(e);
+        try { ws.close(); } catch {}
+      });
     };
     ws.onmessage = ev => this.onMessage(JSON.parse(ev.data), ws);
     ws.onerror = () => {};
@@ -131,18 +152,20 @@ export class Meld extends EventEmitter {
       if (ws !== this.ws) return;
       this.retry(new Error('No se puede conectar con Meld. ¿Está abierto y con «Allow remote connections» activado?'));
     };
+    this.setUnavailable('buscando');
   }
   retry(err) {
-    if (this.closePromise) return;
-    this.setStatus({ state: this.stopped ? 'desconectado' : 'reintentando', streamingKnown: false, recordingKnown: false, error: this.stopped ? null : err.message });
+    if (this.stopped || this.closePromise) return;
+    this.ws = null;
+    this.clearGainTimer();
     this.clearRetry();
-    if (!this.stopped) {
-      const timer = setTimeout(() => {
-        if (!this.stopped && this.retryTimer === timer) this.connect();
-      }, 5000);
-      this.retryTimer = timer;
-      timer.unref?.();
-    }
+    const timer = setTimeout(() => {
+      if (!this.stopped && this.retryTimer === timer) this.connect();
+    }, this.retryDelay);
+    this.retryTimer = timer;
+    timer.unref?.();
+    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
+    this.setUnavailable('desconectado', err.message);
   }
 
   send(msg, expectResponse = false) {
@@ -188,6 +211,7 @@ export class Meld extends EventEmitter {
     this.clearGainTimer();
     this.gains.clear();
     this.observedTracks.clear();
+    this.retryDelay = RETRY_MIN_MS;
     this.setStatus({ state: 'conectado', error: null, version: this.values.version ?? 1, streaming: !!this.values.isStreaming,
       streamingKnown: typeof this.values.isStreaming === 'boolean', recording: !!this.values.isRecording,
       recordingKnown: typeof this.values.isRecording === 'boolean' });
@@ -201,7 +225,7 @@ export class Meld extends EventEmitter {
       if (p?.ws === ws) p.resolve(m.data);
       return;
     }
-    if (this.stopped || ws !== this.ws) return;
+    if (this.stopped || ws !== this.ws || !this.connected) return;
     if (m.type === T.propertyUpdate) {
       for (const upd of m.data || []) {
         if (upd.object !== 'meld') continue;
@@ -322,7 +346,7 @@ export class Meld extends EventEmitter {
       return { id: t.id, name: t.name, muted: t.muted === undefined ? !!seen?.muted : !!t.muted,
         monitoring: !!t.monitoring, parent: t.parent || null, gain: seen ? seen.gain : null };
     });
-    return { scenes, tracks, streaming: !!this.values.isStreaming, recording: !!this.values.isRecording };
+    return { scenes, tracks, streaming: this.connected && !!this.values.isStreaming, recording: !!this.values.isRecording };
   }
 
   // ---- búsquedas por nombre o id ----

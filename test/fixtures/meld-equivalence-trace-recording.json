@@ -27,7 +27,7 @@
     {"sse":"status","meld":{"state":"desconectado","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},
     {"sse":"status","meld":{"state":"desconectado","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},
     {"sse":"status","meld":{"state":"desconectado","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},
-    {"sse":"status","meld":{"state":"conectando","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},
+    {"sse":"status","meld":{"state":"buscando","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},
     {"sse":"status","meld":{"state":"conectado","streaming":false,"streamingKnown":true,"recording":false,"recordingKnown":true,"recordingWarning":null,"version":2,"error":null}},
     {"sse":"meld","meld":{"scenes":[],"tracks":[],"streaming":false,"recording":false}},
     {"sse":"status","meld":{"state":"conectado","streaming":false,"streamingKnown":true,"recording":false,"recordingKnown":true,"recordingWarning":null,"version":2,"error":null}},
@@ -93,7 +93,7 @@
     {"sse":"status","meld":{"state":"desconectado","streaming":false,"streamingKnown":false,"recording":true,"recordingKnown":false,"recordingWarning":null,"version":2,"error":null}}
   ],
   "steps": [
-    {"step":"connect","result":{"status":200,"body":{"state":"conectando","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},"lifecycle":["stop",["start",true]],"sameStatusObject":true},
+    {"step":"connect","result":{"status":200,"body":{"state":"buscando","streaming":false,"streamingKnown":false,"recording":false,"recordingKnown":false,"recordingWarning":null,"version":null,"error":null}},"lifecycle":["stop",["start",true]],"sameStatusObject":true},
     {"step":"owned-start","result":{"status":200,"body":{"requested":"start","streaming":false}}},
     {"step":"duplicate-start","result":{"status":409,"body":{"error":"Ya hay una orden pendiente de confirmación del programa de emisión."}}},
     {"step":"owned-stop","result":{"status":200,"body":{"requested":"stop","streaming":true}}},

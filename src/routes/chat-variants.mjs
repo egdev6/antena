@@ -27,9 +27,9 @@ export function registerChatVariantsRoutes({ route, store }) {
     return variant;
   };
   const validate = variant => {
-    // validatePatch permite null por compatibilidad genérica; una variante completa no lo admite.
+    // Conserva los errores de los campos obligatorios; el esquema valida también los opcionales.
     for (const field of CHAT_FIELDS) {
-      if (variant[field] == null) throw httpError(400, `${field}: no puede estar vacío`);
+      if (!CONFIG_SCHEMA.widgets.chat[field].optional && variant[field] == null) throw httpError(400, `${field}: no puede estar vacío`);
     }
     const errors = validatePatch({ widgets: { chatVariants: [variant] } });
     if (errors.length) throw httpError(400, errors.map(e => e.message).join('; '));

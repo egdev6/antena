@@ -1,54 +1,62 @@
 # Platform events → alerts
 
-Which real platform event produces which antena alert, checked against the official
-documentation (Twitch EventSub reference, YouTube Live Streaming API `liveChatMessages`).
-Each row is pinned by `test/event-mapping.test.mjs`.
+Alert mappings checked against the [Twitch EventSub reference](https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/)
+and [YouTube `liveChatMessages`](https://developers.google.com/youtube/v3/live/docs/liveChatMessages).
+`test/event-mapping.test.mjs` and `test/youtube-jewels.test.mjs` use synthetic payloads to check
+rendered alerts and deduplication. No live accounts or Twitch CLI were used.
 
 ## Twitch (EventSub)
 
-| EventSub type (version) | Alert | Fields used | Notes |
+| EventSub type (version) | Alert | Event fields used | Notes |
 | --- | --- | --- | --- |
-| `channel.follow` (2) | `follow` | `user_name` | Also adds to the follower goal total (#132). |
-| `channel.subscribe` (1) | `sub` | `user_name`, `tier` | Ignored when `is_gift` is true: the gift alert covers it. |
-| `channel.subscription.message` (1) | `resub` | `user_name`, `tier`, `cumulative_months`, `message.text` | |
-| `channel.subscription.gift` (1) | `giftsub` | `user_name`, `total`, `tier` | Anonymous gifts show «Anónimo». |
-| `channel.cheer` (1) | `cheer` | `user_name`, `bits`, `message` | Cheermotes are stripped; anonymous cheers show «Anónimo». |
-| `channel.bits.use` (1) | `cheer` | `user_name`, `bits`, `message.text`, `power_up.type` | Only `power_up` / `custom_power_up`: Power-ups spend bits without a `channel.cheer`. Type `cheer` is ignored (already alerted by `channel.cheer`). |
-| `channel.raid` (1) | `raid` | `from_broadcaster_user_name`, `viewers` | |
-| `channel.channel_points_custom_reward_redemption.add` (1) | `redemption` | `user_name`, `reward.title`, `reward.cost`, `user_input` | |
-| `channel.chat.notification` (1) | `streak` | `chatter_user_name`, `chatter_user_id`, `watch_streak.streak_count`, `watch_streak.channel_points_awarded`, `message.text` | Only `notice_type: watch_streak`; other notices use their own subscriptions and do not alert here. |
+| `channel.follow` (2) | `follow` | `user_name`, `user_id`, `followed_at` | Only the display name goes on the card. The ID and date feed the follower registry; the event also adds to the follower goal total (#132). |
+| `channel.subscribe` (1) | `sub` | `user_name`, `tier`, `is_gift` | Ignored when `is_gift` is true: the gift batch alerts instead. |
+| `channel.subscription.message` (1) | `resub` | `user_name`, `tier`, `cumulative_months`, `message.text` | A resub notice, not every automatic renewal. The message may be empty; the card still shows cumulative months. |
+| `channel.subscription.gift` (1) | `giftsub` | `user_name`, `total`, `tier`, `is_anonymous` | Uses the batch total, not `cumulative_total`. Anonymous gifts show «Anónimo». |
+| `channel.cheer` (1) | `cheer` | `user_name`, `bits`, `message`, `is_anonymous` | Anonymous cheers show «Anónimo». Twitch supplies plain text here, so stripping cheermotes is heuristic. |
+| `channel.bits.use` (1) | `cheer` | `user_name`, `bits`, `type`, `message.text`, `message.fragments`, `power_up.type` | Only `power_up` / `custom_power_up`. Plain `cheer` is left to `channel.cheer`. When fragments are present, only `cheermote` fragments are removed, not ordinary text like `v2`. |
+| `channel.raid` (1) | `raid` | `from_broadcaster_user_name`, `viewers` | Incoming raids only (`to_broadcaster_user_id` condition). |
+| `channel.channel_points_custom_reward_redemption.add` (1) | `redemption` | `user_name`, `reward.title`, `reward.cost`, `user_input` | Custom Channel Points rewards. The card displays title and input; cost is available as `{cost}`. |
+| `channel.chat.notification` (1) | `streak` | `chatter_user_name`, `chatter_user_id`, `watch_streak.streak_count`, `watch_streak.channel_points_awarded`, `message.text` | Only `notice_type: watch_streak` from someone other than the broadcaster. Other chat notices do not alert here. |
 
-Redelivered notifications keep the same message id (`tw:<message_id>`) and the bus drops the
-second copy.
+Redelivered notifications keep the same `metadata.message_id` (`tw:<message_id>` in Antena),
+and the alert bus drops the second copy within its ten-minute window. Tier codes `1000`,
+`2000` and `3000` map to 1, 2 and 3. Twitch [removed `combo` from `channel.bits.use` v1](https://dev.twitch.tv/docs/change-log/#2026-04-02);
+there is no separate combo alert. We did not confirm live delivery, including overlap between
+Power-ups and ordinary cheers beyond the documented type distinction.
 
 ## YouTube (live chat)
 
-| `snippet.type` | Alert | Fields used | Notes |
+The name on each card comes from `authorDetails.displayName`. Regular alerts deduplicate by
+`yt:<item.id>` in the same ten-minute window; the first poll is a silent baseline. Membership
+messages require a channel with active memberships (YouTube Partner Program).
+
+| `snippet.type` | Alert | Fields used (under `snippet`) | Notes |
 | --- | --- | --- | --- |
-| `superChatEvent` | `superchat` | `amountMicros`, `amountDisplayString`, `currency`, `userComment` | |
-| `superStickerEvent` | `supersticker` | `amountMicros`, `amountDisplayString`, `superStickerMetadata.altText` | |
-| `newSponsorEvent` | `member` | `memberLevelName`, `isUpgrade` | Channel memberships only (YouTube Partner Program). |
-| `memberMilestoneChatEvent` | `milestone` | `memberMonth`, `memberLevelName`, `userComment` | Channel memberships only. |
-| `membershipGiftingEvent` | `giftmember` | `giftMembershipsCount`, `giftMembershipsLevelName` | Channel memberships only. |
-| `giftMembershipReceivedEvent` | — | | One per receiver of a gift: the gifting event already alerts once. |
-| `giftEvent` | `jewels` | `authorChannelId`, `giftDetails.jewelsAmount`, `giftName`, `giftUrl`, `altText`, `comboCount` | One alert per message id after the combo is quiet; owner's gifts are ignored. |
+| `superChatEvent` | `superchat` | `superChatDetails`: `amountMicros`, `amountDisplayString`, `currency`, `userComment` | The card shows the API's formatted amount and the comment; `{amount}` is in currency units. |
+| `superStickerEvent` | `supersticker` | `superStickerDetails`: `amountMicros`, `amountDisplayString`, `superStickerMetadata.altText` | Shows the formatted amount. The sticker alt text is available as `{sticker}`. |
+| `newSponsorEvent` | `member` | `newSponsorDetails`: `memberLevelName`, `isUpgrade` | Joins and upgrades use the same alert type; `{upgrade}` is true for upgrades. |
+| `memberMilestoneChatEvent` | `milestone` | `memberMilestoneChatDetails`: `memberMonth`, `memberLevelName`, `userComment` | Shows months and comment; level is available as `{level}`. |
+| `membershipGiftingEvent` | `giftmember` | `membershipGiftingDetails`: `giftMembershipsCount`, `giftMembershipsLevelName` | One alert for the batch, attributed to the gifter. |
+| `giftMembershipReceivedEvent` | — | None for alerts; `giftMembershipReceivedDetails.associatedMembershipGiftingMessageId` links the receipt to its batch. | One message per recipient, with its own ID. No alert or counter increment; the batch alert covers it even if the receipt arrives first. |
+| `giftEvent` | `jewels` | `authorChannelId`, `giftDetails`: `jewelsAmount`, `giftName`, `giftUrl`, `altText`, `comboCount` | One alert per message ID after the combo is quiet; owner's gifts are ignored. |
 | `YouTube textMessageEvent` | `streak` | platform, private author ID, display name, locally calculated streak | First message in a session, when the configured consecutive-session minimum is met. |
 
 Jewels gifts, including a non-combo (`comboCount` 0), wait for one chat polling interval
 plus five quiet seconds; every update of the same id restarts the wait. This allows the next
 poll to bring a combo update. The first poll is silent, including later updates of ids seen
-in that baseline. The final count is `max(comboCount, 1)`; we assume the API's
-`jewelsAmount` ("the amount of Jewels redeemed for the gift") is per gift, so `{amount}`
-is `jewelsAmount × max(comboCount, 1)`. IDs already announced are remembered for the life
-of the process, rather than using the bus's ten-minute duplicate window, so the total sent
-is final: a combo update that arrives after its alert is ignored. A gift without a numeric
-`jewelsAmount` is not treated as a gift. A pending gift
-is discarded and logged on application shutdown before its quiet window ends. Gifts count
-as events and appear in the timeline and credits; they do not contribute to the euro-based
+in that baseline. The final count is `max(comboCount, 1)`. The docs do not confirm whether
+`jewelsAmount` is per gift or cumulative for a combo; Antena keeps the per-gift assumption,
+so `{amount}` is `jewelsAmount × max(comboCount, 1)`. IDs already announced are remembered
+for the life of the process, rather than using the bus's ten-minute duplicate window, so a
+combo update that arrives after its alert is ignored. Missing or nonnumeric `jewelsAmount`
+is ignored (finite numbers and nonblank numeric strings are accepted). A pending gift is
+discarded and logged on application shutdown before its quiet window ends. Gifts count as
+events and appear in the timeline and credits; they do not contribute to the euro-based
 Super Chat metric and have no separate Jewels aggregate.
 
-**There is no subscription event in the YouTube live chat.** New channel subscribers are
-detected separately by polling, not by a `newSubscriberEvent` chat message.
+**`newSubscriberEvent` is not a valid YouTube live-chat type.** New channel subscribers
+are detected separately by polling `subscriptions.list`, not through `liveChatMessages`.
 
 ## Welcome on first chat
 

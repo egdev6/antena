@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { fakeObs } from './helpers/fake-obs.mjs';
+import { recordingClock } from './helpers/fake-meld-recording.mjs';
 
+const STREAM_START_TIMEOUT = 'El directo no se confirmó a tiempo: no se inició la grabación. Comprueba la grabación.';
+const STREAM_START_UNCERTAIN = 'No se pudo comprobar el estado del directo: no se inició la grabación. Comprueba la grabación.';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label) {
@@ -14,7 +17,9 @@ async function until(check, label) {
 }
 async function fixture(t, { recordOnStart = true, waitReady = true, delayStatus = 0, ...options } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'obs-recording-'));
-  const fake = fakeObs(options), sockets = new Set();
+  const fake = fakeObs(options), sockets = new Set(), clock = recordingClock();
+  const schedule = t.mock.method(clock.timers, 'setTimeout').mock;
+  const expireBy = elapsed => schedule.calls.at(-1)?.arguments[1] <= elapsed ? clock.expire() : 0;
   fake.server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
   let app;
   t.after(async () => {
@@ -26,7 +31,8 @@ async function fixture(t, { recordOnStart = true, waitReady = true, delayStatus 
   });
   await listen(fake.server);
   if (delayStatus) fake.delayRequest('GetRecordStatus', delayStatus);
-  app = await createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'), push: {}, log: () => {} });
+  app = await createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'), push: {}, log: () => {},
+    recordingTimers: clock.timers });
   await listen(app.server);
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const api = async (method, url, body) => {
@@ -36,16 +42,20 @@ async function fixture(t, { recordOnStart = true, waitReady = true, delayStatus 
   };
   const status = async () => (await api('GET', '/api/status')).body.meld;
   const calls = () => fake.requests.filter(r => /^(Start|Stop|Toggle)(Stream|Record)$/.test(r.requestType)).map(r => r.requestType);
-  const stream = action => api('POST', '/api/program/stream', { action });
+  const stream = action => api('POST', '/api/program/stream', action === 'start' ? { action, record: true } : { action });
   const command = (command, route = '/api/meld/command') => api('POST', route, { command });
+  const sync = async () => {
+    // Barrera pública en el mismo WebSocket para comprobar qué órdenes llegaron.
+    assert.deepEqual(await api('POST', '/api/program/scene', { scene: 'Camera' }), { status: 200, body: { scene: 'Camera' } });
+  };
   const recordEvent = async (state, active, outputPath = null) => {
     fake.emit('RecordStateChanged', { outputActive: active, outputState: `OBS_WEBSOCKET_OUTPUT_${state}`, outputPath });
-    assert.deepEqual(await api('POST', '/api/program/scene', { scene: 'Camera' }), { status: 200, body: { scene: 'Camera' } });
+    await sync();
   };
   assert.equal((await api('PUT', '/api/config', { program: { kind: 'obs' },
     obs: { url: `ws://127.0.0.1:${fake.server.address().port}` }, meld: { autoSession: false, recordOnStart } })).status, 200);
   if (waitReady) await until(async () => (await status()).state === 'conectado', 'OBS ready');
-  return { app, fake, api, status, calls, stream, command, recordEvent,
+  return { app, fake, api, status, calls, stream, command, sync, recordEvent, expireBy,
     drop: () => { for (const socket of sockets) socket.destroy(); } };
 }
 const ok = { status: 200, body: { ok: true } };
@@ -93,13 +103,30 @@ test('record state transitions preserve confirmed booleans; pause still means an
   }
 });
 
-test('record-on-start waits for both confirmed outputs, then stops only the owned recording', async t => {
+test('S4: a bare start goes live without auto-recording in OBS', async t => {
+  const f = await fixture(t, { deferStreamConfirmation: true });
+  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start' }), started);
+  assert.deepEqual(f.calls(), ['StartStream']);
+  f.fake.confirmStream();
+  await until(async () => (await f.status()).streaming, 'confirmed stream');
+  await f.sync();
+  assert.deepEqual(f.calls(), ['StartStream']);
+  f.expireBy(120_000);
+  const status = await f.status();
+  assert.deepEqual([status.streaming, status.recording, status.recordingKnown, status.recordingWarning], [true, false, true, null]);
+});
+
+test('record-on-start waits for delayed OBS confirmation, then stops only the owned recording', async t => {
   const f = await fixture(t, { deferStreamConfirmation: true, deferRecordConfirmation: true });
   assert.deepEqual(await f.stream('start'), started);
+  f.expireBy(60_000);
   assert.deepEqual(f.calls(), ['StartStream']);
-  assert.deepEqual([(await f.status()).streaming, (await f.status()).recording], [false, false]);
+  const pending = await f.status();
+  assert.deepEqual([pending.streaming, pending.recording, pending.recordingWarning], [false, false, null]);
   f.fake.confirmStream();
-  await until(() => f.calls().includes('StartRecord'), 'StartRecord');
+  await until(async () => (await f.status()).streaming, 'confirmed stream');
+  await f.sync();
+  assert.deepEqual(f.calls(), ['StartStream', 'StartRecord']);
   assert.deepEqual([(await f.status()).streaming, (await f.status()).recording, (await f.status()).recordingKnown], [true, false, true]);
   f.fake.confirmRecord();
   await until(async () => (await f.status()).recording, 'record started');
@@ -117,6 +144,65 @@ test('record-on-start waits for both confirmed outputs, then stops only the owne
   assert.equal((await f.status()).recordingWarning, null);
 });
 
+test('OBS stream-start timeout warns at two minutes and never records on late confirmation', async t => {
+  const f = await fixture(t, { deferStreamConfirmation: true });
+  assert.deepEqual(await f.stream('start'), started);
+  f.expireBy(119_999);
+  assert.equal((await f.status()).recordingWarning, null);
+  f.expireBy(120_000);
+  const expired = await f.status();
+  assert.deepEqual([expired.streaming, expired.recording, expired.recordingWarning], [false, false, STREAM_START_TIMEOUT]);
+  assert.deepEqual(f.calls(), ['StartStream']);
+  f.fake.confirmStream();
+  await until(async () => (await f.status()).streaming, 'late stream confirmation');
+  await f.sync();
+  assert.deepEqual(f.calls(), ['StartStream']);
+  assert.equal((await f.status()).recordingWarning, STREAM_START_TIMEOUT);
+});
+
+test('OBS connection loss while waiting warns and drops the recording intent', async t => {
+  const f = await fixture(t, { deferStreamConfirmation: true });
+  assert.deepEqual(await f.stream('start'), started);
+  f.fake.invalidateSession();
+  await until(async () => (await f.status()).state === 'error', 'invalidated session');
+  const lost = await f.status();
+  assert.deepEqual([lost.streamingKnown, lost.recording, lost.recordingWarning], [false, false, STREAM_START_UNCERTAIN]);
+  f.expireBy(120_000);
+  f.fake.confirmStream();
+  assert.equal((await f.api('POST', '/api/program/connect', {})).status, 200);
+  await until(async () => {
+    const status = await f.status();
+    return status.state === 'conectado' && status.streaming;
+  }, 'reconnected to live OBS');
+  await f.sync();
+  assert.deepEqual(f.calls(), ['StartStream']);
+  assert.equal((await f.status()).recordingWarning, STREAM_START_UNCERTAIN);
+});
+
+test('a rejected OBS stream start only reports the stream error', async t => {
+  const f = await fixture(t);
+  const before = await f.api('GET', '/api/session'), archives = await f.api('GET', '/api/sessions');
+  f.fake.failRequest('StartStream');
+  assert.deepEqual(await f.stream('start'), { status: 500, body: { error: 'OBS rechazó la petición «StartStream».' } });
+  f.expireBy(120_000);
+  const status = await f.status();
+  assert.deepEqual([status.streaming, status.recording, status.recordingWarning], [false, false, null]);
+  assert.deepEqual(f.calls(), ['StartStream']);
+  assert.deepEqual(await f.api('GET', '/api/session'), before); assert.deepEqual(await f.api('GET', '/api/sessions'), archives);
+});
+
+test('generic OBS streaming supersedes a pending dock recording without warning', async t => {
+  const f = await fixture(t, { deferStreamConfirmation: true });
+  assert.deepEqual(await f.stream('start'), started);
+  assert.deepEqual(await f.command('meld.toggleStreamingAction'), ok);
+  f.fake.confirmStream();
+  await until(async () => (await f.status()).streaming, 'generic stream confirmed');
+  await f.sync();
+  f.expireBy(120_000);
+  assert.deepEqual(f.calls(), ['StartStream', 'ToggleStream']);
+  assert.equal((await f.status()).recordingWarning, null);
+});
+
 test('pre-existing recording, externally started streams and disabled setting are never taken over', async t => {
   const existing = await fixture(t, { recording: true });
   assert.deepEqual([(await existing.status()).recording, (await existing.status()).recordingKnown], [true, true]);
@@ -124,6 +210,7 @@ test('pre-existing recording, externally started streams and disabled setting ar
   assert.deepEqual(await existing.stream('stop'), stopped);
   assert.deepEqual(existing.calls(), ['StartStream', 'StopStream']);
   assert.equal((await existing.status()).recording, true);
+  assert.equal((await existing.status()).recordingWarning, null);
   const external = await fixture(t);
   assert.deepEqual(await external.command('meld.toggleStreamingAction'), ok);
   assert.deepEqual(await external.command('meld.toggleStreamingAction'), ok);
@@ -132,6 +219,7 @@ test('pre-existing recording, externally started streams and disabled setting ar
   assert.deepEqual(await disabled.stream('start'), started);
   assert.deepEqual(await disabled.stream('stop'), stopped);
   assert.deepEqual(disabled.calls(), ['StartStream', 'StopStream']);
+  assert.equal((await disabled.status()).recordingWarning, null);
 });
 
 test('stream RECONNECTING keeps ownership; an external stream stop never stops the recording', async t => {
@@ -159,6 +247,8 @@ test('a recording started in OBS before stream confirmation is not taken over', 
   await f.recordEvent('STARTED', true);
   assert.deepEqual([(await f.status()).streaming, (await f.status()).recording], [false, true]);
   assert.deepEqual(f.calls(), ['StartStream']);
+  f.expireBy(120_000);
+  assert.equal((await f.status()).recordingWarning, null);
   f.fake.confirmStream();
   await until(async () => (await f.status()).streaming, 'live');
   await f.recordEvent('STARTED', true);

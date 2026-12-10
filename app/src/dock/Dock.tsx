@@ -5,6 +5,7 @@ import { post, withKey } from '../lib/api';
 import { useCursorLoggerNotice } from '../lib/cursor-logger-status';
 import { IC } from '../lib/icons';
 import { live, useLive, useLiveVersion } from '../lib/live';
+import { MeldRetry } from '../lib/MeldRetry';
 import { countRender } from '../lib/render-count';
 import { groupMeldScenes } from '../lib/meld-scenes';
 import { ConnPill, cx, guard, Icon, mmss, PfIcon, Status as StatusBadge, toast, Toaster } from '../lib/ui';
@@ -68,6 +69,7 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
     meldState: st.meld?.state,
     streamingKnown: st.meld?.streamingKnown === true,
     streaming: st.meld?.streaming === true,
+    recordingKnown: st.meld?.recordingKnown === true,
     recording: st.meld?.recording === true && st.meld.recordingKnown !== false,
     recordingWarning: st.meld?.recordingWarning,
     cursorLoggerEnabled: config.program?.cursorLogger?.enabled === true,
@@ -91,7 +93,13 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
   const want = (s.micTrack || '').toLowerCase();
   const mic = want ? tracks.find(t => t.name.toLowerCase() === want) : tracks.find(t => /mic/i.test(t.name));
   return <header className="d-top">
-    <div className={cx('d-live', streaming && 'on')}><i />{streaming ? 'En directo' : known ? 'Sin emitir' : 'Sesión'}<ElapsedClock /></div>
+    <div className={cx('d-live', streaming && 'on')}>
+      <i />{streaming ? 'En directo' : known ? 'Sin emitir' : 'Sesión'}
+      {meldOn && s.recordingKnown && <span className={cx('d-recording', s.recording && 'on')} role="status">
+        <i aria-hidden="true" />{s.recording ? 'Grabando' : 'Sin grabar'}
+      </span>}
+      <ElapsedClock />
+    </div>
     <div className="d-warns">
       {s.recordingWarning && <span className="d-warn soft" role="status">{s.recordingWarning}</span>}
       {cursorLogger && (cursorLogger.tone === 'warn'
@@ -100,6 +108,7 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
       {mic?.muted && <span className="d-warn big">🎙 Micro silenciado</span>}
       {s.paused && <span className="d-warn">Alertas en pausa{s.held ? ` · ${s.held}` : ''}</span>}
       {!meldOn && !s.offline && <ConnPill platform="meld" state={s.meldState} />}
+      <MeldRetry className="d-btn sm" />
       {s.noOverlay && <span className="d-warn soft">Sin overlay</span>}
       {s.twitchState !== null && s.twitchState !== 'conectado' && <ConnPill platform="twitch" state={s.twitchState} />}
       {s.youtubeWaiting && <ConnPill platform="youtube" state="en espera" label={s.youtubeNotice || undefined} />}
@@ -281,7 +290,7 @@ function useStreamControl() {
       setNotice('El programa de emisión no confirmó la orden a tiempo. Comprueba si está emitiendo antes de volver a intentarlo.');
     }, STREAM_CONFIRM_MS);
     op.current = active; setPending(action);
-    try { await post('/api/meld/stream', { action }); }
+    try { await post('/api/meld/stream', action === 'start' ? { action, record: true } : { action }); }
     catch (err) {
       if (op.current !== active) return;
       window.clearTimeout(active.timer); op.current = null; setPending(null);

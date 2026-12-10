@@ -97,8 +97,12 @@ async function fixture(t, { gap = true, missing = false, stale = false, goals = 
   app.twitch.sendChat = async () => ({ ok: true }); app.youtube.sendChat = async () => ({ ok: true });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  return { app, base, setOverlays: n => { overlays = n; app.chat.setStatus({}); }, open: async ({ fastRefresh = false, hash = '#/directo' } = {}) => {
-    chrome = await openChromePage(bin, `${base}/${hash}`);
+  return { app, base, setOverlays: n => { overlays = n; app.chat.setStatus({}); }, open: async ({ fastRefresh = false, hash = '#/directo', script } = {}) => {
+    chrome = await openChromePage(bin, script ? 'about:blank' : `${base}/${hash}`);
+    if (script) {
+      await chrome.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: script });
+      await chrome.cdp.send('Page.navigate', { url: `${base}/${hash}` });
+    }
     if (fastRefresh) {
       await chrome.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         const original = window.setInterval; window.setInterval = (fn, ms, ...args) => original(fn, ms === 30000 ? 200 : ms, ...args);
@@ -358,6 +362,52 @@ test('#116: muestra caducada no se presenta como espectador actual', { timeout: 
   const text = await dom(c, `${pulse('twitch')}.textContent`);
   assert.match(text, /no disponible\s*ahora|ahora\s*no disponible/i);
   assert.match(text, /48(?:,0)?\s*media/i); assert.match(text, /48\s*pico/i);
+});
+
+test('S-133: el reloj de refresco se detiene sin Meld, aunque las plataformas sigan en directo', { timeout: 90000 }, async t => {
+  const f = await fixture(t); if (!f) return;
+  const off = { state: 'desconectado', streaming: false, streamingKnown: false };
+  f.app.meld.setStatus(off);
+  const c = await f.open({ script: `(() => {
+    const set = window.setInterval, clear = window.clearInterval, fetch = window.fetch;
+    const intervals = new Map(), requests = [];
+    let id = 0;
+    window.setInterval = (fn, ms, ...args) => {
+      if (ms !== 30000) return set(fn, ms, ...args);
+      intervals.set(--id, () => fn(...args)); return id;
+    };
+    window.clearInterval = id => id < 0 ? intervals.delete(id) : clear(id);
+    window.fetch = (url, opts) => {
+      if (opts?.method === 'GET' && ['/api/session', '/api/sessions'].includes(url)) requests.push(url);
+      return fetch(url, opts);
+    };
+    window.__tickDirecto = () => {
+      const start = requests.length;
+      for (const fn of intervals.values()) fn();
+      return { active: intervals.size, requests: requests.slice(start) };
+    };
+  })()` });
+  const refresh = () => dom(c, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__tickDirecto()))))');
+  const noRefresh = { active: 0, requests: [] };
+  assert.deepEqual(await refresh(), noRefresh, 'Meld no está conectado al abrir la vista');
+  await api(f.base, 'PUT', '/api/session', { title: 'Sesión actualizada por evento' });
+  await wait(c, `document.querySelector('.title-input')?.value === 'Sesión actualizada por evento'`);
+  assert.deepEqual(await refresh(), noRefresh);
+
+  const connections = 'document.querySelector(".dir-connections").textContent';
+  f.app.meld.setStatus({ state: 'conectado', streaming: false, streamingKnown: true });
+  await wait(c, `${connections}.includes('Programa · conectado')`);
+  assert.deepEqual(await refresh(), { active: 1, requests: ['/api/session', '/api/sessions'] });
+
+  f.app.meld.setStatus({ ...off, state: 'buscando' });
+  await wait(c, `${connections}.includes('Programa · buscando')`);
+  assert.deepEqual(await refresh(), noRefresh);
+  assert.equal(await dom(c, `(${buttonByText('Reintentar ahora')})?.disabled`), true);
+
+  f.app.meld.setStatus(off);
+  await wait(c, `${connections}.includes('Programa · desconectado')`);
+  assert.deepEqual(await refresh(), noRefresh);
+  assert.equal(await dom(c, `(${buttonByText('Reintentar ahora')})?.disabled`), false);
 });
 
 // S2/S7: platform activity also refreshes metrics when Meld itself is not streaming.

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { createApp } from '../src/server.mjs';
-import { fakeMeldRecording } from './helpers/fake-meld-recording.mjs';
+import { fakeMeldRecording, recordingClock } from './helpers/fake-meld-recording.mjs';
 import { findChrome, closeAll, closeChrome, openChromePage, waitDom, buttonByText, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
 
@@ -16,6 +16,8 @@ const button = text => buttonByText(text);
 const setting = `Array.from(document.querySelectorAll('label.switch')).find(l => l.textContent.trim() === 'Grabar al empezar el directo')?.querySelector('input')`;
 const saveButton = text => `Array.from(document.querySelectorAll('.lv-savebar button')).find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 const dialog = `document.querySelector('dialog[open]')`;
+const recordingStatus = `document.querySelector('.d-top .d-recording[role="status"]')`;
+const recordingWarning = `document.querySelector('.d-warns [role="status"]')`;
 const calls = meld => meld.state.calls.filter(c => c[0] === 12).map(c => c[1]);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate, label) {
@@ -30,7 +32,7 @@ function nextWhere(emitter, predicate) {
 }
 
 let uiBuild;
-async function setup(t) {
+async function setup(t, { recordingTimers } = {}) {
   const bin = await findChrome();
   if (!bin) { t.skip('sin Chrome local; define CHROME_PATH'); return null; }
   const dir = await mkdtemp(path.join(tmpdir(), 'antena-recording-browser-'));
@@ -58,7 +60,8 @@ async function setup(t) {
   await Promise.all(built.outputFiles.map(file => writeFile(path.join(assets, path.basename(file.path)), file.contents)));
   for (const [name, entry] of [['index', 'panel'], ['dock', 'dock']])
     await writeFile(path.join(appDist, `${name}.html`), `<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/ds/tokens.css"><link rel="stylesheet" href="/ds/bundle.css"><link rel="stylesheet" href="/assets/${entry}.css"></head><body><div id="root"></div><script type="module" src="/assets/${entry}.js"></script></body></html>`);
-  app = await createApp({ dataDir: path.join(dir, 'data'), mediaDir: path.join(dir, 'media'), appDist, push: {}, log: () => {} });
+  app = await createApp({ dataDir: path.join(dir, 'data'), mediaDir: path.join(dir, 'media'), appDist, push: {}, log: () => {},
+    recordingTimers });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const api = async (method, url, body) => {
@@ -72,7 +75,8 @@ async function setup(t) {
   const report = async values => {
     const changed = nextWhere(app.meld, st => st.state === 'conectado'
       && (!Object.hasOwn(values, 'streaming') || st.streaming === values.streaming)
-      && (!Object.hasOwn(values, 'recording') || st.recording === values.recording));
+      && (!Object.hasOwn(values, 'recording') ||
+        (st.recording === (values.recording === true) && st.recordingKnown === (typeof values.recording === 'boolean'))));
     meld.report(values); await changed;
   };
   const open = async (route, narrow = false) => {
@@ -123,6 +127,90 @@ test('existing manual recording button still sends its toggle command', { timeou
   await waitDom(page.cdp, `!!(${button('Grabar')})`);
 });
 
+test('dock recording pill shows known on and off states and hides when unknown or disconnected', { timeout: 60000 }, async t => {
+  const f = await setup(t); if (!f) return;
+  const page = await f.open('/dock', true);
+  await waitDom(page.cdp, `document.querySelector('.d-live')?.textContent.includes('Sin emitir')`, { timeoutMs: 20000 });
+  const pill = `(() => { const el = ${recordingStatus}; return el ? {
+    text: el.textContent.trim(), on: el.classList.contains('on'), visible: !!el.getClientRects().length,
+    dot: getComputedStyle(el.querySelector('i')).backgroundColor,
+  } : null; })()`;
+  assert.deepEqual(await dom(page, pill), { text: 'Sin grabar', on: false, visible: true, dot: 'rgb(107, 107, 107)' });
+  await f.report({ recording: true });
+  await waitDom(page.cdp, `${recordingStatus}?.textContent === 'Grabando'`);
+  assert.deepEqual(await dom(page, pill), { text: 'Grabando', on: true, visible: true, dot: 'rgb(255, 0, 54)' });
+  await f.report({ recording: null });
+  await waitDom(page.cdp, `!${recordingStatus}`);
+  await f.report({ recording: true });
+  await waitDom(page.cdp, `${recordingStatus}?.textContent === 'Grabando'`);
+  await f.api('POST', '/api/meld/disconnect');
+  await waitDom(page.cdp, `!${recordingStatus} && document.querySelector('.d-live')?.textContent.includes('Sesión')`);
+  assert.deepEqual(calls(f.meld), []);
+});
+
+test('S-133: el panel y el dock reconectan Meld sin recuperar una emisión anterior', { timeout: 90000 }, async t => {
+  const f = await setup(t); if (!f) return;
+  await f.api('PUT', '/api/config', { program: { autoSession: false } });
+  const panel = await f.open('/#/directo'), dock = await f.open('/dock', true);
+  const panelState = 'document.querySelector(".dir-connections")?.textContent';
+  const dockState = 'document.querySelector(".d-warns")?.textContent';
+  const dockLive = 'document.querySelector(".d-live")?.textContent';
+  const retry = button('Reintentar ahora');
+  await waitDom(panel.cdp, `${panelState}?.includes('Programa · conectado')`, { timeoutMs: 20000 });
+  await waitDom(dock.cdp, `${recordingStatus}?.textContent === 'Sin grabar'`, { timeoutMs: 20000 });
+  const before = await f.api('GET', '/api/session'), archives = await f.api('GET', '/api/sessions');
+  const config = await f.api('GET', '/api/config');
+  let connections = 0;
+  f.meld.server.on('upgrade', () => connections++);
+  for (const page of [panel, dock]) {
+    assert.equal(await dom(page, `!!(${retry})`), false);
+    await f.report({ streaming: true, recording: true });
+    await waitDom(dock.cdp, `${dockLive}?.includes('En directo') && ${recordingStatus}?.textContent === 'Grabando'`);
+    await f.api('POST', '/api/meld/disconnect');
+    await waitDom(panel.cdp, `${panelState}?.includes('Programa · desconectado')`);
+    await waitDom(dock.cdp, `${dockState}?.includes('Programa · desconectado') && ${dockLive}?.includes('Sesión')`);
+    for (const view of [panel, dock]) {
+      assert.equal(await dom(view, `(${retry})?.textContent.trim()`), 'Reintentar ahora');
+      assert.equal(await dom(view, `!!(${retry}).getClientRects().length && !(${retry}).disabled`), true);
+    }
+    assert.doesNotMatch(await dom(dock, dockLive), /En directo|Grabando|Sin grabar/);
+    assert.equal(await dom(dock, `(${button('Iniciar directo')})?.disabled`), true);
+    const status = (await f.api('GET', '/api/status')).meld;
+    const meld = await f.api('GET', '/api/meld');
+    assert.deepEqual(meld.status, status);
+    assert.deepEqual([status.state, status.streaming, status.streamingKnown, meld.streaming],
+      ['desconectado', false, false, false]);
+    assert.equal((await f.api('GET', '/api/config')).meld.enabled, false);
+    const attempts = connections;
+    await clickWhen(page.cdp, retry);
+    await waitDom(panel.cdp, `${panelState}?.includes('Programa · conectado') && !(${retry})`);
+    await waitDom(dock.cdp, `${dockLive}?.includes('Sin emitir') && ${recordingStatus}?.textContent === 'Sin grabar' && !(${retry})`);
+    assert.equal(connections, attempts + 1);
+    assert.deepEqual(await f.api('GET', '/api/config'), config);
+    assert.deepEqual(await f.api('GET', '/api/session'), before);
+    assert.deepEqual(await f.api('GET', '/api/sessions'), archives);
+    assert.deepEqual(calls(f.meld), []);
+  }
+});
+
+test('an unconfirmed dock start shows the recording timeout warning without starting a recording', { timeout: 60000 }, async t => {
+  const clock = recordingClock();
+  const f = await setup(t, { recordingTimers: clock.timers }); if (!f) return;
+  await f.api('PUT', '/api/config', { program: { recordOnStart: true } });
+  const page = await f.open('/dock', true);
+  await waitDom(page.cdp, `!!(${button('Iniciar directo')})`, { timeoutMs: 20000 });
+  await clickWhen(page.cdp, button('Iniciar directo'));
+  await waitDom(page.cdp, `!!${dialog}`);
+  await clickWhen(page.cdp, `${dialog}.querySelector('[data-confirm-stream]')`);
+  await until(() => calls(f.meld).length === 1, 'inicio de emisión');
+  assert.equal(clock.expire(), 1);
+  const message = 'El directo no se confirmó a tiempo: no se inició la grabación. Comprueba la grabación.';
+  const status = (await f.api('GET', '/api/status')).meld;
+  assert.deepEqual([status.streaming, status.recording, status.recordingWarning], [false, false, message]);
+  await waitDom(page.cdp, `${recordingWarning}?.textContent === ${JSON.stringify(message)} && !!${recordingWarning}.getClientRects().length`);
+  assert.deepEqual(calls(f.meld), ['meld.startStreamingAction']);
+});
+
 test('asynchronous recording failure stays visible in the dock while live, including outside Control', { timeout: 60000 }, async t => {
   const f = await setup(t); if (!f) return;
   await f.api('PUT', '/api/config', { meld: { recordOnStart: true } });
@@ -145,10 +233,10 @@ test('asynchronous recording failure stays visible in the dock while live, inclu
     await clickWhen(page.cdp, `document.querySelector('#d-t-audio')`);
     await waitDom(page.cdp, `document.querySelector('#d-p-control').hidden`);
     reject(new Error('fallo simulado'));
-    await waitDom(page.cdp, `document.querySelector('.d-top [role="status"]')?.textContent.includes('No se pudo iniciar la grabación')`);
+    await waitDom(page.cdp, `${recordingWarning}?.textContent.includes('No se pudo iniciar la grabación')`);
     assert.equal((await f.api('GET', '/api/status')).meld.streaming, true);
     assert.deepEqual(calls(f.meld), ['meld.startStreamingAction', 'meld.startRecordingAction']);
     await clickWhen(page.cdp, `document.querySelector('#d-t-control')`);
-    await waitDom(page.cdp, `document.querySelector('.d-top [role="status"]')?.textContent.includes('No se pudo iniciar la grabación')`);
+    await waitDom(page.cdp, `${recordingWarning}?.textContent.includes('No se pudo iniciar la grabación')`);
   } finally { reject(new Error('fin de prueba')); }
 });

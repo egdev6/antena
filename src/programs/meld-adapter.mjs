@@ -35,6 +35,7 @@ export class MeldAdapter extends Program {
   get status() { return this.#meld.status; }
   get connected() { return this.#meld.connected; }
   start(...args) { return this.#meld.start(...args); }
+  retryNow(...args) { return this.#meld.retryNow?.(...args); }
   stop(...args) { return this.#meld.stop(...args); }
   quiesceClose(...args) { return this.#meld.quiesceClose(...args); }
   setStatus(...args) { return this.#meld.setStatus(...args); }

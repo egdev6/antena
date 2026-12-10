@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { post } from '../../lib/api';
 import { closePanelWindow, isDesktop, listMonitors, onPanelWindowsChange, openDock, openPrompter, openTeleprompter, panelWindows, type Monitor, type PanelWindows } from '../../lib/desktop';
 import { live, useLive } from '../../lib/live';
+import { MeldRetry } from '../../lib/MeldRetry';
 import { groupMeldScenes } from '../../lib/meld-scenes';
 import { codeTab, cx, EmptyState, guard, Icon, IconBtn, LazyInput, Panel, Range, Sec, Status, Switch, toast } from '../../lib/ui';
 import { IC } from '../../lib/icons';
@@ -35,10 +36,10 @@ export function Meld({ parts }: { parts: string[] }) {
   const mic = ses.tracks.find(t => /mic/i.test(t.name));
   const connection = <>
     {!obs && <Sec title="Conexión" id="h-con" tour="meld-connection">
-      <ol className="steps"><li>En Meld: <b>Ajustes › Avanzado › Allow remote connections</b>.</li><li>Pulsa <b>Conectar</b>. Se reconecta solo si cierras Meld.</li></ol>
+      <ol className="steps"><li>En Meld: <b>Ajustes › Avanzado › Allow remote connections</b>.</li><li>Pulsa <b>Conectar</b>. Si cierras Meld, antena vuelve a buscarlo con esperas de hasta un minuto. Pulsa <b>Reintentar ahora</b> para saltarte la espera.</li></ol>
       <label>Dirección <input value={url} onChange={e => setUrl(e.target.value)} className="mono" /></label>
       {st.error && <ul className="errors"><li>{st.error}</li></ul>}
-      <div className="row tight"><button className="eg-btn eg-btn--primary eg-btn--sm" onClick={guard(async () => { await saveAll(); await post('/api/meld/connect', { url: url.trim() }); }, 'Conectando con Meld…')}>{on ? 'Guardar y reconectar' : 'Guardar y conectar'}</button><button className="eg-btn eg-btn--ghost eg-btn--sm" onClick={guard(() => post('/api/meld/disconnect'))}>Desconectar</button></div>
+      <div className="row tight"><button className="eg-btn eg-btn--primary eg-btn--sm" onClick={guard(async () => { await saveAll(); await post('/api/meld/connect', { url: url.trim() }); }, 'Conectando con Meld…')}>{on ? 'Guardar y reconectar' : 'Guardar y conectar'}</button><MeldRetry /><button className="eg-btn eg-btn--ghost eg-btn--sm" onClick={guard(() => post('/api/meld/disconnect'))}>Desconectar</button></div>
     </Sec>}
     <Sec title="Opciones del directo" id={obs ? 'h-con' : 'h-live-options'} tour={obs ? 'meld-connection' : undefined}>
       <Switch checked={!!program.autoSession} onChange={x => live.patchConfig({ program: { autoSession: x } })}>Empezar un directo nuevo en el panel al empezar a emitir</Switch>

@@ -373,7 +373,7 @@ test('recording and guard react to program status after YouTube', async t => {
   YouTubeAutoConnect.prototype.begin = () => order.push('youtube');
   t.after(() => { YouTubeAutoConnect.prototype.begin = begin; });
   observeStatusConsumers(app, label => { if (['recording-status', 'route-guard-status'].includes(label)) order.push(label); });
-  assert.deepEqual(await post('/api/meld/stream', { action: 'start' }), { status: 200, body: { requested: 'start', streaming: false } });
+  assert.deepEqual(await post('/api/meld/stream', { action: 'start', record: true }), { status: 200, body: { requested: 'start', streaming: false } });
   report(true);
   assert.deepEqual(order, ['youtube', 'recording-status', 'route-guard-status']);
   assert.deepEqual(calls, ['meld.startStreamingAction', 'meld.startRecordingAction']);
@@ -382,7 +382,7 @@ test('recording and guard react to program status after YouTube', async t => {
 test('program controlCommand revokes an owned recording', async t => {
   const { app, calls, post } = await routeWiring(t);
   app.store.config.program.recordOnStart = true;
-  assert.equal((await post('/api/meld/stream', { action: 'start' })).status, 200);
+  assert.equal((await post('/api/meld/stream', { action: 'start', record: true })).status, 200);
   app.meld.setStatus({ streaming: true }); app.meld.setStatus({ recording: true });
   await new Promise(resolve => setImmediate(resolve)); // recording acknowledgement plus confirmation
   app.program.emit('controlCommand', 'meld.toggleRecordingAction');

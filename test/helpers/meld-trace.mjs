@@ -179,7 +179,7 @@ export async function meldTrace(t) {
   await events.next('meld', s => s.scenes[1].current);
   await events.next('meld', s => s.scenes[0].layers[0].visible);
   const before = await api('GET', '/api/session');
-  await action('/api/meld/stream', { action: 'start' });
+  await action('/api/meld/stream', { action: 'start', record: true });
   await report({ streaming: true }, s => s.streaming === true);
   await events.next('meld'); // automatic start-recording RPC
   await report({ recording: true }, s => s.recording === true);

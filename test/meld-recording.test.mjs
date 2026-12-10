@@ -6,9 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { fakeMeldRecording, recordingClock } from './helpers/fake-meld-recording.mjs';
+import { EventEmitter } from 'node:events';
+import { createMeldRecording } from '../src/meld-recording.mjs';
 
 const START = 'meld.startStreamingAction', STOP = 'meld.stopStreamingAction';
 const RECORD = 'meld.startRecordingAction', END_RECORD = 'meld.stopRecordingAction';
+const STREAM_START_TIMEOUT = 'El directo no se confirmó a tiempo: no se inició la grabación. Comprueba la grabación.';
+const STREAM_START_UNCERTAIN = 'No se pudo comprobar el estado del directo: no se inició la grabación. Comprueba la grabación.';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate, label) {
   const deadline = Date.now() + 3000;
@@ -26,6 +30,9 @@ async function setup(t, { initial, ...options } = {}) {
   await mkdir(dataDir);
   if (initial) await writeFile(path.join(dataDir, 'config.json'), JSON.stringify(initial));
   const meld = fakeMeldRecording(options), clock = recordingClock();
+  const schedule = t.mock.method(clock.timers, 'setTimeout').mock;
+  // El tiempo se mide desde que se armó el último plazo (solo hay uno activo).
+  const expireBy = elapsed => schedule.calls.at(-1)?.arguments[1] <= elapsed ? clock.expire() : 0;
   let app;
   t.after(async () => {
     if (app) {
@@ -62,18 +69,48 @@ async function setup(t, { initial, ...options } = {}) {
   };
   const calls = () => meld.state.calls.filter(c => c[0] === 12).map(c => c[1]);
   const expectCalls = async expected => { await until(() => calls().length >= expected.length, expected.join(',')); assert.deepEqual(calls(), expected); };
-  const stream = action => api('POST', '/api/meld/stream', { action });
+  const stream = action => api('POST', '/api/meld/stream', action === 'start' ? { action, record: true } : { action });
   const config = async value => api('PUT', '/api/config', { meld: { recordOnStart: value } });
   const session = async () => (await api('GET', '/api/session')).body;
   const sessions = async () => (await api('GET', '/api/sessions')).body;
-  return { app, meld, clock, base, api, connect, report, calls, expectCalls, stream, config, session, sessions, dataDir, mediaDir };
+  const status = async () => {
+    const response = await api('GET', '/api/status');
+    assert.equal(response.status, 200);
+    return response.body.meld;
+  };
+  return { app, meld, expireBy, base, api, connect, report, calls, expectCalls, stream, config, session, sessions, status, dataDir, mediaDir };
 }
 const enabled = { meld: { recordOnStart: true, autoSession: false } };
 async function startOwned(f) {
   assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+  assert.deepEqual(f.calls(), [START]);
   await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
   await f.report({ recording: true });
 }
+
+test('PRESERVE S-133: las rutas de emisión conservan la grabación bajo confirmación tras desconectar y conectar', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  const off = await f.api('POST', '/api/meld/disconnect');
+  assert.equal(off.status, 200); assert.equal(off.body.state, 'desconectado');
+  await f.connect();
+  const session = await f.session(), archives = await f.sessions();
+  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start', record: true }),
+    { status: 200, body: { requested: 'start', streaming: false } });
+  assert.equal(f.expireBy(119_999), 0);
+  assert.deepEqual(f.calls(), [START]);
+  assert.equal((await f.status()).recordingWarning, null);
+  await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
+  await f.report({ recording: true });
+  assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
+  assert.deepEqual(f.calls(), [START, RECORD, STOP]);
+  await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP, END_RECORD]);
+  await f.report({ recording: false });
+  const status = await f.status();
+  assert.deepEqual([status.state, status.streaming, status.recording, status.recordingWarning],
+    ['conectado', false, false, null]);
+  assert.deepEqual(await f.session(), session);
+  assert.deepEqual(await f.sessions(), archives);
+});
 
 test('setting: legacy/default false, validated writes, persistence and rejected inputs do not change public state', async t => {
   const f = await setup(t, { initial: { meld: { autoSession: false } } });
@@ -129,7 +166,9 @@ test('default off and an external start never issue recording commands', async t
   await f.report({ streaming: false });
   assert.equal((await f.config(true)).status, 200);
   await f.report({ streaming: true }); await f.report({ streaming: false });
+  f.expireBy(120_000);
   assert.deepEqual(f.calls(), [START]);
+  assert.equal((await f.status()).recordingWarning, null);
 });
 
 test('start intent precedes stream RPC acknowledgement; Meld streaming confirmation precedes recording', async t => {
@@ -150,27 +189,78 @@ test('start intent precedes stream RPC acknowledgement; Meld streaming confirmat
   } finally { release(); await response.catch(() => {}); }
 });
 
+test('a stream confirmed after one minute still starts recording', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+  f.expireBy(60_000);
+  assert.deepEqual(f.calls(), [START]);
+  const pending = await f.status();
+  assert.deepEqual([pending.streaming, pending.recording, pending.recordingWarning], [false, false, null]);
+  await f.report({ streaming: true });
+  assert.deepEqual(f.calls(), [START, RECORD]);
+  await f.report({ recording: true });
+  const active = await f.status();
+  assert.deepEqual([active.streaming, active.recording, active.recordingKnown, active.recordingWarning], [true, true, true, null]);
+});
+
 test('already recording or unknown recording is never taken over', async t => {
   for (const initialRecording of [true, null]) {
     const f = await setup(t, { initial: enabled, recording: initialRecording }); await f.connect();
     assert.equal((await f.api('GET', '/api/status')).body.meld.recordingKnown, initialRecording !== null);
     assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
     await f.report({ streaming: true });
+    if (initialRecording === true) {
+      f.expireBy(120_000);
+      assert.equal((await f.status()).recordingWarning, null);
+    }
     assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
     await f.report({ streaming: false }); await f.expectCalls([START, STOP]);
   }
 });
 
-test('only confirmed owned recording stops, after antena stream stop confirmation, once', async t => {
-  const f = await setup(t, { initial: enabled }); await f.connect(); await startOwned(f);
-  assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
-  const session = await f.session(), archives = await f.sessions();
-  assert.deepEqual(await f.stream('stop'), { status: 409, body: { error: 'Ya hay una orden pendiente de confirmación del programa de emisión.' } });
-  assert.deepEqual(await f.session(), session); assert.deepEqual(await f.sessions(), archives);
-  await f.expectCalls([START, RECORD, STOP]);
-  await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP, END_RECORD]);
-  await f.report({ recording: false }); await f.report({ streaming: false, recording: false });
-  assert.deepEqual(f.calls(), [START, RECORD, STOP, END_RECORD]);
+test('S4: a bare start goes live without auto-recording in Meld', async t => {
+  for (const route of ['/api/program/stream', '/api/meld/stream']) {
+    const f = await setup(t, { initial: enabled }); await f.connect();
+    assert.deepEqual(await f.api('POST', route, { action: 'start' }), { status: 200, body: { requested: 'start', streaming: false } });
+    assert.deepEqual(f.calls(), [START]);
+    await f.report({ streaming: true });
+    assert.deepEqual(f.calls(), [START]);
+    f.expireBy(120_000);
+    const status = await f.status();
+    assert.deepEqual([status.streaming, status.recording, status.recordingKnown, status.recordingWarning], [true, false, true, null]);
+  }
+});
+
+test('S4: an accepted bare start does not inherit a pending dock recording intent', async t => {
+  // Solo avanza la guarda de órdenes; el intento del dock aún está dentro de sus 120 s.
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+  now += 20_000;
+  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start' }), { status: 200, body: { requested: 'start', streaming: false } });
+  await f.report({ streaming: true });
+  assert.deepEqual(f.calls(), [START, START]);
+  f.expireBy(120_000);
+  const status = await f.status();
+  assert.deepEqual([status.streaming, status.recording, status.recordingWarning], [true, false, null]);
+});
+
+test('S4: opted-in start records on confirmation and either stop body stops the owned recording once', async t => {
+  for (const body of [{ action: 'stop' }, { action: 'stop', record: true }]) {
+    const f = await setup(t, { initial: enabled }); await f.connect(); await startOwned(f);
+    const stop = () => f.api('POST', '/api/meld/stream', body);
+    assert.deepEqual(await stop(), { status: 200, body: { requested: 'stop', streaming: true } });
+    const session = await f.session(), archives = await f.sessions();
+    assert.deepEqual(await stop(), { status: 409, body: { error: 'Ya hay una orden pendiente de confirmación del programa de emisión.' } });
+    assert.deepEqual(await f.session(), session); assert.deepEqual(await f.sessions(), archives);
+    await f.expectCalls([START, RECORD, STOP]);
+    await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP, END_RECORD]);
+    await f.report({ recording: false }); await f.report({ streaming: false, recording: false });
+    assert.deepEqual(f.calls(), [START, RECORD, STOP, END_RECORD]);
+    const status = await f.status();
+    assert.deepEqual([status.streaming, status.recording, status.recordingWarning], [false, false, null]);
+  }
 });
 
 test('recording acknowledgement and later state are both required before ownership', async t => {
@@ -196,11 +286,27 @@ test('external stream stop never authorizes stopping an owned recording', async 
   await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP]);
 });
 
-test('a generic streaming command supersedes the pending antena intent', async t => {
+test('generic streaming or recording commands silently supersede the pending antena intent', async t => {
+  for (const command of [START, RECORD]) {
+    const f = await setup(t, { initial: enabled }); await f.connect();
+    assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+    assert.deepEqual(await f.api('POST', '/api/meld/command', { command }), { status: 200, body: { ok: true } });
+    await f.report({ streaming: true }); await f.expectCalls([START, command]);
+    f.expireBy(120_000);
+    assert.equal((await f.status()).recordingWarning, null);
+  }
+});
+
+test('an external recording before stream confirmation cancels the intent silently', async t => {
   const f = await setup(t, { initial: enabled }); await f.connect();
   assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
-  assert.deepEqual(await f.api('POST', '/api/meld/command', { command: START }), { status: 200, body: { ok: true } });
-  await f.report({ streaming: true }); await f.expectCalls([START, START]);
+  await f.report({ recording: true, streaming: null });
+  const waiting = await f.status();
+  assert.deepEqual([waiting.recording, waiting.streamingKnown, waiting.recordingWarning], [true, false, null]);
+  f.expireBy(120_000);
+  await f.report({ streaming: true });
+  assert.deepEqual(f.calls(), [START]);
+  assert.equal((await f.status()).recordingWarning, null);
 });
 
 test('a manual recording command supersedes ownership before its status arrives', async t => {
@@ -250,6 +356,20 @@ test('unknown stream before request and unknown/late confirmation never start re
   const f = await setup(t, { initial: enabled, streaming: null }); await f.connect();
   assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: null } });
   await f.report({ streaming: true }); await f.expectCalls([START]);
+  assert.equal((await f.status()).recordingWarning, null);
+});
+
+test('a failed stream start only returns the stream error, not a recording warning', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  const before = await f.session(), archives = await f.sessions();
+  const original = f.app.meld.command.bind(f.app.meld);
+  f.app.meld.command = command => command === START ? Promise.reject(new Error('Meld rechazó la emisión')) : original(command);
+  assert.deepEqual(await f.stream('start'), { status: 500, body: { error: 'Meld rechazó la emisión' } });
+  f.expireBy(120_000);
+  await f.report({ streaming: true });
+  assert.deepEqual(f.calls(), []);
+  assert.equal((await f.status()).recordingWarning, null);
+  assert.deepEqual(await f.session(), before); assert.deepEqual(await f.sessions(), archives);
 });
 
 test('recording RPC failure is nonfatal and visible via status, snapshot and SSE', async t => {
@@ -281,26 +401,70 @@ test('recording RPC failure is nonfatal and visible via status, snapshot and SSE
 test('missing recording confirmation expires without retry or late ownership', async t => {
   const f = await setup(t, { initial: enabled }); await f.connect();
   assert.equal((await f.stream('start')).status, 200); await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
-  assert.ok(f.clock.expire() > 0, 'the confirmation deadline is injectable');
+  assert.equal(f.expireBy(19_999), 0);
+  assert.equal(f.expireBy(20_000), 1);
   assert.match((await f.api('GET', '/api/status')).body.meld.recordingWarning, /^El programa de emisión no confirmó el inicio de la grabación\. Comprueba la grabación\.$/);
   await f.report({ recording: true });
   assert.equal((await f.stream('stop')).status, 200); await f.report({ streaming: false });
   await f.expectCalls([START, RECORD, STOP]);
 });
 
-test('superseding stop or expired stream intent cannot claim a late recording', async t => {
-  for (const supersede of [true, false]) {
+test('superseding stop cannot claim a late recording', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  assert.equal((await f.stream('start')).status, 200);
+  await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
+  assert.equal((await f.stream('stop')).status, 200);
+  await f.report({ recording: true }); await f.report({ streaming: false });
+  await f.expectCalls([START, RECORD, STOP]);
+});
+
+test('unconfirmed stream warns at two minutes and never records on late confirmation', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  const before = await f.session(), archives = await f.sessions();
+  assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+  f.expireBy(119_999);
+  assert.equal((await f.status()).recordingWarning, null);
+  f.expireBy(120_000);
+  const expired = await f.status();
+  assert.deepEqual([expired.streaming, expired.recording, expired.recordingWarning], [false, false, STREAM_START_TIMEOUT]);
+  assert.equal((await f.api('GET', '/api/state')).body.status.meld.recordingWarning, STREAM_START_TIMEOUT);
+  assert.deepEqual(f.calls(), [START]);
+  assert.deepEqual(await f.session(), before); assert.deepEqual(await f.sessions(), archives);
+  await f.report({ streaming: true }); await f.expectCalls([START]);
+  assert.equal((await f.status()).recordingWarning, STREAM_START_TIMEOUT);
+  await f.report({ streaming: false });
+  assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+  assert.equal((await f.status()).recordingWarning, null);
+  assert.deepEqual(f.calls(), [START, START]);
+});
+
+for (const disconnect of [true, false]) {
+  test(`pending recording warns if ${disconnect ? 'Meld disconnects' : 'streaming status becomes unknown'}`, async t => {
     const f = await setup(t, { initial: enabled }); await f.connect();
-    assert.equal((await f.stream('start')).status, 200);
-    if (supersede) {
-      await f.report({ streaming: true }); await f.expectCalls([START, RECORD]);
-      assert.equal((await f.stream('stop')).status, 200);
-      await f.report({ recording: true }); await f.report({ streaming: false });
-      await f.expectCalls([START, RECORD, STOP]);
-    } else {
-      assert.ok(f.clock.expire() > 0);
-      await f.report({ streaming: true }); await f.expectCalls([START]);
-    }
+    assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+    if (disconnect) assert.equal((await f.api('POST', '/api/meld/disconnect')).status, 200);
+    else await f.report({ streaming: null });
+    const lost = await f.status();
+    assert.deepEqual([lost.state, lost.streamingKnown, lost.recording, lost.recordingWarning],
+      [disconnect ? 'desconectado' : 'conectado', false, false, STREAM_START_UNCERTAIN]);
+    f.expireBy(120_000);
+    if (disconnect) await f.connect();
+    await f.report({ streaming: true }); await f.expectCalls([START]);
+    assert.equal((await f.status()).recordingWarning, STREAM_START_UNCERTAIN);
+  });
+}
+
+test('disabling recording while waiting keeps stream expiry or status loss silent', async t => {
+  for (const lost of [false, true]) {
+    const f = await setup(t, { initial: enabled }); await f.connect();
+    assert.deepEqual(await f.stream('start'), { status: 200, body: { requested: 'start', streaming: false } });
+    assert.equal((await f.config(false)).body.config.program.recordOnStart, false);
+    if (lost) await f.report({ streaming: null });
+    else f.expireBy(120_000);
+    assert.equal((await f.status()).recordingWarning, null);
+    assert.equal((await f.config(true)).body.config.program.recordOnStart, true);
+    await f.report({ streaming: true }); await f.expectCalls([START]);
+    assert.equal((await f.status()).recordingWarning, null);
   }
 });
 
@@ -309,7 +473,7 @@ test('an owned recording warns if the pending antena stop becomes unknown or exp
     const f = await setup(t, { initial: enabled }); await f.connect(); await startOwned(f);
     assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
     if (unknown) await f.report({ streaming: null });
-    else assert.ok(f.clock.expire() > 0);
+    else { assert.equal(f.expireBy(19_999), 0); assert.equal(f.expireBy(20_000), 1); }
     const status = (await f.api('GET', '/api/status')).body.meld;
     assert.equal(status.recordingWarning, 'No se pudo comprobar si detener la grabación. Comprueba la grabación en el programa de emisión.');
     await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP]);
@@ -323,7 +487,10 @@ test('stop recording failure or missing confirmation warns without retrying or r
     f.app.meld.command = command => fail && command === END_RECORD ? Promise.reject(new Error('fallo simulado')) : original(command);
     assert.equal((await f.stream('stop')).status, 200); await f.report({ streaming: false });
     if (fail) await until(() => !!f.app.meld.status.recordingWarning, 'fallo al detener');
-    else { await f.expectCalls([START, RECORD, STOP, END_RECORD]); assert.ok(f.clock.expire() > 0); }
+    else {
+      await f.expectCalls([START, RECORD, STOP, END_RECORD]);
+      assert.equal(f.expireBy(19_999), 0); assert.equal(f.expireBy(20_000), 1);
+    }
     const status = (await f.api('GET', '/api/status')).body.meld;
     assert.equal(status.streaming, false); assert.match(status.recordingWarning, fail
       ? /^No se pudo detener la grabación en el programa de emisión\. Comprueba la grabación\.$/
@@ -386,6 +553,7 @@ test('S2: turning off the setting before confirmation suppresses the recording r
   assert.equal((await f.api('GET', '/api/config?path=meld.recordOnStart')).body.value, false);
   await f.report({ streaming: true });
   assert.deepEqual(f.calls(), [START]);
+  assert.equal((await f.status()).recordingWarning, null);
 });
 
 test('S2: late stream RPC failure cannot revoke an already confirmed owned recording', async t => {
@@ -496,4 +664,19 @@ test('S2: changing another Meld setting through config/set still reconnects', as
   assert.equal(state, 'conectado');
   assert.equal(reconnects, 1);
   assert.deepEqual(f.calls(), []);
+});
+
+test('S1: a streaming confirmation processed after the 120 s deadline never starts recording, even before the timer callback runs', () => {
+  const meld = new EventEmitter(), calls = [];
+  meld.status = { state: 'conectado', streamingKnown: true, streaming: false, recordingKnown: true, recording: false, recordingWarning: null };
+  meld.setStatus = patch => { Object.assign(meld.status, patch); meld.emit('status', meld.status); };
+  meld.command = async command => { calls.push(command); };
+  let now = 1_000;
+  const pending = [];
+  const timers = { setTimeout: (fn, ms) => { const t = { fn, ms, unref() {} }; pending.push(t); return t; }, clearTimeout() {}, now: () => now };
+  createMeldRecording({ meld, enabled: () => true, timers }).begin('start', false);
+  now += 120_000;   // deadline reached; the timer callback has not run yet
+  meld.setStatus({ streaming: true });
+  assert.deepEqual(calls, []);
+  assert.equal(meld.status.recordingWarning, 'El directo no se confirmó a tiempo: no se inició la grabación. Comprueba la grabación.');
 });

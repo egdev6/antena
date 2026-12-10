@@ -228,7 +228,7 @@ test('record-on-start warns on OBS failure without interrupting streaming', asyn
   const f = await fixture(t, { recordOnStart: true });
   f.fake.failRequest('StartRecord');
   const before = await f.session();
-  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start' }), { status: 200, body: { requested: 'start', streaming: false } });
+  assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start', record: true }), { status: 200, body: { requested: 'start', streaming: false } });
   await f.sessionWhere(s => s.id !== before.id && s.meldAutoSession === true);
   await until(async () => !!(await f.status()).recordingWarning, 'recording warning');
   assert.deepEqual([(await f.status()).streaming, (await f.status()).recordingWarning], [true, 'No se pudo iniciar la grabación en el programa de emisión. Comprueba la grabación.']);

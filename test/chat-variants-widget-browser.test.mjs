@@ -50,7 +50,7 @@ async function fixture(t) {
     await wait(chrome.cdp, `!!document.getElementById('root')?.dataset.animIn`);
     return chrome.cdp;
   };
-  return { request, create, update, send, page };
+  return { app, request, create, update, send, page };
 }
 
 async function shot(c, name) {
@@ -137,6 +137,44 @@ test('chat: selección, independencia de filtros/CSS y fallback al borrar en viv
   assert.equal(await dom(c, `document.querySelector('#root').classList.contains('reverse')`), false);
   assert.equal(await dom(c, `getComputedStyle(document.querySelector('.msg')).borderRightColor`), 'rgb(0, 0, 255)');
   assert.notEqual(await dom(c, `getComputedStyle(document.querySelector('.text')).letterSpacing`), '7px');
+});
+
+test('S-131: se ocultan solo los ecos en la variante marcada, en directo y al cargar el historial', { timeout: 90000 }, async t => {
+  const f = await fixture(t);
+  await f.request('PUT', '/api/widgets', { chat: { hideOwner: false, animIn: 'none', animOut: 'none' } });
+  const timers = await f.create('Sin programados'), owners = await f.create('Sin propietario');
+  await f.update(timers, { hideTimers: true, maxMessages: 3 });
+  await f.update(owners, { hideOwner: true });
+  const normal = await f.page(''), filtered = await f.page(`?variant=${timers}`);
+  const message = 'Recordatorio de prueba';
+  const { timer } = await f.request('POST', '/api/timers', { message, destination: 'both', onlyWhenLive: false });
+  f.app.twitch.sendChat = async () => ({ message_id: 'timer-tw', is_sent: true });
+  f.app.youtube.sendChat = async () => ({ id: 'timer-yt', sent: true });
+  const fire = await f.request('POST', `/api/timers/${timer.id}/fire`);
+  assert.equal(fire.error, null);
+  const manual = ['Mensaje manual del propietario', 'Mensaje manual del bot'];
+  await f.send(manual[0], { user: 'Canal de prueba', owner: true });
+  await f.send(manual[1], { user: 'Bot de prueba', platform: 'youtube' });
+  f.app.chat.emit('message', { id: 'tw:timer-tw', platform: 'twitch', owner: true, user: 'Canal de prueba', text: message });
+  f.app.youtube.emit('chat', { id: 'yt:timer-yt', platform: 'youtube', owner: false, user: 'Bot de prueba', text: 'Recordatorio reescrito' }, {});
+  const barrier = 'Mensaje de control';
+  await f.send(barrier);
+  const visible = async c => {
+    await wait(c, has(barrier));
+    return dom(c, `[...document.querySelectorAll('#root .text')].map(e => e.textContent)`);
+  };
+  assert.deepEqual(await visible(normal), [...manual, message, 'Recordatorio reescrito', barrier], 'apagado por defecto');
+  assert.deepEqual(await visible(filtered), [...manual, barrier], 'la variante filtra durante el SSE sin ocupar el cupo');
+  assert.deepEqual(await visible(await f.page(`?variant=${timers}`)), [...manual, barrier], 'historial de la variante recién cargada');
+  assert.deepEqual(await visible(await f.page(`?variant=${owners}`)), [manual[1], 'Recordatorio reescrito', barrier],
+    'el filtro de propietario se mantiene y no oculta envíos de otras cuentas');
+
+  await f.request('PUT', '/api/widgets', { chat: { hideTimers: true, fontSize: 24 } });
+  await wait(normal, `document.querySelector('#root').style.getPropertyValue('--fs') === '24px'`);
+  assert.deepEqual(await visible(normal), [...manual, barrier], 'activar el filtro retira los ecos ya visibles');
+  await f.update(timers, { hideTimers: false });
+  assert.deepEqual(await visible(await f.page(`?variant=${timers}`)), [message, 'Recordatorio reescrito', barrier],
+    'desactivarlo recupera el historial normal sin cambiar el límite de la variante');
 });
 
 // La medida se hace sobre DOM retenido, no solo sobre tarjetas visualmente ocultas.

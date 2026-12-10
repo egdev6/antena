@@ -38,8 +38,9 @@ function fakeCtx() {
     route,
     session,
     timelinePayload: () => ({ items: session.timeline(), pending: session.pendingThanks(), startedAt: session.data.startedAt, title: session.data.title }),
+    pushTimeline: () => ctx._spies.titles.push(session.data.title),
     addMarker: async label => { ctx._spies.markers.push(label); return { id: 'mk', kind: 'marker', label }; },
-    _spies: { notes, session, markers: [] },
+    _spies: { notes, session, markers: [], titles: [] },
   };
   registerSessionRoutes(ctx);
   const find = (method, p) => {
@@ -85,12 +86,13 @@ test('POST /api/session/new y PUT /api/session', async () => {
   const { ctx, find } = fakeCtx();
   const nueva = await find('POST', '/api/session/new').fn({ title: 'Nuevo' });
   assert.deepEqual(nueva, { session: { id: 's2', title: 'Nuevo' } });
-  await find('PUT', '/api/session').fn({ title: 'Otro' });
+  assert.deepEqual(await find('PUT', '/api/session').fn({ title: 'Otro' }), { ok: true });
   assert.equal(ctx.session.data.title, 'Otro');
   // sin título: cadena vacía, no undefined
-  await find('PUT', '/api/session').fn({});
-  assert.equal(ctx.session.data.title, '');
-  assert.ok(ctx.session.saved >= 2); // PUT guarda siempre
+  assert.deepEqual(await find('PUT', '/api/session').fn({}), { ok: true });
+  assert.equal((await find('GET', '/api/session').fn()).title, '');
+  assert.equal(ctx.session.saved, 2); // PUT guarda siempre
+  assert.deepEqual(ctx._spies.titles, ['Otro', '']);
 });
 
 test('GET /api/sessions: actual y pasadas', async () => {

@@ -8,8 +8,8 @@ import { registerMeldRoutes } from '../src/routes/meld.mjs';
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 // ctx falso con las mismas piezas que createApp pasa por ctx.
-function fakeCtx({ connected = false } = {}) {
-  const routes = [];
+function fakeCtx({ connected = false, kind = 'meld' } = {}) {
+  const routes = [], patches = [];
   const route = (method, pattern, fn) => routes.push({ method, pattern, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
   const calls = [];
   const meld = {
@@ -18,6 +18,7 @@ function fakeCtx({ connected = false } = {}) {
     session: () => ({ scenes: [{ id: 's1' }] }),
     stop: () => { calls.push('stop'); meld.connected = false; meld.status = 'off'; },
     start: url => { calls.push(['start', url]); meld.connected = true; meld.status = 'on'; },
+    retryNow: url => { calls.push(['retryNow', url]); if (!meld.connected) meld.status = 'buscando'; },
     showScene: async scene => { calls.push(['showScene', scene]); return { name: scene }; },
     setLayer: async (scene, layer, vis) => { calls.push(['setLayer', scene, layer, vis]); return { scene: { id: 's1', name: scene }, layer: { id: 'l1', name: layer } }; },
     toggleEffect: async (...a) => calls.push(['toggleEffect', ...a]),
@@ -31,11 +32,12 @@ function fakeCtx({ connected = false } = {}) {
   };
   const ctx = {
     route,
-    store: { config: { meld: { url: 'ws://meld:99' } }, patchConfig: async p => { Object.assign(ctx.store.config.meld, p.meld); } },
+    store: { config: { program: { kind }, meld: { url: 'ws://meld:99', enabled: false } },
+      patchConfig: async p => { patches.push(p); Object.assign(ctx.store.config.meld, p.meld); } },
     meld,
     scheduleLayerHide: (s, l, ms) => calls.push(['scheduleLayerHide', s, l, ms]),
     httpError,
-    _spies: { calls },
+    _spies: { calls, patches },
   };
   registerMeldRoutes(ctx);
   const find = (method, path) => {
@@ -49,7 +51,7 @@ function fakeCtx({ connected = false } = {}) {
 test('registra exactamente las rutas de Meld y sus alias genéricos', () => {
   const { routes } = fakeCtx();
   assert.deepEqual(routes.map(r => `${r.method} ${r.pattern}`), [
-    'GET /api/meld', 'POST /api/meld/connect', 'POST /api/meld/disconnect',
+    'GET /api/meld', 'POST /api/meld/connect', 'POST /api/meld/retry', 'POST /api/meld/disconnect',
     'POST /api/meld/scene', 'POST /api/meld/layer', 'POST /api/meld/effect',
     'POST /api/meld/stream',
     'POST /api/meld/command', 'POST /api/meld/event', 'POST /api/meld/track',
@@ -70,6 +72,31 @@ test('GET /api/meld y connect/disconnect tocan la config', async () => {
   await find('POST', '/api/meld/disconnect').fn();
   assert.equal(ctx.store.config.meld.enabled, false);
   assert.deepEqual(await find('POST', '/api/meld/disconnect').fn(), 'off');
+});
+
+test('S-133: reintentar utiliza la dirección guardada y solo guarda si estaba desactivado', async () => {
+  const { ctx, find } = fakeCtx();
+  const before = structuredClone(ctx.store.config);
+  assert.equal(await find('POST', '/api/meld/retry').fn({}), 'buscando');
+  assert.deepEqual(ctx.store.config, { ...before, meld: { ...before.meld, enabled: true } });
+  assert.deepEqual(ctx._spies.patches, [{ meld: { enabled: true } }]);
+  assert.deepEqual(ctx._spies.calls, [['retryNow', before.meld.url]]);
+  assert.equal(await find('POST', '/api/program/retry').fn({}), 'buscando');
+  assert.deepEqual(ctx.store.config, { ...before, meld: { ...before.meld, enabled: true } });
+  assert.deepEqual(ctx._spies.patches, [{ meld: { enabled: true } }]);
+  assert.deepEqual(ctx._spies.calls, [['retryNow', before.meld.url], ['retryNow', before.meld.url]]);
+});
+
+test('S-133: reintentar no cambia la configuración ni inicia Meld si se usa OBS', async () => {
+  const { ctx, find } = fakeCtx({ kind: 'obs' });
+  const before = structuredClone(ctx.store.config);
+  for (const path of ['/api/meld/retry', '/api/program/retry']) {
+    await assert.rejects(find('POST', path).fn({}), { status: 409, message: 'Meld no es el programa de emisión seleccionado.' });
+    assert.deepEqual(ctx.store.config, before);
+    assert.deepEqual(ctx._spies.patches, []);
+    assert.deepEqual(ctx._spies.calls, []);
+    assert.equal(ctx.meld.status, 'off');
+  }
 });
 
 test('handlers de control exigen Meld conectado (409) y sin conexión no tocan nada', async () => {
