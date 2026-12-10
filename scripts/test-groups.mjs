@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Explicit, validated partition of the same test files discovered by baseline.
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { discoverTestFiles, resolveRepoRoot, testCommand, TEST_GROUPS } from './baseline.mjs';
@@ -44,4 +44,9 @@ export function main(args = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+// realpath tolerante: argv[1] puede no ser un camino real (p. ej. `node -e` pasa
+// el primer argumento posicional), y un guard que lanza rompería el import.
+const invokedAsScript = process.argv[1] && (() => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})();
+if (invokedAsScript) process.exitCode = main();

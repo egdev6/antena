@@ -129,6 +129,10 @@ test('CI enumera skips anidados y solo permite excepciones explícitas de plataf
       ['win32', `    ok 1 - POSIX # SKIP ${reason} extra`, false]]),
     ['win32', '    ok 1 - vacío # SKIP', false],
     ['win32', '    ok 1 - POSIX # SKIP POSIX-only', false],
+    // #407: APFS no admite nombres no-UTF-8; el skip-and-report corre en Linux
+    ['darwin', '    ok 1 - APFS # SKIP APFS requires valid UTF-8 filenames (open fails with EILSEQ before the export code runs); the skip-and-report path runs on Linux', true],
+    ['linux', '    ok 1 - APFS # SKIP APFS requires valid UTF-8 filenames (open fails with EILSEQ before the export code runs); the skip-and-report path runs on Linux', false],
+    ['darwin', '    ok 1 - APFS # SKIP motivo desconocido', false],
   ];
   for (const [platform, line, ok] of cases) {
     const { report, tap } = fixture([line], platform);

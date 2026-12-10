@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchSignalChild, interruptSignalChild, windowsTimeout, WINDOWS_STARTUP_STAGE_MS } from './helpers/signal-child.mjs';
@@ -108,7 +108,9 @@ function observeChild(child) {
 }
 
 async function setup(t, script = drainingFixture) {
-  const directory = await mkdtemp(path.join(tmpdir(), 'egdev-signal-child-'));
+  // realpath: el hijo reporta su cwd ya resuelto por el kernel; sin esto, un
+  // symlink de sistema en el tmpdir (p. ej. /var en macOS) rompe la igualdad.
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'egdev-signal-child-')));
   let child, observation;
   t.after(async () => {
     try {
@@ -262,7 +264,7 @@ test('kill(SIGTERM) is forced native termination on Windows, but a real graceful
 // This exercises the real Windows controller, not a model of OpenProcess or
 // GetProcessTimes. Native RED/GREEN remains pending until run on Windows.
 async function assertMismatchedParentRejected(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), 'egdev-parent-identity-'));
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'egdev-parent-identity-')));
   const launchId = randomUUID();
   const parentPid = process.pid;
   let host, observation, timedOut = false;
