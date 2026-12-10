@@ -51,7 +51,7 @@ function verifyApp(app) {
   verifySignature(app, true);
   verifySignature(node, true);
   for (const arch of architectures) {
-    const embedded = run('codesign', ['--display', '--architecture', arch, '--entitlements', '-', node], { encoding: 'buffer' });
+    const embedded = run('codesign', ['--display', '--architecture', arch, '--xml', '--entitlements', '-', node], { encoding: 'buffer' });
     const grants = plist(['-'], embedded);
     if (Object.keys(grants).length !== entitlements.length || !entitlements.every(key => grants[key] === true)) {
       throw new Error('Los entitlements del sidecar Node no son los tres esperados.');
