@@ -1,0 +1,144 @@
+name: 'macOS: reanudar notarización'
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión exacta del borrador, sin «v»'
+        required: true
+        type: string
+      source_run_id:
+        description: ID del run de Release que guardó el checkpoint firmado
+        required: true
+        type: string
+      source_run_attempt:
+        description: Número de intento que contiene el checkpoint (normalmente 1)
+        required: true
+        type: string
+      submission_id:
+        description: UUID de Apple solo para recuperar un envío sin recibo
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Identificar el checkpoint antes de pedir aprobación
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+      checkpoint_id: ${{ steps.source.outputs.checkpoint_id }}
+      checkpoint_digest: ${{ steps.source.outputs.checkpoint_digest }}
+      receipt_id: ${{ steps.source.outputs.receipt_id }}
+      receipt_digest: ${{ steps.source.outputs.receipt_digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.2'
+      - name: Validar el run y localizar los artefactos
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ inputs.source_run_attempt }}
+          SUBMISSION_ID: ${{ inputs.submission_id }}
+        run: node scripts/macos-notary-checkpoint.mjs preflight
+
+  resume:
+    name: Consultar Apple y adjuntar solo el DMG grapado
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ inputs.version }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+      SOURCE_RUN_ATTEMPT: ${{ inputs.source_run_attempt }}
+      SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.2'
+      - name: Restaurar y verificar el checkpoint
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_ID: ${{ needs.preflight.outputs.checkpoint_id }}
+          CHECKPOINT_DIGEST: ${{ needs.preflight.outputs.checkpoint_digest }}
+          RECEIPT_ID: ${{ needs.preflight.outputs.receipt_id }}
+          RECEIPT_DIGEST: ${{ needs.preflight.outputs.receipt_digest }}
+          SUBMISSION_ID: ${{ inputs.submission_id }}
+        run: node scripts/macos-notary-checkpoint.mjs restore
+      - name: Comprobar el borrador
+        id: draft
+        # Los borradores requieren permiso de escritura para ser visibles en GitHub.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/macos-notary-checkpoint.mjs draft
+      - name: Consultar el envío a Apple
+        id: notary
+        env:
+          SUBMISSION_ID: ${{ steps.restore.outputs.submission_id }}
+          DMG_SHA256: ${{ steps.restore.outputs.sha256 }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/macos-notary.mjs check
+      - name: Grapar y verificar el DMG aceptado
+        if: steps.notary.outputs.accepted == 'true'
+        shell: bash
+        env:
+          DMG: ${{ steps.restore.outputs.dmg }}
+          DMG_SHA256: ${{ steps.restore.outputs.sha256 }}
+        run: |
+          actual=$(shasum -a 256 "$DMG")
+          test "${actual%% *}" = "$DMG_SHA256"
+          hdiutil verify "$DMG"
+          node scripts/macos-verify.mjs dmg "$DMG"
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          node scripts/macos-verify.mjs dmg "$DMG"
+          spctl --assess --type open --context context:primary-signature "$DMG"
+
+          mount=$(mktemp -d "$RUNNER_TEMP/antena-notary-mount.XXXXXX")
+          trap 'hdiutil detach "$mount"' EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$DMG"
+          node scripts/macos-verify.mjs app "$mount/antena.app"
+          spctl --assess --type execute "$mount/antena.app"
+          hdiutil detach "$mount"
+          trap - EXIT
+      - name: Adjuntar el DMG al borrador
+        if: steps.notary.outputs.accepted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+          DMG: ${{ steps.restore.outputs.dmg }}
+        run: node scripts/macos-notary-checkpoint.mjs attach
+      - name: Eliminar la clave temporal de notarización
+        if: always()
+        run: node scripts/macos-notary.mjs cleanup
