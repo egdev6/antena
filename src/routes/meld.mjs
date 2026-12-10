@@ -16,8 +16,9 @@ import { createMeldRecording } from '../meld-recording.mjs';
 
 // El cuerpo ya es JSON válido. Solo se cuentan claves del objeto superior, decodificando
 // escapes ("\\u0061ction" también es "action"); los strings y objetos anidados no cuentan.
-function repeatedAction(raw = '') {
-  let depth = 0, key = false, count = 0;
+function repeatedStreamKey(raw = '') {
+  let depth = 0, key = false;
+  const seen = new Set();
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     if (ch === '"') {
@@ -27,7 +28,9 @@ function repeatedAction(raw = '') {
         if (raw[i] === '"') break;
       }
       if (depth === 1 && key) {
-        if (JSON.parse(raw.slice(start, i + 1)) === 'action' && ++count > 1) return true;
+        const name = JSON.parse(raw.slice(start, i + 1));
+        if (seen.has(name)) return name;
+        seen.add(name);
         key = false;
       }
     } else if (ch === '{' || ch === '[') {
@@ -36,7 +39,7 @@ function repeatedAction(raw = '') {
     } else if (ch === '}' || ch === ']') depth--;
     else if (ch === ',' && depth === 1) key = true;
   }
-  return false;
+  return null;
 }
 
 const STREAM_PENDING_MS = 20000;
@@ -81,9 +84,15 @@ export function registerMeldRoutes({ route: register, store, meld, scheduleLayer
   });
   route('POST', '/api/meld/effect', async ({ scene, layer, effect }) => { needMeld(); await meld.toggleEffect(scene, layer, effect); return { ok: true }; });
   route('POST', '/api/meld/stream', async (body, _unused, _url, req) => {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 || !['start', 'stop'].includes(body.action))
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        !Object.hasOwn(body, 'action') || !['start', 'stop'].includes(body.action) ||
+        Object.keys(body).some(key => key !== 'action' && (key !== 'record' || body.record !== true)))
       throw httpError(400, 'Indica una acción válida: start o stop.');
-    if (repeatedAction(req?.rawBody)) throw httpError(400, 'La acción no puede repetirse en el mismo JSON.');
+    const repeated = repeatedStreamKey(req?.rawBody);
+    if (repeated !== null) {
+      const label = repeated === 'action' ? 'La acción' : 'La opción «record»';
+      throw httpError(400, `${label} no puede repetirse en el mismo JSON.`);
+    }
     needMeld();
     // Un valor ausente no es una confirmación de que Meld no emite.
     const streaming = meld.status.streamingKnown ? meld.status.streaming : null;
@@ -94,9 +103,14 @@ export function registerMeldRoutes({ route: register, store, meld, scheduleLayer
     // Reservar antes del primer await: dos clientes no pueden enviar la misma orden.
     // Si falla la respuesta, pudo haberse enviado; se conserva hasta confirmar o agotar el plazo.
     pending.set(body.action, current + STREAM_PENDING_MS);
-    const intent = recording.begin(body.action, streaming);
-    try { await recording.streamCommand(body.action === 'start' ? 'meld.startStreamingAction' : 'meld.stopStreamingAction'); }
-    catch (error) { recording.streamFailed(intent, body.action); throw error; }
+    // Toda parada conserva la gestión de la grabación propia; el inicio requiere permiso.
+    const manageRecording = body.action === 'stop' || body.record === true;
+    const intent = manageRecording ? recording.begin(body.action, streaming) : null;
+    const command = body.action === 'start' ? 'meld.startStreamingAction' : 'meld.stopStreamingAction';
+    try {
+      if (manageRecording) await recording.streamCommand(command);
+      else await meld.command(command); // Un inicio manual no hereda un intento anterior.
+    } catch (error) { recording.streamFailed(intent, body.action); throw error; }
     return { requested: body.action, streaming };
   });
   route('POST', '/api/meld/command', async ({ command }) => { needMeld(); await meld.command(command); return { ok: true }; });

@@ -84,7 +84,7 @@ export async function consumerOrderTrace(t) {
   await api('POST', '/api/meld/connect', { url: `ws://127.0.0.1:${fake.server.address().port}` });
   await next('status', s => s.meld.state === 'conectado'); await next('meld'); await wire.waitIdleAfter(idle);
   idle = wire.idleCount();
-  await api('POST', '/api/meld/stream', { action: 'start' });
+  await api('POST', '/api/meld/stream', { action: 'start', record: true });
   await next('meld'); await wire.waitIdleAfter(idle); // stream command acknowledgement
 
   // These public seams delegate immediately. Capture the same snapshots that are

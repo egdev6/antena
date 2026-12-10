@@ -75,7 +75,7 @@ export async function recordingTrace(t) {
     steps.push({ step: label, result });
     return result;
   };
-  const stream = (label, action) => rpc(label, '/api/meld/stream', { action });
+  const stream = (label, action) => rpc(label, '/api/meld/stream', action === 'start' ? { action, record: true } : { action });
   const duplicate = async action => {
     const before = await request('GET', '/api/session'), count = wire.messages.length;
     const result = await stream(`duplicate-${action}`, action);
