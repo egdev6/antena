@@ -3,10 +3,10 @@
 // de #58). No arranca la app: ctx falso con carpeta de media real en tmp.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { registerMediaRoutes } from '../src/routes/media.mjs';
+import { registerMediaRoutes, comparaSinMayusculas } from '../src/routes/media.mjs';
 import { mediaKind } from '../src/alerts.mjs';
 
 async function ownDir(t, prefix) {
@@ -96,4 +96,42 @@ test('POST /api/media/import: copia con nombre libre y error genérico para ruta
   // tamaño por encima del tope del ctx
   const { find: findTope } = fakeCtx(t, mediaDir, dataDir, 0);
   await assert.rejects(findTope('POST', '/api/media/import').fn({ path: origen, name: 'g.png' }), e => e.status === 413);
+});
+
+test('la comparación de rutas ignora mayúsculas en Windows y macOS (APFS), no en Linux', () => {
+  // NTFS y el APFS por defecto de macOS no distinguen mayúsculas: la misma carpeta se puede
+  // escribir con cualquier caso, así que la prohibición de importar desde la de datos debe
+  // comparar sin mayúsculas ahí también (#243).
+  assert.equal(comparaSinMayusculas('win32'), true);
+  assert.equal(comparaSinMayusculas('darwin'), true);
+  assert.equal(comparaSinMayusculas('linux'), false);
+});
+
+test('POST /api/media/import: rechaza el origen dentro de la carpeta de datos aunque cambien las mayúsculas', async t => {
+  const base = await ownDir(t, 'egdev-media-case-');
+  const mediaDir = path.join(base, 'media'), dataDir = path.join(base, 'data');
+  await mkdir(mediaDir); await mkdir(dataDir);
+  await writeFile(path.join(dataDir, 'd.png'), 'x');
+  const { find } = fakeCtx(t, mediaDir, dataDir);
+  const variante = dataDir.toUpperCase() !== dataDir ? dataDir.toUpperCase() : dataDir.toLowerCase();
+  await assert.rejects(
+    find('POST', '/api/media/import').fn({ path: path.join(variante, 'd.png') }),
+    e => e.status === 400 && e.message === 'No se puede importar el archivo indicado'
+  );
+});
+
+test('POST /api/media/import: un nombre que solo cambia mayúsculas nunca sobrescribe el existente', async t => {
+  const base = await ownDir(t, 'egdev-media-case-');
+  const mediaDir = path.join(base, 'media'), dataDir = path.join(base, 'data');
+  await mkdir(mediaDir); await mkdir(dataDir);
+  await writeFile(path.join(mediaDir, 'c.png'), 'original');
+  const origen = path.join(base, 'origen.png');
+  await writeFile(origen, 'otro');
+  const { find } = fakeCtx(t, mediaDir, dataDir);
+  const out = await find('POST', '/api/media/import').fn({ path: origen, name: 'c.PNG' });
+  // en volúmenes sin distinción de mayúsculas (Windows, APFS) el destino es c-1.PNG;
+  // en Linux son archivos distintos y se llama c.PNG
+  const esperado = comparaSinMayusculas(process.platform) ? 'c-1.PNG' : 'c.PNG';
+  assert.equal(out.name, esperado);
+  assert.equal(await readFile(path.join(mediaDir, 'c.png'), 'utf8'), 'original');
 });

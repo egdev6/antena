@@ -28,7 +28,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Position, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Position, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -595,6 +595,33 @@ fn focus(w: &WebviewWindow) {
     let _ = w.set_focus();
 }
 
+/// Margen de la esquina de la ventana dentro del monitor elegido antes de la pantalla completa.
+const MONITOR_MARGIN: i32 = 20;
+
+/// Posición de una ventana dentro del monitor elegido a partir de su posición física
+/// (m.position()) y su factor de escala (m.scale_factor()).
+///
+/// macOS convierte las posiciones físicas con la escala de la pantalla donde está la ventana
+/// en ese momento, no la del monitor destino: en un Mac Retina con una externa de otra escala,
+/// la posición física del monitor elegido acaba en otra pantalla. Ahí se pasa la posición
+/// lógica global (la física dividida por la escala del monitor destino), que es la que macOS
+/// compara con los límites reales de cada pantalla (#243). Windows y Linux siguen recibiendo
+/// píxeles físicos, como siempre.
+fn window_position(monitor_x: i32, monitor_y: i32, scale: f64) -> Position {
+    #[cfg(target_os = "macos")]
+    {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        Position::Logical(tauri::LogicalPosition::new(
+            monitor_x as f64 / scale + MONITOR_MARGIN as f64,
+            monitor_y as f64 / scale + MONITOR_MARGIN as f64,
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Position::Physical(tauri::PhysicalPosition { x: monitor_x + MONITOR_MARGIN, y: monitor_y + MONITOR_MARGIN })
+    }
+}
+
 const PANEL_WINDOWS_EVENT: &str = "antena://panel-windows";
 
 fn notify_panel_windows(app: &AppHandle) {
@@ -677,7 +704,7 @@ async fn open_prompter(app: AppHandle, monitor: Option<String>, fullscreen: Opti
         w.set_fullscreen(false).map_err(|e| e.to_string())?;
     }
     if let Some((_, m)) = target {
-        let _ = w.set_position(Position::Physical(PhysicalPosition { x: m.position().x + 20, y: m.position().y + 20 }));
+        let _ = w.set_position(window_position(m.position().x, m.position().y, m.scale_factor()));
         if fullscreen.unwrap_or(true) {
             w.set_fullscreen(true).map_err(|e| e.to_string())?;
         }
@@ -713,7 +740,7 @@ async fn open_teleprompter(app: AppHandle, monitor: Option<String>, fullscreen: 
         w.set_fullscreen(false).map_err(|e| e.to_string())?;
     }
     if let Some((_, m)) = target {
-        let _ = w.set_position(Position::Physical(PhysicalPosition { x: m.position().x + 20, y: m.position().y + 20 }));
+        let _ = w.set_position(window_position(m.position().x, m.position().y, m.scale_factor()));
     }
     if fullscreen.unwrap_or(true) {
         w.set_fullscreen(true).map_err(|e| e.to_string())?;
@@ -874,6 +901,17 @@ fn quit_from_tray(app: &AppHandle) {
     app.exit(0);
 }
 
+/// Icono de plantilla para la barra de menús de macOS: la silueta del icono de la app en negro
+/// con el alfa original, la forma que NSImage pinta según el tema claro u oscuro (#243).
+#[cfg(target_os = "macos")]
+fn template_icon(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
+    let mut rgba = icon.rgba().to_vec();
+    for px in rgba.chunks_exact_mut(4) {
+        px[..3].fill(0);
+    }
+    tauri::image::Image::new_owned(rgba, icon.width(), icon.height())
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon<tauri::Wry>> {
     let items = hub_menu_items();
     let open = MenuItem::with_id(app, items[0].0, items[0].1, true, None::<&str>)?;
@@ -884,6 +922,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon<tauri::Wry
     let quit = MenuItem::with_id(app, "quit", "Salir (apaga las alertas)", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &prompter, &dock, &browser, &sep, &quit])?;
     let mut tray = TrayIconBuilder::with_id("antena").tooltip("antena").menu(&menu).menu_on_left_click(false);
+    // macOS: icono de plantilla monocromo; la barra de menús lo pinta según el tema claro u
+    // oscuro (#243). En Windows y Linux sigue siendo el icono de color de siempre.
+    #[cfg(target_os = "macos")]
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(template_icon(icon)).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -1096,7 +1141,8 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let builder = builder.plugin(nexo_plugin());
-    let app = builder
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .manage(PendingUpdate::default())
         .setup(|app| {
             let app_data = app.path().app_data_dir()?;
@@ -1157,7 +1203,17 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar antena");
 
+    // macOS: política de activación regular, con icono en el Dock (#243). Es el valor por
+    // defecto de Tauri; se fija aquí para que no dependa de ese detalle de la versión.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Regular);
+
     app.run(|handle, ev| {
+        // macOS: pulsar el icono del Dock reabre el panel aunque la ventana esté oculta (#243).
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = ev {
+            show_main(handle);
+        }
         if let RunEvent::Exit = ev {
             stop_server(handle);
         }
@@ -1479,5 +1535,76 @@ mod tests {
             None => std::env::remove_var("ANTENA_PORT"),
         }
         assert_eq!(port, 4567);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn template_icon_is_the_black_silhouette_of_the_app_icon() {
+        // la barra de menús de macOS pinta las plantillas con el alfa y el color del sistema:
+        // rojo opaco, verde semitransparente y píxel transparente conservan su alfa y pierden el color
+        let rgba = [255u8, 0, 0, 255, 0, 255, 0, 128, 0, 0, 0, 0];
+        let icon = tauri::image::Image::new(&rgba, 3, 1);
+        let template = template_icon(&icon);
+        assert_eq!(template.rgba(), &[0u8, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0][..]);
+        assert_eq!((template.width(), template.height()), (3, 1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn window_position_targets_the_chosen_monitor_in_logical_points() {
+        // Retina integrada (escala 2) de ancho lógico ~2056 (4112 físicos) con una externa a su
+        // derecha: la externa empieza en el origen físico 4112 (lógico ~2056). Convertir ese
+        // origen físico con la escala de la pantalla donde está la ventana caería en otra
+        // pantalla; en puntos lógicos globales llega a la elegida (#243).
+        assert_eq!(window_position(4112, 0, 1.0), Position::Logical(tauri::LogicalPosition::new(4132.0, 20.0)));
+        assert_eq!(window_position(0, 0, 2.0), Position::Logical(tauri::LogicalPosition::new(20.0, 20.0)));
+        // una escala desconocida nunca divide por cero
+        assert_eq!(window_position(100, 40, 0.0), Position::Logical(tauri::LogicalPosition::new(120.0, 60.0)));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn window_position_uses_physical_pixels_on_windows_and_linux() {
+        // Windows y Linux reciben píxeles físicos del monitor destino, sin convertir por escala (#243)
+        assert_eq!(window_position(100, 40, 2.0), Position::Physical(tauri::PhysicalPosition { x: 120, y: 60 }));
+        assert_eq!(window_position(0, 0, 1.0), Position::Physical(tauri::PhysicalPosition { x: 20, y: 20 }));
+    }
+
+    #[test]
+    fn screen_windows_are_placed_through_window_position() {
+        // el prompter y el teleprompter posicionan con el mismo cálculo, ninguno a mano
+        let src = include_str!("main.rs");
+        let llamada = ["set_position(", "window_position("].concat();
+        assert_eq!(src.matches(&llamada).count(), 2);
+    }
+
+    #[test]
+    fn macos_native_behavior_stays_cfg_gated() {
+        // Dock, reapertura al pulsar el icono y plantilla de la barra de menús: cada cambio de
+        // macOS vive tras #[cfg(target_os = "macos")] para que Windows y Linux no cambien (#243).
+        // Se busca cada marcador en el código de producción (antes de este módulo de tests) y se
+        // comprueba que la primera línea #[cfg(...)] hacia arriba es exactamente la puerta de macOS.
+        let src = include_str!("main.rs");
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod tests {").expect("falta mod tests")];
+        for marker in [
+            "app.set_activation_policy(tauri::ActivationPolicy::Regular)",
+            "RunEvent::Reopen",
+            "icon_as_template(true)",
+        ] {
+            let at = prod.find(marker).unwrap_or_else(|| panic!("falta {marker}"));
+            // hacia arriba desde el marcador: la primera línea #[cfg(...)] encontrada es la puerta
+            // del ítem; una línea de código pegada al margen significa que se salió del ítem sin cfg
+            let mut gate = None;
+            for line in prod[..at].lines().rev() {
+                if line.trim_start().starts_with("#[cfg(") {
+                    gate = Some(line.trim_start());
+                    break;
+                }
+                if !line.starts_with(' ') && !line.trim_start().starts_with("//") && !line.trim_start().starts_with("#[") && !line.trim().is_empty() {
+                    break;
+                }
+            }
+            assert_eq!(gate, Some("#[cfg(target_os = \"macos\")]"), "{marker} tiene que vivir tras #[cfg(target_os = \"macos\")]");
+        }
     }
 }

@@ -26,17 +26,22 @@ export const MAX_UPLOAD = 300 * 1024 * 1024;
 // Origen importable de media: resuelve enlaces simbólicos, exige extensión de media
 // en el archivo real y lo prohíbe si vive en la carpeta de datos (tokens, sesiones…).
 // La carpeta de datos también se canonicaliza (ANTENA_DATA puede ser un enlace) y,
-// en Windows, la comparación ignora mayúsculas/minúsculas.
+// en Windows y macOS (APFS sin distinción de mayúsculas por defecto), la comparación
+// ignora mayúsculas/minúsculas.
 async function rutaReal(p) {
   try { return await realpath(p); } catch { return path.resolve(p); }
 }
+
+// true en las plataformas cuyo sistema de archivos no distingue mayúsculas por defecto:
+// NTFS en Windows y el APFS de macOS (#243). En Linux las rutas se comparan tal cual.
+export const comparaSinMayusculas = platform => platform === 'win32' || platform === 'darwin';
 
 const origenNoValido = () => httpError(400, 'No se puede importar el archivo indicado');
 
 async function origenImportable(dir, src) {
   let file;
   try { file = await realpath(src); } catch { throw origenNoValido(); }
-  const mismoCamino = f => process.platform === 'win32' ? f.toLowerCase() : f;
+  const mismoCamino = f => comparaSinMayusculas(process.platform) ? f.toLowerCase() : f;
   const datos = mismoCamino(await rutaReal(dir));
   const real = mismoCamino(file);
   if (real === datos || real.startsWith(datos + path.sep)) {
