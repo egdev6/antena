@@ -310,11 +310,17 @@ export function normalizeTwitch(subType, e = {}) {
       return { type: 'cheer', vars: { user: e.is_anonymous ? 'Anónimo' : e.user_name, amount: e.bits, message: stripCheermotes(e.message) } };
     case 'channel.raid':
       return { type: 'raid', vars: { user: e.from_broadcaster_user_name, amount: e.viewers } };
-    case 'channel.bits.use':
+    case 'channel.bits.use': {
       // Power-ups spend bits without a channel.cheer event; plain cheers arrive here too
       // (type «cheer») and already alert through channel.cheer, so they are ignored.
       if (e.type !== 'power_up' && e.type !== 'custom_power_up') return null;
-      return { type: 'cheer', vars: { user: e.user_name, amount: e.bits, message: stripCheermotes(e.message?.text || ''), powerUp: e.power_up?.type || e.type } };
+      // Unlike channel.cheer, Bits Use identifies cheermotes in the message fragments.
+      const fragments = e.message?.fragments;
+      const message = Array.isArray(fragments) && fragments.length
+        ? fragments.filter(f => f.type !== 'cheermote').map(f => f.text).join('').replace(/\s+/g, ' ').trim()
+        : stripCheermotes(e.message?.text || '');
+      return { type: 'cheer', vars: { user: e.user_name, amount: e.bits, message, powerUp: e.power_up?.type || e.type } };
+    }
     case 'channel.channel_points_custom_reward_redemption.add':
       return { type: 'redemption', vars: { user: e.user_name, reward: e.reward?.title, cost: e.reward?.cost, input: e.user_input } };
     case 'channel.chat.notification':
@@ -356,14 +362,18 @@ export function normalizeYouTube(item = {}) {
       const d = s.membershipGiftingDetails || {};
       return { type: 'giftmember', vars: { user, amount: d.giftMembershipsCount, level: d.giftMembershipsLevelName } };
     }
+    case 'giftMembershipReceivedEvent':
+      return null; // La alerta corresponde al lote, no a cada receptor del regalo.
     case 'giftEvent': {
       const d = s.giftDetails;
-      if (!d || typeof d !== 'object' || !Number.isFinite(Number(d.jewelsAmount)) || d.jewelsAmount === '') return null;
+      const jewelsAmount = d?.jewelsAmount;
+      const unitAmount = typeof jewelsAmount === 'string' && jewelsAmount.trim() ? Number(jewelsAmount) : jewelsAmount;
+      if (!Number.isFinite(unitAmount)) return null;
       const count = Math.max(Number(d.comboCount) || 0, 1);
       // La API describe jewelsAmount como el coste del regalo: suponemos que es por unidad.
-      const amount = Number(d.jewelsAmount) * count;
+      const amount = unitAmount * count;
       return { type: 'jewels', senderId: s.authorChannelId, vars: { user, giftName: d.giftName, giftUrl: d.giftUrl,
-        altText: d.altText, jewelsAmount: d.jewelsAmount, comboCount: d.comboCount, count, amount } };
+        altText: d.altText, jewelsAmount, comboCount: d.comboCount, count, amount } };
     }
     default:
       return null;

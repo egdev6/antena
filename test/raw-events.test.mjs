@@ -59,19 +59,21 @@ function youtubeFixture(rawLog) {
   return yt;
 }
 
-test('YouTube registra cada item del chat, también los tipos que Antena no reconoce', async () => {
+test('YouTube registra cada item del chat, incluido el aviso sin alerta del receptor de una membresía', async () => {
   const recorded = [];
   const yt = youtubeFixture({ record: (...a) => recorded.push(a) });
-  const unknown = { id: 'u1', snippet: { type: 'giftMembershipReceivedEvent' }, authorDetails: { displayName: 'Marcos' } };
+  const receipt = { id: 'recipient-1', snippet: { type: 'giftMembershipReceivedEvent', authorChannelId: 'UC-recipient',
+    giftMembershipReceivedDetails: { memberLevelName: 'Pro', gifterChannelId: 'UC-gifter', associatedMembershipGiftingMessageId: 'gift-1' } },
+    authorDetails: { channelId: 'UC-recipient', displayName: 'Marcos' } };
   const superChat = { id: 's1', snippet: { type: 'superChatEvent', superChatDetails: { amountMicros: '2000000', amountDisplayString: '2 €' } }, authorDetails: { displayName: 'Ana' } };
   const events = [];
   yt.on('event', e => events.push(e));
-  yt.api = async () => ({ items: [unknown, superChat], nextPageToken: 'n' });
+  yt.api = async () => ({ items: [receipt, superChat], nextPageToken: 'n' });
   await yt.poll();
   yt.running = false;
   assert.deepEqual(recorded.map(r => r.slice(0, 3)), [['youtube', 'giftMembershipReceivedEvent', false], ['youtube', 'superChatEvent', true]]);
-  assert.deepEqual(recorded[0][3], unknown);
-  assert.equal(events.length, 1, 'el tipo desconocido sigue sin generar alerta');
+  assert.deepEqual(recorded[0][3], receipt);
+  assert.deepEqual(events.map(e => e.type), ['superchat']);
 });
 
 test('YouTube registra también la primera lectura, marcada como no procesada', async () => {
