@@ -51,10 +51,25 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
   if (typeof dir !== 'string' || !dir || !positive(maxAlertBytes) || !positive(maxBatchBytes) || !['win32', 'linux', 'darwin', 'aix', 'freebsd', 'openbsd', 'sunos', 'android'].includes(platform)) fail();
   const win = platform === 'win32';
   const paths = win ? path.win32 : path;
-  const base = paths.resolve(dir), root = paths.join(base, 'held-recovery');
+  // #406: la base configurada puede pasar por symlinks de sistema (en macOS os.tmpdir()
+  // vive bajo /var, un symlink a /private/var). baseAccess() los resuelve a su ruta física
+  // al validar y fija la base efectiva; los enlaces del propio namespace siguen rechazados.
+  // La resolución falla cerrado (base sin resolver = blocked).
+  const configured = paths.resolve(dir);
+  let base = null;
+  const resolveBase = async () => { if (base === null) await baseAccess(); return base; };
+  // El namespace vive bajo la base validada, con su forma escrita conservada. En Windows la
+  // base es siempre la configurada (la valida el helper de ACL, no el recorrido POSIX).
+  const staticRoot = paths.join(configured, 'held-recovery');
+  let root = null;
+  const resolveRoot = async () => {
+    if (win) return staticRoot;
+    if (root === null) { await resolveBase(); root = paths.join(base, 'held-recovery'); }
+    return root;
+  };
   // Solo entradas de confianza explícitas; el valor por defecto en producción es el helper real de ACL.
   // La inyección de fábrica/plataforma es para tests, nunca un sustituto del modo privado.
-  const acl = win ? windowsFactory({ base, systemRoot: windows?.systemRoot, tempDir: windows?.tempDir }) : null;
+  const acl = win ? windowsFactory({ base: configured, systemRoot: windows?.systemRoot, tempDir: windows?.tempDir }) : null;
   if (win && ['inspectNamespace', 'createNamespace', 'createBatch', 'createTemp', 'verifyDirectory', 'verifyFile'].some(key => typeof acl?.[key] !== 'function')) fail();
   const bytes = v => Buffer.byteLength(JSON.stringify(v));
   function alertValid(alert) {
@@ -74,15 +89,29 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
     if (!s.isDirectory() || s.isSymbolicLink() || (privateMode && (s.mode & 0o077))) fail();
   }
   async function baseAccess() {
-    // Se rechazan ancestros de enlace simbólico además de los enlaces del propio namespace. Sin chmod recursivo.
-    let current = path.parse(base).root;
+    // Se rechazan los enlaces del propio namespace y de la base misma. Un symlink en un
+    // ancestro por encima de la base ya no falla: se valida su destino físico con realpath
+    // y se continúa por la ruta escrita (#406: en macOS os.tmpdir() vive bajo /var, un
+    // symlink de sistema a /private/var). Sin chmod recursivo.
+    let current = path.parse(configured).root;
     await directory(current);
-    for (const part of base.slice(current.length).split(path.sep).filter(Boolean)) {
-      current = path.join(current, part); await directory(current);
+    const parts = configured.slice(current.length).split(path.sep).filter(Boolean);
+    for (const [index, part] of parts.entries()) {
+      const next = path.join(current, part);
+      const s = await io.lstat(next);
+      if (s.isSymbolicLink()) {
+        if (index === parts.length - 1) fail(); // la base misma debe ser un directorio real
+        const target = await io.realpath(next);
+        const resolved = await io.lstat(target);
+        if (!resolved.isDirectory()) fail();
+      } else if (!s.isDirectory()) fail();
+      current = next;
     }
+    base = configured;
   }
   async function access(create) {
     await baseAccess();
+    const root = await resolveRoot();
     if (create) {
       try { await io.mkdir(root, { mode: 0o700 }); }
       catch (err) { if (err.code !== 'EEXIST') throw err; }
@@ -106,6 +135,7 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
     try {
       if (win) await acl.createNamespace();
       else await access(true);
+      const root = await resolveRoot();
       const folder = paths.join(root, batchId);
       // Identidad exclusiva: se conserva el EEXIST observado, nunca se reutiliza ni se reintenta.
       phase = 'mkdir';
@@ -153,6 +183,7 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
   }
   async function readBatch(id) {
     if (!UUID.test(id)) fail();
+    const root = await resolveRoot();
     const folder = paths.join(root, id);
     if (win) await acl.verifyDirectory(id);
     await directory(folder, !win);
@@ -205,7 +236,7 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
       try { await baseAccess(); }
       catch { return { ...result, state: 'blocked' }; }
       // Solo esta fase puede interpretar ENOENT como namespace ausente.
-      try { await directory(root, true); }
+      try { await directory(await resolveRoot(), true); }
       catch (err) {
         let code;
         try { code = err?.code; } catch { /* Un getter de error IO no es un diagnóstico seguro. */ }
@@ -214,7 +245,7 @@ export function createHeldRecovery({ dir, maxAlertBytes, maxBatchBytes, io = fs,
       }
     }
     try {
-      const entries = await io.opendir(root);
+      const entries = await io.opendir(await resolveRoot());
       let seen = 0;
       for await (const entry of entries) {
         if (++seen > limit) { result.state = 'blocked'; result.limited = true; break; }

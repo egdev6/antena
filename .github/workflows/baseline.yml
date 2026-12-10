@@ -125,12 +125,23 @@ jobs:
         run: pnpm app:build
       - name: Comprobar tipos
         run: pnpm typecheck
-      - name: Chrome
+      - name: Chrome headless shell (macOS)
+        # #407: full Chrome cannot start on the hosted macOS runner: its helper processes are
+        # denied the Mach port rendezvous (bootstrap_look_up ... Permission denied (1100)) and
+        # the browser hangs. chrome-headless-shell is a separate single-binary headless build
+        # that skips that rendezvous, so the real-Chrome tests run against it here.
         id: chrome
-        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
-        with:
-          chrome-version: stable
-          install-dependencies: true
+        run: |
+          version=$(curl -fsS --retry 3 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).channels.Stable.version))')
+          dir="$RUNNER_TEMP/chrome-headless-shell"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/shell.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$version/mac-arm64/chrome-headless-shell-mac-arm64.zip"
+          unzip -q "$dir/shell.zip" -d "$dir"
+          bin="$dir/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+          "$bin" --version
+          echo "chrome-path=$bin" >> "$GITHUB_OUTPUT"
       - name: Baseline con cobertura (macOS)
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
