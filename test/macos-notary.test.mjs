@@ -75,7 +75,10 @@ function mockTools() {
       if (args[0] === '--verify') return '';
       if (args.includes('--entitlements')) return 'plist fixture';
     }
-    if (command === 'lipo' && args[0] === '-verify_arch') return '';
+    // lipo takes the input file before -verify_arch (lipo <file> -verify_arch arm64 x86_64);
+    // the reverse order makes lipo read the path as an architecture and fail on a real Mac.
+    if (command === 'lipo' && path.basename(args[0] ?? '') === 'node' && args[1] === '-verify_arch'
+      && args.slice(2).join(' ') === 'arm64 x86_64') return '';
     if (command === 'plutil') return JSON.stringify(opts.input ? (mode === 'no-jit' ? {} : entitlements) : metadata);
     throw new Error('test: comando inesperado ' + [command, ...args].join(' '));
   };
