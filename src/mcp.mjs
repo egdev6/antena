@@ -5,7 +5,7 @@
 import { createInterface } from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile, lstat, unlink } from 'node:fs/promises';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, realpathSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
@@ -16,7 +16,9 @@ import { MELD_COMMANDS, MELD_STREAM_EVENTS } from './programs/index.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // La versión anunciada sale de package.json (única fuente de verdad, sin duplicar el número).
 const VERSION = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
-const CLI = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+const CLI = process.argv[1] && (() => {
+  try { return fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch { return false; }
+})();
 const log = (...a) => console.error('[antena]', ...a);   // stdout es solo para el protocolo
 let BASE = process.env.ANTENA_URL || '';
 let embedded = null;

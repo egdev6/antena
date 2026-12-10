@@ -426,7 +426,9 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
   return report.ok ? 0 : 1;
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && (() => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})();
 if (isMain) {
   main()
     .then(code => { process.exitCode = code; })
