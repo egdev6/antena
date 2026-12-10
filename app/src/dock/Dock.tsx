@@ -68,6 +68,7 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
     meldState: st.meld?.state,
     streamingKnown: st.meld?.streamingKnown === true,
     streaming: st.meld?.streaming === true,
+    recordingKnown: st.meld?.recordingKnown === true,
     recording: st.meld?.recording === true && st.meld.recordingKnown !== false,
     recordingWarning: st.meld?.recordingWarning,
     cursorLoggerEnabled: config.program?.cursorLogger?.enabled === true,
@@ -91,7 +92,13 @@ const Status = memo(function Status({ active, look }: { active?: SavedThemeSumma
   const want = (s.micTrack || '').toLowerCase();
   const mic = want ? tracks.find(t => t.name.toLowerCase() === want) : tracks.find(t => /mic/i.test(t.name));
   return <header className="d-top">
-    <div className={cx('d-live', streaming && 'on')}><i />{streaming ? 'En directo' : known ? 'Sin emitir' : 'Sesión'}<ElapsedClock /></div>
+    <div className={cx('d-live', streaming && 'on')}>
+      <i />{streaming ? 'En directo' : known ? 'Sin emitir' : 'Sesión'}
+      {meldOn && s.recordingKnown && <span className={cx('d-recording', s.recording && 'on')} role="status">
+        <i aria-hidden="true" />{s.recording ? 'Grabando' : 'Sin grabar'}
+      </span>}
+      <ElapsedClock />
+    </div>
     <div className="d-warns">
       {s.recordingWarning && <span className="d-warn soft" role="status">{s.recordingWarning}</span>}
       {cursorLogger && (cursorLogger.tone === 'warn'
@@ -281,7 +288,7 @@ function useStreamControl() {
       setNotice('El programa de emisión no confirmó la orden a tiempo. Comprueba si está emitiendo antes de volver a intentarlo.');
     }, STREAM_CONFIRM_MS);
     op.current = active; setPending(action);
-    try { await post('/api/meld/stream', { action }); }
+    try { await post('/api/meld/stream', action === 'start' ? { action, record: true } : { action }); }
     catch (err) {
       if (op.current !== active) return;
       window.clearTimeout(active.timer); op.current = null; setPending(null);

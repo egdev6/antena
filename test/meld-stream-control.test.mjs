@@ -105,13 +105,21 @@ test('desconectado, incluso con estado anterior de emisión, rechaza ambas órde
   }
 });
 
-test('cuerpos inválidos devuelven 400 sin enviar ni cambiar sesión', async t => {
+test('S4: cuerpos inválidos, incluidos record inválido o claves extra, no envían órdenes ni cambian la sesión', async t => {
   const f = await setup(t); await f.connect();
   const before = await current(f.api), beforeList = await list(f.api);
-  for (const body of [null, [], {}, { action: 'toggle' }, { action: '' }, { action: 1 }, { action: 'start', extra: true }]) {
-    const res = await f.api('POST', '/api/meld/stream', body);
-    assert.equal(res.status, 400); assert.match(res.body.error, /acción/i);
-    assert.deepEqual(commandCalls(f.meld), []); assert.deepEqual(await current(f.api), before); assert.deepEqual(await list(f.api), beforeList);
+  const bodies = [
+    null, [], {}, { action: 'toggle' }, { action: '' }, { action: 1 }, { action: 'start', extra: true },
+    { action: 'start', record: false }, { action: 'start', record: 'yes' },
+    { action: 'start', record: true, extra: true }, { record: true },
+  ];
+  for (const route of ['/api/meld/stream', '/api/program/stream']) {
+    for (const body of bodies) {
+      assert.deepEqual(await f.api('POST', route, body), { status: 400, body: { error: 'Indica una acción válida: start o stop.' } });
+      assert.deepEqual(commandCalls(f.meld), []);
+      assert.deepEqual(await current(f.api), before);
+      assert.deepEqual(await list(f.api), beforeList);
+    }
   }
 });
 
@@ -265,7 +273,26 @@ test('la orden pendiente bloquea duplicados hasta la confirmación o el plazo in
   ]);
 });
 
-test('claves action duplicadas incluso con escapes JSON no envían órdenes', async t => {
+test('S4: la clave record repetida, incluso con escapes, no envía órdenes ni cambia la sesión', async t => {
+  const f = await setup(t); await f.connect();
+  const before = await current(f.api), beforeList = await list(f.api);
+  const origin = `http://127.0.0.1:${f.app.server.address().port}`;
+  for (const route of ['/api/meld/stream', '/api/program/stream']) {
+    for (const body of [
+      '{"action":"start","record":true,"record":true}',
+      '{"action":"start","record":false,"\\u0072ecord":true}',
+    ]) {
+      const r = await fetch(origin + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      assert.equal(r.status, 400);
+      assert.deepEqual(await r.json(), { error: 'La opción «record» no puede repetirse en el mismo JSON.' });
+      assert.deepEqual(commandCalls(f.meld), []);
+      assert.deepEqual(await current(f.api), before);
+      assert.deepEqual(await list(f.api), beforeList);
+    }
+  }
+});
+
+test('S4: claves action duplicadas incluso con escapes JSON no envían órdenes', async t => {
   const f = await setup(t, { omitStreaming: true }); await f.connect();
   const before = await current(f.api), beforeList = await list(f.api);
   const url = `http://127.0.0.1:${f.app.server.address().port}/api/meld/stream`;
@@ -273,6 +300,7 @@ test('claves action duplicadas incluso con escapes JSON no envían órdenes', as
     '{"action":"start","action":"start"}',
     '{"\\u0061ction":"start","action":"stop"}',
     '{"action":"start","\\u0061ction":"stop"}',
+    '{"\\u0061ction":"stop","action":"start","record":true}',
   ]) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     assert.equal(r.status, 400);
