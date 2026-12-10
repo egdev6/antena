@@ -64,6 +64,28 @@ test('S1/S3/S5: a single gift waits through a polling interval plus five quiet s
   assert.deepEqual(f.session.credits().find(g => g.title === 'Regalos de YouTube').names, ['Ana']);
 });
 
+test('giftEvent ignores nonnumeric Jewels amounts without an alert or a counter change', async t => {
+  const f = pollFixture(t);
+  await f.poll([]);
+  const before = f.session.totals();
+  const item = (id, amount) => {
+    const message = gift(id, 0);
+    message.snippet.giftDetails.jewelsAmount = amount;
+    return message;
+  };
+  await f.poll([item('null', null), item('boolean', false), item('blank', ' '), item('array', [])]);
+  tick(t, 13_000);
+  assert.deepEqual(f.events.map(e => e.externalId), []);
+  assert.deepEqual(f.bus.history, []);
+  assert.deepEqual(f.session.timeline(), []);
+  assert.deepEqual(f.session.totals(), before);
+
+  await f.poll([item('numeric-string', '25')]);
+  tick(t, 13_000);
+  assert.deepEqual(f.bus.history.map(a => [a.type, a.text, a.sub]), [['jewels', 'Ana', 'Rosa ×1 · 25 Jewels']]);
+  assert.equal(f.session.totals().events, 1);
+});
+
 test('S3/S5: updates across polls coalesce once with the final count and never replay after ten minutes', async t => {
   const f = pollFixture(t); await f.poll([]);
   await f.poll([gift('combo', 1)]);
