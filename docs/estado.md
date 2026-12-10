@@ -237,10 +237,12 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
   `app/dist` y el sidecar (`pnpm desktop:node`), que la compilación exige, y cachea cargo.
 - Release manual (#162): `.github/workflows/release.yml` (Actions › Release, solo
   `workflow_dispatch` y solo desde `main`) comprueba la versión con
-  `scripts/release-check.mjs`, compila en windows-2022 el instalador NSIS sin firma (con las
-  fuentes de la marca y Node empaquetado) y crea un **borrador** de release con el `.exe` y
-  las notas de `docs/releases/v<versión>.md`. No crea tags ni publica: eso lo hace el
-  mantenedor al revisar el borrador. Sin firma de código ni actualizador automático.
+  `scripts/release-check.mjs` y prepara un **borrador** con el NSIS (sin firma de código de
+  Windows), su firma minisign, `latest.json` y las notas. Si termina bien el build macOS,
+  también incluye el actualizador de la app universal ya firmada. El [flujo de firma
+  macOS](firma-macos.md) solo adjunta el DMG tras la notarización y verificación en resume;
+  queda pendiente probarlo en CI y en un Mac real. El mantenedor revisa y publica el borrador
+  a mano; ningún workflow crea tags ni publica.
 - App de escritorio probada a mano en Windows (#54, 19-10-2026): `desktop:dev` en un clon
   limpio, bandeja, cerrar a la bandeja con las capas vivas, dock, prompter sin Elgato, una
   sola instancia, «Salir» y Ctrl+C sin servidor huérfano, servidor de `pnpm start` ya en marcha,
