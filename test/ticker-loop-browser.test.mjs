@@ -30,7 +30,8 @@ test('the ticker loop is seamless with short and long item lists', { timeout: 60
       chrome = await openChromePage(bin, 'about:blank');
       await chrome.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 200, deviceScaleFactor: 1, mobile: false });
       await chrome.cdp.send('Page.navigate', { url: base + url });
-      await waitDom(chrome.cdp, `document.getElementById('run')?.getAnimations().length > 0`);
+      await waitDom(chrome.cdp, `(document.fonts?.status ?? 'loaded') === 'loaded' && document.getElementById('run')?.getAnimations().length > 0`);
+      await new Promise(r => setTimeout(r, 150));
       const loop = await evaluateChrome(chrome.cdp, LOOP);
       assert.ok(loop.block >= loop.track, `${url}: one loop block (${loop.block}px) covers the track (${loop.track}px)`);
       assert.ok(Math.abs(loop.distance - loop.block) < 1, `${url}: the animation moves exactly one block`);

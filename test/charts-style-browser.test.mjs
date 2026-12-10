@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -99,7 +100,11 @@ async function fixture(t, entry = archive(viewers, chatStats), current = false) 
 }
 
 // When imported by the existing metrics suite, only the memory-build helper is loaded.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// realpath tolerante (ver scripts/test-groups.mjs): argv[1] puede no ser un camino y
+// un guard que no resuelva symlinks deja este archivo sin registrar ningún test.
+if (process.argv[1] && (() => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})()) {
   test('#150: la extensión propia declara exactamente los colores de plataforma', async () => {
     const css = (await readFile(new URL('../public/ds/antena-platforms.css', import.meta.url), 'utf8'))
       .replace(/\/\*[\s\S]*?\*\//g, '').trim();
