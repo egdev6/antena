@@ -1,9 +1,13 @@
-# Release manual (#162): compila el instalador de Windows (NSIS, sin firma de código de Windows) y crea
-# un BORRADOR de release con el .exe adjunto. Solo se lanza a mano y desde main. No publica ni crea tags:
-# el tag v<versión> nace cuando el mantenedor publica el borrador tras revisarlo.
-# Actualizaciones (Ajustes › Acerca de): el instalador se firma con la clave del updater de Tauri
-# (minisign, secretos TAURI_SIGNING_PRIVATE_KEY y TAURI_SIGNING_PRIVATE_KEY_PASSWORD) y se adjuntan
-# su .sig y latest.json. La app solo ve la versión cuando el borrador se publica (releases/latest).
+# Release manual (#162): compila el instalador de Windows (NSIS, sin firma de código de Windows) y
+# la app universal de macOS (sin firma de Apple por ahora: #244) y crea un BORRADOR de release con
+# el .exe, el .dmg y el .app.tar.gz del actualizador adjuntos. Solo se lanza a mano y desde main.
+# No publica ni crea tags: el tag v<versión> nace cuando el mantenedor publica el borrador tras revisarlo.
+# Actualizaciones (Ajustes › Acerca de): los artefactos de ambas plataformas se firman con la clave
+# del updater de Tauri (minisign, secretos TAURI_SIGNING_PRIVATE_KEY y TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+# la misma clave para Windows y macOS; esa firma del updater no es la firma de Apple de #244) y se
+# adjuntan sus .sig y un único latest.json con windows-x86_64, darwin-aarch64 y darwin-x86_64 (el
+# .app.tar.gz universal sirve a las dos arquitecturas de macOS). La app solo ve la versión cuando el
+# borrador se publica (releases/latest).
 name: Release
 
 on:
@@ -22,8 +26,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Compilar instalador de Windows
+  build-windows:
+    name: Compilar el instalador de Windows
     runs-on: windows-2022
     timeout-minutes: 90   # compilación en frío de Rust + NSIS, sin caché
     permissions:
@@ -109,9 +113,120 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-macos:
+    name: Compilar la app de macOS
+    runs-on: macos-15
+    timeout-minutes: 120   # Rust compila las dos arquitecturas del binario universal + dmg, sin caché
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Solo desde main
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::La release se lanza desde main (ahora: $GITHUB_REF)."
+          exit 1
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.22.2'
+      - name: Comprobar la versión
+        shell: bash
+        run: |
+          node scripts/release-check.mjs "$VERSION"
+          test -f "docs/releases/v$VERSION.md" || { echo "::error::Faltan las notas docs/releases/v$VERSION.md."; exit 1; }
+      - name: Clave pública del updater configurada
+        shell: bash
+        run: |
+          if grep -q 'PLACEHOLDER_UPDATER_PUBKEY' src-tauri/tauri.conf.json; then
+            echo "::error::plugins.updater.pubkey de src-tauri/tauri.conf.json sigue siendo el marcador: pon la clave pública de «tauri signer generate»."
+            exit 1
+          fi
+      - name: La release no existe todavía
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Ya existe la release v$VERSION (borrador o publicada)."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Ya existe el tag v$VERSION."
+            exit 1
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then echo "::error::No se pudo comprobar el tag v$VERSION."; exit 1; fi
+          fi
+      - name: pnpm
+        run: corepack enable pnpm
+      - name: Dependencias
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: pnpm install --frozen-lockfile
+      - name: Fuentes de la marca
+        # public/fonts no está en git: sin este paso el overlay saldría con las fuentes de reserva
+        run: pnpm fonts
+      - name: Targets de Rust universales
+        # el binario universal compila aarch64 y x86_64 y las une con lipo
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Node empaquetado con la app
+        env:
+          CI: 'true'
+        run: pnpm desktop:node:universal
+      - name: Compilar la app y el dmg de macOS
+        # desktop:build:mac compila universal-apple-darwin con --bundles app,dmg; beforeBuildCommand
+        # compila el panel. Como en Windows, ni los hooks ni cargo reciben la clave de firma.
+        # FIRMA DE APPLE PENDIENTE (#244, bloqueada en la cuenta de Apple Developer): sin Developer
+        # ID ni notarización por ahora; cuando exista, este paso es donde se engancharían los
+        # secretos de codesign/notarización. La clave del updater (minisign) es otra cosa y sí va.
+        run: pnpm desktop:build:mac
+      - name: Localizar la app y el dmg
+        id: mac
+        shell: bash
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/antena.app
+          dmg=src-tauri/target/universal-apple-darwin/release/bundle/dmg/antena_"$VERSION"_universal.dmg
+          test -d "$app"
+          test -f "$dmg"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+      - name: Empaquetar el actualizador (.app.tar.gz)
+        # Igual que el bundler de Tauri (updater_bundle.rs: el .app en la raíz del tar.gz): el
+        # actualizador de macOS descarta ese primer componente al extraer. --no-mac-metadata y
+        # COPYFILE_DISABLE evitan las entradas ._ (AppleDouble), que el extractor de Rust no entiende.
+        shell: bash
+        env:
+          APP: ${{ steps.mac.outputs.app }}
+        run: |
+          cd "$(dirname "$APP")"
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf antena.app.tar.gz antena.app
+          test -s antena.app.tar.gz
+      - name: Conservar la app de macOS sin firmar
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: antena-macos-unsigned
+          path: |
+            ${{ steps.mac.outputs.app }}.tar.gz
+            ${{ steps.mac.outputs.dmg }}
+          if-no-files-found: error
+          retention-days: 14
+
   sign-and-release:
     name: Firmar y preparar la release
-    needs: build
+    needs:
+      - build-windows
+      - build-macos
+    # Un fallo del build de macOS no bloquea la release de Windows: el job corre siempre que
+    # Windows haya compilado bien; los pasos de macOS y su entrada en latest.json se omiten si
+    # el build de macOS no terminó bien (#245).
+    if: ${{ always() && needs.build-windows.result == 'success' }}
     runs-on: windows-2022
     environment: PROD-release
     timeout-minutes: 20
@@ -145,6 +260,12 @@ jobs:
         with:
           name: antena-windows-unsigned
           path: ${{ runner.temp }}/antena-unsigned
+      - name: Descargar la app de macOS sin firmar
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: antena-macos-unsigned
+          path: ${{ runner.temp }}/antena-macos
       - name: Localizar el instalador para firma
         id: exe
         shell: bash
@@ -156,6 +277,18 @@ jobs:
           cp "$RUNNER_TEMP/antena-unsigned/$notes" "$notes"
           test -f "$exe"
           echo "path=$exe" >> "$GITHUB_OUTPUT"
+      - name: Localizar la app de macOS para firma
+        if: ${{ needs.build-macos.result == 'success' }}
+        # el artefacto conserva la estructura relativa al ancestro común (bundle/): macos/ y dmg/
+        id: mac
+        shell: bash
+        run: |
+          tgz="$RUNNER_TEMP/antena-macos/macos/antena.app.tar.gz"
+          dmg="$RUNNER_TEMP/antena-macos/dmg/antena_"$VERSION"_universal.dmg"
+          test -f "$tgz"
+          test -f "$dmg"
+          echo "tgz=$tgz" >> "$GITHUB_OUTPUT"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
       - name: Preparar signer verificado
         # Ambos paquetes y sus SHA-512 corresponden a pnpm-lock.yaml, pero no se ejecuta código del repo.
         shell: bash
@@ -215,15 +348,40 @@ jobs:
           EXE: ${{ steps.exe.outputs.path }}
         run: |
           test -s "$EXE.sig" || { echo "::error::No se generó la firma del updater ($EXE.sig)."; exit 1; }
+      - name: Firmar el actualizador de macOS
+        if: ${{ needs.build-macos.result == 'success' }}
+        # La misma clave minisign que Windows: la firma del updater es independiente de la firma de Apple (#244).
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TGZ: ${{ steps.mac.outputs.tgz }}
+        run: node "$RUNNER_TEMP/tauri-signer/node_modules/@tauri-apps/cli/tauri.js" signer sign --app-version "$VERSION" "$TGZ"
+      - name: Comprobar la firma del actualizador de macOS
+        if: ${{ needs.build-macos.result == 'success' }}
+        shell: bash
+        env:
+          TGZ: ${{ steps.mac.outputs.tgz }}
+        run: |
+          test -s "$TGZ.sig" || { echo "::error::No se generó la firma del updater de macOS ($TGZ.sig)."; exit 1; }
       - name: Manifiesto del updater (latest.json)
         shell: bash
         env:
           EXE: ${{ steps.exe.outputs.path }}
+          TGZ: ${{ steps.mac.outputs.tgz }}
+          MAC_OK: ${{ needs.build-macos.result }}
         run: |
           node --input-type=module - <<'NODE'
           import fs from 'node:fs';
           import path from 'node:path';
-          const { VERSION, EXE, GITHUB_REPOSITORY } = process.env;
+          const { VERSION, EXE, TGZ, MAC_OK, GITHUB_REPOSITORY } = process.env;
+          // el .app.tar.gz universal (misma firma y URL) sirve a las dos arquitecturas de macOS.
+          // Solo se incluye cuando el build de macOS terminó bien (MAC_OK): un fallo de macOS no
+          // bloquea la release de Windows, que sale con su única entrada windows-x86_64 (#245).
+          const darwin = MAC_OK === 'success' ? {
+            signature: fs.readFileSync(`${TGZ}.sig`, 'utf8').trim(),
+            url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${path.basename(TGZ)}`,
+          } : null;
           const manifest = {
             version: VERSION,
             notes: fs.readFileSync(`docs/releases/v${VERSION}.md`, 'utf8').replace(/\r\n/g, '\n'),
@@ -233,18 +391,28 @@ jobs:
                 signature: fs.readFileSync(`${EXE}.sig`, 'utf8').trim(),
                 url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${path.basename(EXE)}`,
               },
+              ...(darwin ? { 'darwin-aarch64': darwin, 'darwin-x86_64': darwin } : {}),
             },
           };
           fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2) + '\n');
           NODE
-          echo "latest.json para v$VERSION apunta a $(basename "$EXE")"
-      - name: Conservar el instalador
+          if [ "$MAC_OK" = "success" ]; then
+            echo "latest.json para v$VERSION apunta a $(basename "$EXE") y $(basename "$TGZ")"
+          else
+            echo "latest.json para v$VERSION apunta a $(basename "$EXE") (macOS omitido: su build no terminó bien)"
+          fi
+      - name: Conservar los instaladores
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: antena-windows-installer
+          name: antena-release-files
+          # Las rutas de macOS quedan vacías si su build no terminó bien (el paso que las localize
+          # se omite); upload-artifact sube las de Windows y latest.json, que siempre existen.
           path: |
             ${{ steps.exe.outputs.path }}
             ${{ steps.exe.outputs.path }}.sig
+            ${{ steps.mac.outputs.tgz }}
+            ${{ steps.mac.outputs.tgz }}.sig
+            ${{ steps.mac.outputs.dmg }}
             latest.json
           if-no-files-found: error
           retention-days: 14
@@ -253,5 +421,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXE: ${{ steps.exe.outputs.path }}
+          TGZ: ${{ steps.mac.outputs.tgz }}
+          DMG: ${{ steps.mac.outputs.dmg }}
+          MAC_OK: ${{ needs.build-macos.result }}
         run: |
-          gh release create "v$VERSION" "$EXE" "$EXE.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+          if [ "$MAC_OK" = "success" ]; then
+            gh release create "v$VERSION" "$EXE" "$EXE.sig" "$DMG" "$TGZ" "$TGZ.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$VERSION" "$EXE" "$EXE.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+          fi
