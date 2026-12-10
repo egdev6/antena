@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Política de CI ODD-24; no cambia la política de skips del baseline local.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parseTap, SCHEMA } from './baseline.mjs';
@@ -27,6 +27,12 @@ const WINDOWS_POSIX_SKIPS = [
   'POSIX process groups: Windows escalates the owned Chrome tree with taskkill instead of group signals',
   // #221: Windows (NTFS) filenames are UTF-16, so a non-UTF-8 media filename cannot exist there
   'POSIX filenames: Windows cannot create a non-UTF-8 media filename; the skip-and-report path runs on Linux',
+];
+
+// #407: APFS exige nombres de fichero UTF-8 válidos; el fixture no puede crear el nombre
+// no-UTF-8 que ejercita el camino skip-and-report (que corre en Linux).
+const DARWIN_APFS_SKIPS = [
+  'APFS requires valid UTF-8 filenames (open fails with EILSEQ before the export code runs); the skip-and-report path runs on Linux',
 ];
 
 export function checkCiBaseline(report, tap) {
@@ -72,7 +78,8 @@ export function checkCiBaseline(report, tap) {
     // Contratos POSIX (#83): en win32 se omiten con estos motivos exactos; su equivalente
     // nativo es el ensayo real de ACL de Windows. Fuera de Windows nunca se omiten.
     const posixOnly = report?.environment?.platform === 'win32' && WINDOWS_POSIX_SKIPS.includes(record.reason);
-    const allowed = ipv6 || windowsSymlink || windowsReal || posixOnly;
+    const darwinOnly = report?.environment?.platform === 'darwin' && DARWIN_APFS_SKIPS.includes(record.reason);
+    const allowed = ipv6 || windowsSymlink || windowsReal || posixOnly || darwinOnly;
     skips.push({ name: record.name, reason: record.reason, allowed });
     if (!allowed) errors.push(`skip no permitido: ${record.name}`);
   }
@@ -123,4 +130,7 @@ export function main(args = process.argv.slice(2)) {
     return 1;
   }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+const invokedAsScript = process.argv[1] && (() => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})();
+if (invokedAsScript) process.exitCode = main();

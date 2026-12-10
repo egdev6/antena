@@ -71,7 +71,7 @@ test('S5: un cierre fallido antes del corte conserva el chat y las observaciones
   const f = await fixture(t); f.app.twitch.userId = 'streamer-1';
   f.app.meld.setStatus({ state: 'conectado', streaming: true }); await f.app.session.transitionChain;
   const chat = user => f.app.chat.emit('message', { id: `tw:${user}`, platform: 'twitch', user, text: 'hola', authorId: user, roomId: 'streamer-1' });
-  chat('primero'); await f.app.session.transitionChain;
+  chat('primero'); await f.app.session.transitionChain; await f.app.settleChatMetrics();
   const before = await f.get('/api/session/summary?format=json');
   assert.equal(before.chatMetrics.twitch.messages, 1);
   f.app.meld.setStatus({ state: 'reintentando' });

@@ -219,6 +219,15 @@ export async function openChromePage(bin, url) {
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     ws.onmessage = ev => { const m = JSON.parse(ev.data); const w = waiters.get(m.id); if (!w) return; waiters.delete(m.id); m.error ? w.reject(Object.assign(new Error('CDP: comando rechazado'), { code: m.error.code })) : w.resolve(m.result); };
     await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
+    // Deterministic offline behavior: the OS-level DNS mapping already sends every external
+    // host to 127.0.0.1, but a blocked stylesheet can take seconds to fail on some platforms
+    // (macOS retries the connection); widget documents stall their module scripts until then.
+    // Blocking Google Fonts outright makes that failure instant on every platform.
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
+    // The headless default viewport depends on the platform (macOS ~756px, Linux 1280px);
+    // pin it so layout-breakpoint behavior (dock tabs vs columns at 768px) is deterministic.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     const nav = await cdp.send('Page.navigate', { url });
     if (nav?.errorText) throw new Error('Chrome no navegó a la página: ' + nav.errorText);
     return chrome;

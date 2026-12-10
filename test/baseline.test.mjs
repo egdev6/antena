@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat, lstat, symlink, link, readlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, lstat, symlink, link, readlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -759,7 +759,9 @@ test('CLI respeta symlink seguido de dotdot antes de ejecutar o escribir artefac
 });
 
 test('destinationCollision permite reutilizar un symlink y acota ciclos de enlaces', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'egdev-link-cycles-'));
+  // El presupuesto de saltos mide los enlaces del destino: resolver primero el tmpdir
+  // evita que un symlink de sistema en los ancestros (p. ej. /var en macOS) consuma un salto.
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'egdev-link-cycles-')));
   try {
     await mkdir(path.join(root, 'real'));
     await symlink('real', path.join(root, 'dir'), 'dir');

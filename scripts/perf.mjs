@@ -6,6 +6,7 @@
 //   pnpm perf --messages 200 --viewers-every 10 --ticks 10 --json
 // It always builds into temp dirs (app/dist is untouched). How to read it: docs/rendimiento.md.
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -114,4 +115,7 @@ export async function main(argv = process.argv.slice(2), out = process.stdout, e
 }
 
 // No top-level await: the scenario imports this module back, and awaiting here would deadlock that import.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().then(code => { process.exitCode = code; });
+const invokedAsScript = process.argv[1] && (() => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})();
+if (invokedAsScript) main().then(code => { process.exitCode = code; });
