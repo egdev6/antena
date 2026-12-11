@@ -47,11 +47,20 @@ esa exportación y un directorio de datos temporal vacío. Arranca la app en
 un puerto de bucle local, con datos ficticios. El arnés proporciona Chromium
 y el grabador, limita la red a bucle local y llama a `parar()` al terminar.
 Para grabar las tomas sin peticiones al CDN, `prepararTomas` elimina los enlaces
-remotos de tipografías solo en la exportación desechable.
+remotos de tipografías solo en la exportación desechable. `raiz` puede estar
+anidada en otro checkout, como las exportaciones de Montaje bajo `.montaje/`,
+si sus archivos no están rastreados, estén ignorados o no. Si detecta `.git`
+en `raiz` o sus ancestros (incluidos los worktrees enlazados), el hook consulta
+el índice de Git y se detiene si no puede comprobarlo o si está rastreado
+alguno de los tres HTML: `public/overlay.html`, `public/widgets/chat.html` y
+`public/widgets/goal.html`. Sin `.git`, no ejecuta Git. Antes de escribir,
+comprueba que los tres sean archivos regulares sin enlaces, que se puedan leer
+y que los que vaya a modificar se puedan escribir.
 
 Al editar un escenario, actualiza el manifiesto y su entrada en el contrato.
-Desde la raíz de Antena, las comprobaciones estructurales no arrancan el
-arnés ni necesitan un checkout de Kede:
+El test comprueba que cada ID usado como `pantalla` se declare en el manifiesto.
+Desde la raíz de Antena, con las dependencias de desarrollo instaladas, las
+comprobaciones no arrancan el arnés ni necesitan un checkout de Kede:
 
 ```sh
 node --test test/capabilities.test.mjs

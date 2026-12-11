@@ -1,8 +1,10 @@
 // Escenarios web de Antena. El arnés proporciona un export compilado, datos temporales,
 // Chromium y el grabador. Se ejecuta la app real; las lecturas externas son ficticias.
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { constants, readFileSync } from 'node:fs';
+import { access, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -812,12 +814,55 @@ export const secciones = {
 // En la exportación de vídeo se usan las fuentes locales y no se solicita su CDN.
 
 export async function prepararTomas({ raiz }) {
-  const cdn = /^[ \t]*<link\b[^>\r\n]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com(?:\/[^"]*)?"[^>\r\n]*>\r?\n/gm;
-  for (const name of ['overlay.html', 'widgets/chat.html', 'widgets/goal.html']) {
-    const file = path.join(raiz, 'public', name), before = await readFile(file, 'utf8');
-    const after = before.replace(cdn, '');
-    if (after !== before) await writeFile(file, after);
+  const noPreparada = 'prepararTomas necesita una exportación desechable de Antena preparada para capturas.';
+  const exportacion = await realpath(raiz).catch(cause => { throw new Error(noPreparada, { cause }); });
+  const paginas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html'];
+  for (let dir = exportacion; ; dir = path.dirname(dir)) {
+    // .git puede ser un directorio o un archivo (worktree enlazado).
+    const git = await lstat(path.join(dir, '.git')).catch(cause => {
+      if (cause.code !== 'ENOENT') throw new Error(noPreparada, { cause });
+    });
+    if (git) {
+      // Consulta el índice de este checkout sin heredar rutas Git ni lanzar un fsmonitor.
+      const env = {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : devNull,
+        GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
+      };
+      for (const name of paginas) {
+        try {
+          execFileSync('git', ['-C', exportacion, 'ls-files', '--error-unmatch', '--', name], {
+            env, stdio: 'ignore', timeout: 3000,
+          });
+        } catch (cause) {
+          if (cause.status === 1 && cause.code === undefined && cause.signal === null) continue;
+          throw new Error(noPreparada, { cause });
+        }
+        throw new Error('prepararTomas no puede modificar un checkout Git. Usa una exportación desechable fuera del checkout.');
+      }
+      break;
+    }
+    if (dir === path.dirname(dir)) break;
   }
+
+  const cdn = /^[ \t]*<link\b[^>\r\n]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com(?:\/[^"]*)?"[^>\r\n]*>\r?\n/gm;
+  const cambios = [];
+  for (const name of paginas) {
+    const file = path.join(exportacion, name);
+    try {
+      const info = await lstat(file);
+      if (!info.isFile() || info.nlink > 1 || await realpath(file) !== file) throw new Error('Se esperaba un archivo regular sin enlaces.');
+      const before = await readFile(file, 'utf8');
+      const after = before.replace(cdn, '');
+      if (after !== before) {
+        await access(file, constants.W_OK);
+        cambios.push([file, after]);
+      }
+    } catch (cause) {
+      throw new Error(`${noPreparada} Revisa ${name}.`, { cause });
+    }
+  }
+  for (const [file, after] of cambios) await writeFile(file, after);
 }
 
 const FONDO_VIDEO = 'html { background:#15171c }'; // MP4 no conserva la transparencia de las fuentes.
