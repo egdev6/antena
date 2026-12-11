@@ -761,6 +761,7 @@ test/              pnpm test (incluye un Meld simulado)
 Lee primero la issue y las PR relacionadas: el estado actual del proyecto, los límites conocidos y la checklist de pruebas reales están en [docs/estado.md](docs/estado.md). Los nuevos bugs/funciones entran en `status:needs-review`; la revisión es manual. Las comprobaciones declaradas son `pnpm test` y `pnpm baseline`. Las reglas completas están en [CONTRIBUTING.md](CONTRIBUTING.md).
 
 El escáner de CI y su modelo de confianza se describen en [Code safety](docs/code-safety.md).
+Los [escenarios de captura](docs/capture-scenarios.md) documentan las pantallas y tomas web que publica Antena para los arneses de captura.
 
 ## Recursos
 

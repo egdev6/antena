@@ -1,0 +1,467 @@
+{
+  "$schema": "../vendor/kede/schema/scenarios.v1.schema.json",
+  "app": "antena",
+  "nombre": "Antena",
+  "version": "0.25.0",
+  "instalar": [
+    "pnpm",
+    "install",
+    "--frozen-lockfile",
+    "--ignore-scripts"
+  ],
+  "construir": [
+    "node",
+    "scripts/build-app.mjs"
+  ],
+  "escenarios": "escenarios.mjs",
+  "arrancar": "arrancar",
+  "secciones": [
+    "dock",
+    "atajos",
+    "youtube",
+    "seguridad",
+    "ademas",
+    "entrevista",
+    "bienvenida",
+    "bienvenidaVuelve",
+    "racha",
+    "regalos",
+    "registro",
+    "emision",
+    "personalizados",
+    "temas",
+    "redes",
+    "mensajes"
+  ],
+  "fuentes": {
+    "origen": "motion-kit/assets",
+    "destino": "public/fonts",
+    "archivos": [
+      "barlow-condensed-latin-700-normal.woff2",
+      "barlow-condensed-latin-800-normal.woff2",
+      "barlow-latin-500-normal.woff2",
+      "barlow-latin-600-normal.woff2",
+      "jetbrains-mono-latin-500-normal.woff2"
+    ]
+  },
+  "externa": {
+    "version": {
+      "ruta": "/api/config/export?format=json",
+      "patron": "^\\{\"format\":\"antena-config\",\"version\":1,\"exportedAt\":\"[^\"]*\",\"app\":\"(?P<version>[0-9A-Za-z.+-]+)\""
+    }
+  },
+  "condiciones": [
+    "Se compila y ejecuta la versión exportada de Antena. Cada sección o toma arranca el createApp real con datos temporales propios.",
+    "Los escenarios usan datos ficticios. Solo se simulan las lecturas externas de YouTube y de espectadores; el estado visible lo produce Antena.",
+    "El arnés limita el tráfico a bucle local. Las fuentes tipográficas se sirven desde la exportación, sin cuentas ni credenciales reales."
+  ],
+  "no_cubierto": [
+    "Aplicación nativa: instaladores, actualización, bandeja, barra de menús, diálogos, Dock de macOS y selección de monitor del prompter.",
+    "Programas de emisión reales, Nexo y overlays que cambian con una escena de OBS o Meld.",
+    "El material describe capturas web reproducibles en Chromium, no un catálogo de capturas ni de tomas externas.",
+    "La fuente de emoji depende del navegador y del sistema de captura."
+  ],
+  "pantallas": {
+    "paneles.vista.dock-editor": {
+      "descripcion": "Paneles › Vista: editor del dock con distribución (Automática/Columnas), lista de módulos con interruptores, zonas y vista previa en vivo (Estrecho/Ancho).",
+      "uso": "Mostrar cómo se elige distribución, módulos y zona; incluye el interruptor del módulo Atajos (apagado → encendido).",
+      "condiciones": [
+        "Config semilla con onboarding hecho; vista previa de 420 px (Estrecho) o ancha.",
+        "El estado «Cambios sin guardar» lo produce el propio editor."
+      ],
+      "no_cubierto": [
+        "La distribución partida y la reordenación de módulos.",
+        "Otros ajustes de Paneles."
+      ]
+    },
+    "dock.control": {
+      "descripcion": "Dock abierto en su distribución de serie (pestañas Control · Audio · Interactivos), antes de guardar el diseño o sin el módulo Atajos.",
+      "uso": "Estado «antes» de los cambios del editor del dock.",
+      "condiciones": [
+        "Ventana del dock de 720 px (400 px en la variante de Atajos)."
+      ],
+      "no_cubierto": [
+        "Medidores de audio y escenas reales de OBS/Meld.",
+        "Emoji del dock (sin fuente emoji en el host)."
+      ]
+    },
+    "dock.columnas": {
+      "descripcion": "Dock abierto tras guardar la distribución Columnas, con Alertas junto a Audio y sin recargar la página.",
+      "uso": "Estado «después»: el dock abierto se actualiza en vivo.",
+      "condiciones": [
+        "Dock abierto antes de guardar y mostrado a 1200 px después. Se comprueba que la página no se recarga."
+      ],
+      "no_cubierto": [
+        "El dock dentro de OBS/Meld (solo Chromium)."
+      ]
+    },
+    "dock.atajos": {
+      "descripcion": "Dock con el módulo Atajos activado: lista de atajos guardados y efecto real del atajo integrado «pausa» (botón Alertas → «▶ Reanudar»).",
+      "uso": "Mostrar la sección Atajos y un efecto visible de pulsar un atajo.",
+      "condiciones": [
+        "Atajos ficticios: Pausa de alertas, Marca de short, Abrir sorteo.",
+        "Efecto producido por el motor de antena (paso integrado «pausa»)."
+      ],
+      "no_cubierto": [
+        "Atajos con pasos de OBS/Meld o teclas globales.",
+        "Emoji del dock."
+      ]
+    },
+    "conexiones.youtube": {
+      "descripcion": "Conexiones › YouTube: interruptor «Avisar de suscriptores sin nombre» (activado por defecto) con la explicación de totales exactos por debajo de 1000.",
+      "uso": "Mostrar dónde se activa el aviso «+N suscriptores».",
+      "condiciones": [
+        "Sin cuenta conectada; las lecturas de suscriptores son ficticias.",
+        "Captura a 520 px de ancho (diseño adaptable de la propia app) para que la explicación quepa en recortes verticales legibles."
+      ],
+      "no_cubierto": [
+        "Flujo de inicio de sesión de YouTube.",
+        "Totales por encima de 1000 (redondeados por YouTube)."
+      ]
+    },
+    "overlay.alerta.ytsubcount": {
+      "descripcion": "Overlay real de alertas mostrando «+3 SUSCRIPTORES · nuevos en el canal» (fondo transparente).",
+      "uso": "Resultado visible del aviso: el total sube de 100 a 103 sin suscriptores con nombre.",
+      "condiciones": [
+        "Lectura de YouTube simulada (100 → 103); la alerta la calcula antena a partir del total."
+      ],
+      "no_cubierto": [
+        "Sonido y animación de entrada de la alerta.",
+        "Otros tipos de alerta."
+      ]
+    },
+    "historial.alertas": {
+      "descripcion": "Historial de alertas, vacío antes de la lectura y con la fila «+3 suscriptores · nuevos en el canal» después.",
+      "uso": "Pareja antes/después que prueba que la alerta queda registrada.",
+      "condiciones": [
+        "Datos ficticios; historial creado por el propio motor."
+      ],
+      "no_cubierto": [
+        "Filtros y exportación del historial."
+      ]
+    },
+    "overlays.editor.permisos": {
+      "descripcion": "Editor de Personalizados: bloque de permisos (0 de 1 → 1 de 1 aprobados) y aviso «El código ha cambiado desde que aprobaste los permisos» tras editar el CSS.",
+      "uso": "Mostrar la seguridad del panel: editar el CSS retira la aprobación y pide aprobar de nuevo.",
+      "condiciones": [
+        "Overlay ficticio «Marcador del directo» que pide «Escribir en el chat».",
+        "El aviso lo produce custom-overlays.mjs al guardar."
+      ],
+      "no_cubierto": [
+        "Otros permisos de overlay.",
+        "El overlay ejecutándose en OBS/Meld."
+      ]
+    },
+    "overlays.editor.codigo-css": {
+      "descripcion": "Editor de Personalizados, pestaña CSS: código actual y regla de sombra añadida antes de guardar.",
+      "uso": "Mostrar la edición del CSS que desencadena la nueva aprobación.",
+      "condiciones": [
+        "CSS ficticio del overlay de ejemplo."
+      ],
+      "no_cubierto": [
+        "Pestañas HTML y JS del editor.",
+        "Vista previa animada y barra de guardado fuera del recorte de código."
+      ]
+    },
+    "conexiones.obs": {
+      "descripcion": "Conexiones con OBS elegido: tarjeta «OBS Studio · Conexión experimental» sin conexión a OBS y selector «Programa de emisión».",
+      "uso": "Mostrar el estado de OBS y dónde se elige el programa de emisión.",
+      "condiciones": [
+        "Antena intenta conectar a un destino de bucle local del escenario sin servidor OBS."
+      ],
+      "no_cubierto": [
+        "Conexión a instalaciones de OBS o Meld.",
+        "Direcciones de instalaciones y credenciales reales."
+      ]
+    },
+    "dock.entrevista": {
+      "descripcion": "Dock › Interactivos › Entrevista: pregunta actual, notas privadas, siguiente, controles y avance 1/3 → 2/3.",
+      "uso": "Mostrar el control real de una entrevista ficticia y sus cambios de pregunta y media.",
+      "condiciones": [
+        "Entrevista ficticia importada por la API; módulo Entrevista activado en el ajuste del dock; dock web, sin programa de emisión."
+      ],
+      "no_cubierto": [
+        "Ventanas nativas y OBS o Meld reales."
+      ]
+    },
+    "widget.entrevista": {
+      "descripcion": "Widget Entrevista con pregunta aprobada, publicación ficticia y Fuente, antes y después de Siguiente; al ocultar la media queda la pregunta sobre fondo transparente.",
+      "uso": "Mostrar cómo cambia el widget al manejar y parar la entrevista desde el dock o el panel.",
+      "condiciones": [
+        "La publicación es contenido ficticio; el widget real la pinta desde el paquete importado."
+      ],
+      "no_cubierto": [
+        "Vídeos, reproductor de YouTube, CSS personalizado y publicación en redes."
+      ]
+    },
+    "widgets.entrevista": {
+      "descripcion": "Panel › Widgets › Se manejan en directo, con la tarjeta Entrevista.",
+      "uso": "Mostrar dónde se abre la página de entrevistas.",
+      "condiciones": [
+        "Tarjeta y agrupación reales de la etiqueta."
+      ],
+      "no_cubierto": [
+        "Configuración del programa de emisión real."
+      ]
+    },
+    "entrevistas.lista": {
+      "descripcion": "Página Entrevista con listado, + Nueva entrevista e Importar pack JSON.",
+      "uso": "Mostrar las entrevistas ficticias guardadas y sus acciones de creación e importación.",
+      "condiciones": [
+        "Pack ficticio importado mediante la API de Antena."
+      ],
+      "no_cubierto": [
+        "Selector nativo de archivos."
+      ]
+    },
+    "entrevistas.editor": {
+      "descripcion": "Editor de entrevista: Guion con rondas y preguntas, edición y Vista previa en pantalla sin notas.",
+      "uso": "Mostrar la preparación del guion y la vista de la audiencia.",
+      "condiciones": [
+        "Preguntas, notas privadas y publicación ficticias; la vista previa no contiene notas."
+      ],
+      "no_cubierto": [
+        "Carga nativa de archivos y reproducción de vídeo o YouTube."
+      ]
+    },
+    "entrevistas.guardar": {
+      "descripcion": "Barra Guardar/Descartar con cambio pendiente y aviso enlazado al campo inválido.",
+      "uso": "Mostrar el borrador sin guardar y la navegación al error de fuente incompleta.",
+      "condiciones": [
+        "Cambios de ejemplo sin guardar; el estado guardado se comprueba mediante la API."
+      ],
+      "no_cubierto": [
+        "Guardar un cambio real de una entrevista de producción."
+      ]
+    },
+    "entrevistas.parar": {
+      "descripcion": "Parar entrevista en el panel: antes en directo y después guardada en el listado, con el widget vacío.",
+      "uso": "Mostrar que parar retira el widget sin borrar la entrevista.",
+      "condiciones": [
+        "Estado antes/después producido por la acción real; entrevista ficticia conservada."
+      ],
+      "no_cubierto": [
+        "Atajo de Stream Deck y herramienta MCP."
+      ]
+    },
+    "registro.directos": {
+      "descripcion": "Registro › Directos anteriores: renombrar en la cabecera del directo seleccionado.",
+      "uso": "Mostrar el título antes y después de editarlo.",
+      "condiciones": [
+        "Sesión ficticia creada y archivada mediante las APIs de Antena."
+      ],
+      "no_cubierto": [
+        "Borrar el directo anterior.",
+        "Grabaciones y métricas de un directo real."
+      ]
+    },
+    "dock.emision": {
+      "descripcion": "Tarjeta Emisión del dock con espectadores separados y logos de Twitch y YouTube.",
+      "uso": "Mostrar las cifras por plataforma sin sumarlas.",
+      "condiciones": [
+        "Lecturas ficticias inyectadas en el observador real; sin cuentas conectadas."
+      ],
+      "no_cubierto": [
+        "Emisión pública y espectadores reales."
+      ]
+    },
+    "alertas.bienvenida.variaciones": {
+      "descripcion": "Alertas › Bienvenida › Variaciones, con la variación de serie Vuelve.",
+      "uso": "Mostrar la variación disponible para quien ya había venido.",
+      "condiciones": [
+        "Configuración de serie de la etiqueta, sin datos de cuentas."
+      ],
+      "no_cubierto": [
+        "Edición o guardado de una variación."
+      ]
+    },
+    "overlay.alerta.bienvenida": {
+      "descripcion": "Overlay real con la alerta Bienvenida de primera visita y su variación Vuelve.",
+      "uso": "Mostrar los dos textos producidos con datos ficticios.",
+      "condiciones": [
+        "Alertas simuladas mediante la API de la app; nombre claramente ficticio.",
+        "CSS de la alerta ajustado mediante la API para que ambos textos quepan en la tarjeta."
+      ],
+      "no_cubierto": [
+        "Chat de espectadores reales o detección de visitas reales."
+      ]
+    },
+    "overlay.alerta.racha": {
+      "descripcion": "Overlay real con la alerta Racha y el número de directos seguidos.",
+      "uso": "Mostrar una alerta simulada de racha de YouTube.",
+      "condiciones": [
+        "Alerta simulada mediante la API; sin cuentas ni historial real."
+      ],
+      "no_cubierto": [
+        "Cálculo real de rachas y prueba con cuenta real de Twitch."
+      ]
+    },
+    "overlay.alerta.jewels": {
+      "descripcion": "Overlay real con la alerta Regalo de YouTube y el ejemplo Rosa ×5 · 125 Jewels.",
+      "uso": "Mostrar los campos de una alerta simulada de regalo.",
+      "condiciones": [
+        "Valores ficticios enviados a la API de simulación de alertas."
+      ],
+      "no_cubierto": [
+        "Recepción real de regalos, sondeo y temporización de combos."
+      ]
+    },
+    "personalizados.lista": {
+      "descripcion": "Personalizados: listado «Tus personalizados» con la vista previa en vivo del ejemplo en su tarjeta y el botón «Nuevo overlay».",
+      "uso": "Mostrar dónde viven ahora las capas de HTML, CSS y JavaScript y cómo se abre una.",
+      "condiciones": [
+        "Personalizado ficticio «Marco de ejemplo» creado con la API de la app; no hay más personalizados."
+      ],
+      "no_cubierto": [
+        "Crear un personalizado desde el panel o por MCP.",
+        "Copiar la URL de la capa al portapapeles."
+      ]
+    },
+    "personalizados.valores": {
+      "descripcion": "Editor de un personalizado con campos: formulario «Valores» (Título, Color, Tamaño del texto, En mayúsculas) y vista previa en vivo, con los valores por defecto, editados sin guardar y guardados.",
+      "uso": "Mostrar que los valores se editan sin tocar el código y que la capa los recibe en vivo al guardar, sin recargarse.",
+      "condiciones": [
+        "Campos y código del personalizado ficticios; la capa lee los valores con antena.on('settings').",
+        "La vista previa es la capa real de la app (/custom/<id> en un iframe): el valor nuevo solo llega al pulsar Guardar."
+      ],
+      "no_cubierto": [
+        "Campos de tipo lista, selector y archivo de media.",
+        "Valores cambiados por MCP o desde otra ventana.",
+        "Overlay único que cambia con la escena de Meld: no capturado ni simulado (el arnés no tiene Meld)."
+      ]
+    },
+    "personalizados.campos": {
+      "descripcion": "Editor de un personalizado, pestaña «Campos» del código: los campos declarados como una lista JSON (key, label, type y default) y la ayuda de tipos.",
+      "uso": "Mostrar de dónde sale el formulario «Valores» y cómo se declaran los campos.",
+      "condiciones": [
+        "Campos del personalizado ficticio; el JSON lo genera la app a partir de los campos guardados."
+      ],
+      "no_cubierto": [
+        "Editar el JSON ni el aviso de JSON no válido."
+      ]
+    },
+    "apariencia.temas": {
+      "descripcion": "Apariencia › Temas: «Temas guardados» (3 / 10) con la lista y el detalle del tema seleccionado, su vista previa de alerta, objetivo y chat, y las acciones Activar, Duplicar, Editar, Exportar y Borrar.",
+      "uso": "Mostrar que seleccionar un tema solo lo previsualiza (aún no activo) y cómo se ven la alerta y los widgets con su aspecto.",
+      "condiciones": [
+        "Temas ficticios «Neón ficticio» y «Ámbar ficticio» creados con la API de la app a partir del tema Normal.",
+        "Las muestras son páginas reales de la etiqueta con sus datos de demostración: los nombres de ejemplo que se ven (alerta, objetivo y chat) los pone la propia app."
+      ],
+      "no_cubierto": [
+        "Importar y exportar un tema (ZIP), editar su avatar y duplicarlo.",
+        "Borrar un tema."
+      ]
+    },
+    "apariencia.temas.activar": {
+      "descripcion": "Apariencia › Temas tras pulsar «Activar» con «Neón ficticio» seleccionado: el tema aparece como «✓ Activo» en la lista y el botón Activar queda desactivado.",
+      "uso": "Mostrar el resultado de activar un tema guardado.",
+      "condiciones": [
+        "Estado producido por la acción real de la app (POST /api/themes/<id>/activate); el tema activo se comprueba también por la API."
+      ],
+      "no_cubierto": [
+        "Alertas en curso al activar y su aspecto durante el cambio.",
+        "El cambio visible en el programa de emisión (OBS o Meld)."
+      ]
+    },
+    "widgets.redes-sociales": {
+      "descripcion": "Widgets › Redes sociales: dirección de la fuente de navegador, vista previa en vivo y formulario con las redes (plataforma y nick), «Añadir red» y CSS propio; antes y después de añadir una séptima red.",
+      "uso": "Mostrar cómo se configura la barra de redes sociales y que la vista previa cambia al guardar.",
+      "condiciones": [
+        "Seis redes ficticias (nicks de ejemplo) y una séptima añadida por el formulario; configuración guardada con la API de la app.",
+        "La vista previa es /widget/socials?demo en un iframe; como la barra mide 1600×80, las redes se leen mejor en la captura del widget."
+      ],
+      "no_cubierto": [
+        "Reordenar y quitar redes.",
+        "CSS personalizado del widget."
+      ]
+    },
+    "widget.redes-sociales": {
+      "descripcion": "Widget Redes sociales (/widget/socials?demo) a 1600×80 con la etiqueta «Sígueme» y el icono y el nick de seis plataformas.",
+      "uso": "Mostrar la barra tal como la carga el programa de emisión.",
+      "condiciones": [
+        "Redes ficticias configuradas: en modo demo mandan las configuradas sobre las de ejemplo de la app; fondo transparente."
+      ],
+      "no_cubierto": [
+        "El widget dentro de OBS o Meld.",
+        "Plataformas sin nick (no se muestran)."
+      ]
+    },
+    "widgets.mensajes-en-pantalla": {
+      "descripcion": "Widgets › Mensajes en pantalla: vista previa en vivo, cadencia (segundos entre mensajes y en pantalla), orden y la lista de mensajes con «Añadir mensaje» y CSS propio.",
+      "uso": "Mostrar cómo se preparan los mensajes que rotan en pantalla.",
+      "condiciones": [
+        "Tres mensajes ficticios guardados con la API de la app; captura a 520 px (el diseño de teléfono de la app apila los campos de cadencia)."
+      ],
+      "no_cubierto": [
+        "Añadir, reordenar y quitar mensajes.",
+        "Orden aleatorio."
+      ]
+    },
+    "widget.mensajes-en-pantalla": {
+      "descripcion": "Widget Mensajes en pantalla (/widget/rotator?demo) a 1200×120: la tarjeta con la etiqueta «Aviso» y dos mensajes seguidos de la lista.",
+      "uso": "Mostrar el widget tal como lo carga el programa de emisión y cómo rota de un mensaje al siguiente.",
+      "condiciones": [
+        "Mensajes ficticios; en modo demo el widget rota cada 5 s (en uso real, el intervalo configurado); fondo transparente."
+      ],
+      "no_cubierto": [
+        "Los tiempos reales (60 s entre mensajes, 12 s en pantalla).",
+        "El orden aleatorio.",
+        "El widget dentro de OBS o Meld."
+      ]
+    }
+  },
+  "tomas": {
+    "alerta-overlay": {
+      "descripcion": "Una alerta de nuevo seguidor entra y se anima en el overlay real de Antena.",
+      "uso": "Mostrar cómo aparece una alerta al simular un evento.",
+      "no_cubierto": [
+        "Seguidores, audio y programas de emisión reales.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 8,
+      "viewport": {
+        "width": 960,
+        "height": 540
+      }
+    },
+    "temas-en-vivo": {
+      "descripcion": "Apariencia › Temas: previsualización y activación en vivo de Neón ficticio.",
+      "uso": "Mostrar en el panel el antes y el después, la muestra de alerta y el indicador Activo.",
+      "no_cubierto": [
+        "Importación y cambio de tema en OBS o Meld.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 10,
+      "viewport": {
+        "width": 1190,
+        "height": 1050
+      }
+    },
+    "widget-rotador": {
+      "descripcion": "La tarjeta animada de Mensajes en pantalla rota entre dos avisos ficticios.",
+      "uso": "Mostrar la transición del widget en su propia fuente de navegador.",
+      "no_cubierto": [
+        "La cadencia real (se usa el modo demo), OBS y Meld.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 9,
+      "viewport": {
+        "width": 760,
+        "height": 150
+      }
+    },
+    "chat-demo": {
+      "descripcion": "Tres mensajes de demostración llegan y se animan en el widget de chat.",
+      "uso": "Mostrar cómo el mismo widget recibe mensajes de Twitch y YouTube.",
+      "no_cubierto": [
+        "Conexiones, cuentas y mensajes reales.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 7,
+      "viewport": {
+        "width": 600,
+        "height": 420
+      }
+    }
+  }
+}
