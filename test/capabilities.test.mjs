@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { prepararTomas } from '../escenarios/escenarios.mjs';
 import { createApp } from '../src/server.mjs';
 import { compareMcpTools } from '../vendor/kede/lib/parity.mjs';
 import * as kede from '../vendor/kede/lib/validate.mjs';
@@ -107,6 +109,104 @@ test('escenarios/manifest.json: el módulo ofrece las secciones y tomas declarad
     assert.equal(typeof grabar, 'function', id);
     assert.deepEqual(metadata, tomas[id], id);
   }
+});
+
+test('escenarios/escenarios.mjs: cada pantalla usada está declarada en el manifiesto', async () => {
+  const { pantallas } = await readJson(manifestPath);
+  const source = ts.createSourceFile('escenarios.mjs', await read('escenarios/escenarios.mjs'), ts.ScriptTarget.Latest, true);
+  const referencias = [], llamadasOverlay = [];
+  function visitar(node) {
+    if (ts.isPropertyAssignment(node) && node.name.text === 'pantalla') referencias.push(node.initializer);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'overlay') llamadasOverlay.push(node);
+    ts.forEachChild(node, visitar);
+  }
+  visitar(source);
+  assert.ok(referencias.length > 0, 'no se encontraron referencias a pantallas');
+
+  const valores = referencias.flatMap(ref => {
+    if (!ts.isIdentifier(ref) || ref.text !== 'screen') return [ref];
+    // El helper de alertas pasa su parámetro screen a rec.foto.
+    const helper = ts.findAncestor(ref, ts.isFunctionDeclaration);
+    assert.equal(helper?.name?.text, 'overlay');
+    const parametro = helper.parameters.findIndex(({ name }) => name.text === ref.text);
+    assert.ok(parametro >= 0 && llamadasOverlay.length > 0, 'no se encontraron los ids de pantalla de overlay');
+    return llamadasOverlay.map(llamada => llamada.arguments[parametro] ?? llamada);
+  });
+  const sinDeclarar = [];
+  for (const valor of valores) {
+    const linea = source.getLineAndCharacterOfPosition(valor.getStart()).line + 1;
+    assert.ok(ts.isStringLiteralLike(valor), `escenarios.mjs:${linea}: se esperaba un id de pantalla literal`);
+    if (!Object.hasOwn(pantallas, valor.text)) sinDeclarar.push(`escenarios.mjs:${linea}: ${valor.text}`);
+  }
+  assert.deepEqual(sinDeclarar, [], 'pantallas no declaradas en escenarios/manifest.json');
+});
+
+const archivosDeTomas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html'];
+const inicioHtml = '<!doctype html>\r\n';
+const restoHtml = '<link href="/fonts.css" rel="stylesheet">\n<p>Captura</p>\n';
+const htmlConCdn = inicioHtml + '\t<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\r\n' +
+  '  <link href="https://fonts.googleapis.com/css2?family=Barlow" rel="stylesheet">\n' + restoHtml;
+
+async function temporalTomas(t) {
+  const raiz = await mkdtemp(path.join(tmpdir(), 'antena-capture-scenarios-'));
+  t.after(() => rm(raiz, { recursive: true, force: true }));
+  return raiz;
+}
+
+async function crearCaptura(raiz, archivos = archivosDeTomas) {
+  await mkdir(path.join(raiz, 'public/widgets'), { recursive: true });
+  const rutas = archivos.map(name => path.join(raiz, name));
+  await Promise.all(rutas.map(ruta => writeFile(ruta, htmlConCdn)));
+  return rutas;
+}
+
+test('prepararTomas: rechaza el checkout Git sin modificar sus archivos', async t => {
+  const temporal = await temporalTomas(t);
+  const checkout = path.join(temporal, 'checkout');
+  const anidado = path.join(checkout, 'anidado');
+  const worktree = path.join(temporal, 'worktree');
+  await crearCaptura(checkout);
+  await crearCaptura(anidado);
+  const git = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Antena Tests', '-c', 'user.email=fixture@example.invalid', ...args], {
+      cwd: checkout, encoding: 'utf8', timeout: 10000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: temporal, GIT_CONFIG_NOSYSTEM: '1' },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q', '--template=');
+  git('add', '--', 'public', 'anidado/public');
+  git('commit', '-qm', 'Fixture de capturas');
+  git('worktree', 'add', '-q', '--detach', worktree, 'HEAD');
+
+  for (const raiz of [checkout, anidado, worktree]) {
+    await t.test(path.basename(raiz), async () => {
+      const rutas = archivosDeTomas.map(name => path.join(raiz, name));
+      const before = await Promise.all(rutas.map(ruta => readFile(ruta)));
+      await assert.rejects(prepararTomas({ raiz }), {
+        message: 'prepararTomas no puede modificar un checkout Git. Usa una exportación desechable fuera del checkout.',
+      });
+      assert.deepEqual(await Promise.all(rutas.map(ruta => readFile(ruta))), before);
+    });
+  }
+});
+
+test('prepararTomas: conserva la preparación de una exportación desechable sin Git', async t => {
+  const raiz = await temporalTomas(t);
+  const rutas = await crearCaptura(raiz);
+  await prepararTomas({ raiz });
+  for (const ruta of rutas) assert.equal(await readFile(ruta, 'utf8'), inicioHtml + restoHtml, ruta);
+});
+
+test('prepararTomas: no modifica nada si la exportación está incompleta', async t => {
+  const raiz = await temporalTomas(t);
+  const rutas = await crearCaptura(raiz, archivosDeTomas.slice(0, -1));
+  await assert.rejects(prepararTomas({ raiz }), {
+    message: 'prepararTomas necesita una exportación desechable de Antena preparada para capturas. Revisa public/widgets/goal.html.',
+  });
+  for (const ruta of rutas) assert.deepEqual(await readFile(ruta), Buffer.from(htmlConCdn), ruta);
+  await assert.rejects(readFile(path.join(raiz, 'public/widgets/goal.html')), { code: 'ENOENT' });
 });
 
 test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async t => {

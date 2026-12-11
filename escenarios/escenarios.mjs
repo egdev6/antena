@@ -1,8 +1,8 @@
 // Escenarios web de Antena. El arnés proporciona un export compilado, datos temporales,
 // Chromium y el grabador. Se ejecuta la app real; las lecturas externas son ficticias.
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { constants, readFileSync } from 'node:fs';
+import { access, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -812,12 +812,35 @@ export const secciones = {
 // En la exportación de vídeo se usan las fuentes locales y no se solicita su CDN.
 
 export async function prepararTomas({ raiz }) {
-  const cdn = /^[ \t]*<link\b[^>\r\n]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com(?:\/[^"]*)?"[^>\r\n]*>\r?\n/gm;
-  for (const name of ['overlay.html', 'widgets/chat.html', 'widgets/goal.html']) {
-    const file = path.join(raiz, 'public', name), before = await readFile(file, 'utf8');
-    const after = before.replace(cdn, '');
-    if (after !== before) await writeFile(file, after);
+  const noPreparada = 'prepararTomas necesita una exportación desechable de Antena preparada para capturas.';
+  const exportacion = await realpath(raiz).catch(cause => { throw new Error(noPreparada, { cause }); });
+  for (let dir = exportacion; ; dir = path.dirname(dir)) {
+    // .git puede ser un directorio o un archivo (worktree enlazado).
+    const git = await lstat(path.join(dir, '.git')).catch(cause => {
+      if (cause.code !== 'ENOENT') throw new Error(noPreparada, { cause });
+    });
+    if (git) throw new Error('prepararTomas no puede modificar un checkout Git. Usa una exportación desechable fuera del checkout.');
+    if (dir === path.dirname(dir)) break;
   }
+
+  const cdn = /^[ \t]*<link\b[^>\r\n]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com(?:\/[^"]*)?"[^>\r\n]*>\r?\n/gm;
+  const cambios = [];
+  for (const name of ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html']) {
+    const file = path.join(exportacion, name);
+    try {
+      const info = await lstat(file);
+      if (!info.isFile() || info.nlink > 1 || await realpath(file) !== file) throw new Error('Se esperaba un archivo regular sin enlaces.');
+      const before = await readFile(file, 'utf8');
+      const after = before.replace(cdn, '');
+      if (after !== before) {
+        await access(file, constants.W_OK);
+        cambios.push([file, after]);
+      }
+    } catch (cause) {
+      throw new Error(`${noPreparada} Revisa ${name}.`, { cause });
+    }
+  }
+  for (const [file, after] of cambios) await writeFile(file, after);
 }
 
 const FONDO_VIDEO = 'html { background:#15171c }'; // MP4 no conserva la transparencia de las fuentes.
