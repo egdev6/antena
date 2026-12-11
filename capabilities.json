@@ -1,7 +1,8 @@
 {
+  "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
   "version": "0.25.0",
-  "commit": null,
+  "commit": "737bbe11ddd5bd7739cdbfcbfc8facd62fcf622c",
   "capabilities": [
     {
       "id": "api.actions",
