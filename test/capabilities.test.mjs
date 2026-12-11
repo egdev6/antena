@@ -160,13 +160,7 @@ async function crearCaptura(raiz, archivos = archivosDeTomas) {
   return rutas;
 }
 
-test('prepararTomas: rechaza el checkout Git sin modificar sus archivos', async t => {
-  const temporal = await temporalTomas(t);
-  const checkout = path.join(temporal, 'checkout');
-  const anidado = path.join(checkout, 'anidado');
-  const worktree = path.join(temporal, 'worktree');
-  await crearCaptura(checkout);
-  await crearCaptura(anidado);
+function iniciarCheckoutTomas(checkout, temporal) {
   const git = (...args) => {
     const result = spawnSync('git', ['-c', 'user.name=Antena Tests', '-c', 'user.email=fixture@example.invalid', ...args], {
       cwd: checkout, encoding: 'utf8', timeout: 10000,
@@ -176,7 +170,19 @@ test('prepararTomas: rechaza el checkout Git sin modificar sus archivos', async 
     assert.equal(result.status, 0, result.stderr);
   };
   git('init', '-q', '--template=');
-  git('add', '--', 'public', 'anidado/public');
+  return git;
+}
+
+test('prepararTomas: rechaza el checkout Git sin modificar sus archivos', async t => {
+  const temporal = await temporalTomas(t);
+  const checkout = path.join(temporal, 'checkout');
+  const anidado = path.join(checkout, 'anidado');
+  const worktree = path.join(temporal, 'worktree');
+  await crearCaptura(checkout);
+  await crearCaptura(anidado);
+  const git = iniciarCheckoutTomas(checkout, temporal);
+  // En el subdirectorio solo está rastreado el último HTML, pero no se debe modificar ninguno.
+  git('add', '--', 'public', 'anidado/public/widgets/goal.html');
   git('commit', '-qm', 'Fixture de capturas');
   git('worktree', 'add', '-q', '--detach', worktree, 'HEAD');
 
@@ -197,6 +203,31 @@ test('prepararTomas: conserva la preparación de una exportación desechable sin
   const rutas = await crearCaptura(raiz);
   await prepararTomas({ raiz });
   for (const ruta of rutas) assert.equal(await readFile(ruta, 'utf8'), inicioHtml + restoHtml, ruta);
+});
+
+test('prepararTomas: permite exportaciones sin archivos rastreados dentro de un checkout', async t => {
+  const checkout = await temporalTomas(t);
+  iniciarCheckoutTomas(checkout, checkout);
+  await writeFile(path.join(checkout, '.gitignore'), '/.montaje/\n');
+
+  for (const [caso, dir] of [['ignorada', '.montaje'], ['no ignorada', 'temporal']]) {
+    await t.test(caso, async () => {
+      const raiz = path.join(checkout, dir, 'capturas', 'antena-v0.25.0-123', 'export');
+      const rutas = await crearCaptura(raiz);
+      await prepararTomas({ raiz });
+      for (const ruta of rutas) assert.equal(await readFile(ruta, 'utf8'), inicioHtml + restoHtml, ruta);
+    });
+  }
+});
+
+test('prepararTomas: no modifica nada si Git no puede comprobar el checkout', async t => {
+  const raiz = await temporalTomas(t);
+  const rutas = await crearCaptura(raiz);
+  await mkdir(path.join(raiz, '.git'));
+  await assert.rejects(prepararTomas({ raiz }), {
+    message: 'prepararTomas necesita una exportación desechable de Antena preparada para capturas.',
+  });
+  for (const ruta of rutas) assert.deepEqual(await readFile(ruta), Buffer.from(htmlConCdn), ruta);
 });
 
 test('prepararTomas: no modifica nada si la exportación está incompleta', async t => {
