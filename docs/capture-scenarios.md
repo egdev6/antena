@@ -1,0 +1,66 @@
+# Escenarios de captura
+
+Antena publica las entradas de captura de la versión **0.25.0** en
+[`escenarios/manifest.json`](../escenarios/manifest.json) y las acciones en
+[`escenarios/escenarios.mjs`](../escenarios/escenarios.mjs). No son un catálogo
+de capturas ya producidas. Cada pantalla o toma aparece en
+[`capabilities.json`](../capabilities.json) con `kind: "scenario"` y el mismo ID
+del manifiesto, sin prefijo. Todas son web; las tomas publican duración y tamaño
+del viewport en píxeles CSS. El tamaño y el recorte de las pantallas se deciden
+por captura.
+
+## Cobertura
+
+El manifiesto conserva los 32 IDs de captura del perfil de Antena 0.21 de
+Montaje y las cuatro tomas web de 0.21.1.
+
+| Escenario | Pantallas |
+| --- | --- |
+| Editor del dock y controles abiertos | `paneles.vista.dock-editor`, `dock.control`, `dock.columnas`, `dock.atajos`, `dock.emision` |
+| YouTube y alertas | `conexiones.youtube`, `overlay.alerta.ytsubcount`, `historial.alertas`, `alertas.bienvenida.variaciones`, `overlay.alerta.bienvenida`, `overlay.alerta.racha`, `overlay.alerta.jewels` |
+| Conexión experimental | `conexiones.obs` |
+| Entrevista | `widgets.entrevista`, `entrevistas.lista`, `entrevistas.editor`, `entrevistas.guardar`, `entrevistas.parar`, `dock.entrevista`, `widget.entrevista` |
+| Personalizados | `overlays.editor.permisos`, `overlays.editor.codigo-css`, `personalizados.lista`, `personalizados.valores`, `personalizados.campos` |
+| Temas | `apariencia.temas`, `apariencia.temas.activar` |
+| Widgets | `widgets.redes-sociales`, `widget.redes-sociales`, `widgets.mensajes-en-pantalla`, `widget.mensajes-en-pantalla` |
+| Registro | `registro.directos` |
+
+Las tomas son `alerta-overlay` (8 s), `temas-en-vivo` (10 s),
+`widget-rotador` (9 s) y `chat-demo` (7 s).
+
+Con el panel de 0.25 se muestra la vista previa en vivo en la tarjeta de
+Personalizados, la pregunta de entrevista sin media sobre fondo transparente
+y la cabecera actual de Directos anteriores. El dock comprueba que cambia tras
+guardar sin recargar la página. El escenario de OBS muestra el estado real
+sin conexión, sin contactar con ninguna instalación de OBS. No se declaran
+tomas nativas, capturas externas ni pantallas derivadas; los escenarios de
+Temas conservan los grupos de máscaras de sus muestras para que el arnés
+pueda derivar capturas aparte.
+
+## Consumo y validación
+
+El arnés ejecuta `instalar` y `construir` en una exportación desechable de la
+versión indicada. `fuentes.origen` se resuelve respecto a la raíz de recursos
+del arnés; `fuentes.destino`, dentro de la exportación. La interfaz React debe
+estar compilada. Para cada sección o toma, `arrancar({ raiz, datos })` recibe
+esa exportación y un directorio de datos temporal vacío. Arranca la app en
+un puerto de bucle local, con datos ficticios. El arnés proporciona Chromium
+y el grabador, limita la red a bucle local y llama a `parar()` al terminar.
+Para grabar las tomas sin peticiones al CDN, `prepararTomas` elimina los enlaces
+remotos de tipografías solo en la exportación desechable.
+
+Al editar un escenario, actualiza el manifiesto y su entrada en el contrato.
+Desde la raíz de Antena, las comprobaciones estructurales no arrancan el
+arnés ni necesitan un checkout de Kede:
+
+```sh
+node --test test/capabilities.test.mjs
+```
+
+Con un checkout de Kede en un directorio hermano se pueden comprobar los
+archivos con su CLI:
+
+```sh
+node ../kede/bin/kede-capabilities.mjs validate capabilities.json
+node ../kede/bin/kede-capabilities.mjs validate-scenarios escenarios/manifest.json
+```

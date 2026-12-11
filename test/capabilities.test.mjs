@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
 import { compareMcpTools } from '../vendor/kede/lib/parity.mjs';
-import { validateCapabilities } from '../vendor/kede/lib/validate.mjs';
+import * as kede from '../vendor/kede/lib/validate.mjs';
 
 const read = file => readFile(new URL('../' + file, import.meta.url), 'utf8');
 const readJson = async file => JSON.parse(await read(file));
@@ -18,13 +18,14 @@ const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const routePattern = /^(GET|POST|PUT|DELETE) (\/(?:[a-z0-9_.-]+|:[a-zA-Z]+)(?:\/(?:[a-z0-9_.-]+|:[a-zA-Z]+))*)$/;
 const routeKinds = ['api', 'overlay', 'widget', 'panel'];
-const kinds = [...routeKinds, 'integration', 'mcp_tool', 'mcp_prompt', 'nexo_action'];
+const kinds = [...routeKinds, 'integration', 'mcp_tool', 'mcp_prompt', 'nexo_action', 'scenario'];
 const entries = async kind => (await readJson('capabilities.json')).capabilities.filter(cap => cap.kind === kind);
 const names = caps => caps.map(cap => cap.id.slice(cap.kind.length + 1)).sort();
+const manifestPath = 'escenarios/manifest.json';
 
 test('capabilities.json: formato, versión de la release, campos e ids únicos', async () => {
   const [catalog, pkg] = await Promise.all([readJson('capabilities.json'), readJson('package.json')]);
-  assert.deepEqual(validateCapabilities(catalog), [], 'esquema común de Kede');
+  assert.deepEqual(kede.validateCapabilities(catalog), [], 'esquema común de Kede');
   assert.equal(catalog.format, 'antena.capabilities/v1');
   assert.equal(catalog.version, pkg.version);
   assert.match(catalog.version, versionPattern);
@@ -32,10 +33,13 @@ test('capabilities.json: formato, versión de la release, campos e ids únicos',
   const ids = new Set();
   for (const cap of catalog.capabilities) {
     assert.ok(kinds.includes(cap.kind), `kind: ${cap.id}`);
-    assert.match(cap.id, /^[a-z_]+\.[a-z][a-z0-9_]*$/);
-    assert.ok(cap.id.startsWith(cap.kind + '.'), cap.id);
-    assert.ok(!ids.has(cap.id), `id duplicado: ${cap.id}`);
-    ids.add(cap.id);
+    if (cap.kind !== 'scenario') {
+      assert.match(cap.id, /^[a-z_]+\.[a-z][a-z0-9_]*$/);
+      assert.ok(cap.id.startsWith(cap.kind + '.'), cap.id);
+    }
+    const identity = `${cap.kind}:${cap.id}`;
+    assert.ok(!ids.has(identity), `id duplicado: ${identity}`);
+    ids.add(identity);
     assert.ok(nonempty(cap.purpose), `purpose: ${cap.id}`);
     assert.match(cap.since, versionPattern, `since: ${cap.id}`);
     if (cap.status !== undefined) assert.ok(['stable', 'experimental', 'blocked'].includes(cap.status), cap.id);
@@ -68,6 +72,41 @@ test('capabilities.json: formato, versión de la release, campos e ids únicos',
   const source = spawnSync('git', ['cat-file', '-e', `${catalog.commit}^{commit}`], gitOptions);
   assert.ifError(source.error);
   assert.equal(source.status, 0, source.stderr);
+});
+
+test('escenarios/manifest.json: esquema de Kede y versión de la release', async () => {
+  const [manifest, pkg] = await Promise.all([readJson(manifestPath), readJson('package.json')]);
+  assert.deepEqual(kede.validateScenarioManifest(manifest), [], 'esquema de escenarios de Kede');
+  assert.equal(manifest.app, pkg.name);
+  assert.equal(manifest.version, pkg.version);
+});
+
+test('escenarios/manifest.json: las capacidades scenario coinciden con las pantallas y tomas', async () => {
+  const [{ pantallas, tomas }, scenarios] = await Promise.all([readJson(manifestPath), entries('scenario')]);
+  const ids = [...Object.keys(pantallas), ...Object.keys(tomas)].sort();
+  assert.equal(new Set(ids).size, ids.length, 'ids distintos entre pantallas y tomas');
+  assert.deepEqual(scenarios.map(({ id }) => id).sort(), ids);
+  for (const { id, purpose, limits } of scenarios) {
+    const take = tomas[id];
+    assert.equal(purpose, (take ?? pantallas[id]).descripcion, id);
+    assert.deepEqual(limits, take
+      ? { mode: 'web', durationSeconds: take.duracion_s, viewport: take.viewport }
+      : { mode: 'web' }, id);
+  }
+});
+
+test('escenarios/manifest.json: el módulo ofrece las secciones y tomas declaradas', async () => {
+  const { escenarios, arrancar, secciones, tomas } = await readJson(manifestPath);
+  const manifestUrl = new URL('../' + manifestPath, import.meta.url);
+  const mod = await import(new URL(escenarios, manifestUrl));
+  assert.equal(typeof mod[arrancar], 'function', arrancar);
+  assert.deepEqual(Object.keys(mod.secciones), secciones);
+  for (const name of secciones) assert.equal(typeof mod.secciones[name], 'function', name);
+  assert.deepEqual(Object.keys(mod.tomas).sort(), Object.keys(tomas).sort());
+  for (const [id, { grabar, ...metadata }] of Object.entries(mod.tomas)) {
+    assert.equal(typeof grabar, 'function', id);
+    assert.deepEqual(metadata, tomas[id], id);
+  }
 });
 
 test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async t => {

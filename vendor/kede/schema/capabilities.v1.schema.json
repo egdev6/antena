@@ -49,7 +49,8 @@
           },
           "kind": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "description": "Open set of capability kinds. Publish one scenario capability per screen or take, using the id from escenarios/manifest.json."
           },
           "purpose": {
             "type": "string"
@@ -64,7 +65,8 @@
             "type": [
               "array",
               "object"
-            ]
+            ],
+            "description": "For kind scenario, publish an object with mode (web or native), durationSeconds (for a timed take), and viewport ({width, height} when fixed, in CSS pixels for web and physical pixels for native). This convention does not change the v1 validation rules."
           },
           "since": {
             "type": "string"

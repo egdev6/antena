@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/egdev6/kede/main/schema/scenarios.v1.schema.json",
+  "title": "Capture scenario manifest v1",
+  "description": "Publish as escenarios/manifest.json. This describes capture inputs, not the resulting catalog.",
+  "type": "object",
+  "required": ["app", "version", "instalar", "construir"],
+  "additionalProperties": false,
+  "anyOf": [
+    { "required": ["pantallas"] },
+    { "required": ["tomas"] },
+    { "required": ["nativo"] }
+  ],
+  "dependentRequired": {
+    "escenarios": ["arrancar"],
+    "arrancar": ["escenarios"],
+    "pantallas": ["escenarios", "arrancar", "secciones"],
+    "secciones": ["pantallas"],
+    "tomas": ["escenarios", "arrancar"]
+  },
+  "properties": {
+    "$schema": { "$ref": "#/$defs/text" },
+    "app": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "nombre": { "$ref": "#/$defs/text" },
+    "version": { "$ref": "#/$defs/text", "description": "Release identifier of the app to capture." },
+    "instalar": { "$ref": "#/$defs/argv" },
+    "construir": { "$ref": "#/$defs/argv" },
+    "escenarios": { "$ref": "#/$defs/text", "description": "Scenario module path relative to the manifest." },
+    "arrancar": { "$ref": "#/$defs/text", "description": "Name of the module export that starts the app." },
+    "secciones": {
+      "description": "Ordered names from the module's secciones export.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/text" },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "fuentes": {
+      "type": "object",
+      "required": ["origen", "destino", "archivos"],
+      "additionalProperties": false,
+      "properties": {
+        "origen": { "$ref": "#/$defs/text" },
+        "destino": { "$ref": "#/$defs/text" },
+        "archivos": { "$ref": "#/$defs/notes" }
+      }
+    },
+    "condiciones": { "$ref": "#/$defs/notes" },
+    "no_cubierto": { "$ref": "#/$defs/notes" },
+    "externa": {
+      "type": "object",
+      "required": ["version"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "Route and version extraction pattern for a running app.",
+          "type": "object",
+          "required": ["ruta", "patron"],
+          "additionalProperties": false,
+          "properties": {
+            "ruta": { "$ref": "#/$defs/text" },
+            "patron": { "$ref": "#/$defs/text" }
+          }
+        }
+      }
+    },
+    "pantallas": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/screen" }
+    },
+    "tomas": {
+      "description": "Web takes, keyed by id in the module's tomas export.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/takeId" },
+      "additionalProperties": { "$ref": "#/$defs/webTake" }
+    },
+    "nativo": { "$ref": "#/$defs/native" }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "notes": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "argv": {
+      "description": "A program and its arguments, or null to skip this step.",
+      "type": ["array", "null"],
+      "minItems": 1,
+      "prefixItems": [{ "$ref": "#/$defs/text" }],
+      "items": { "type": "string" }
+    },
+    "dimension": { "type": "integer", "minimum": 1 },
+    "duration": { "type": "number", "minimum": 1, "maximum": 120 },
+    "viewport": {
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" }
+      }
+    },
+    "screen": {
+      "type": "object",
+      "required": ["descripcion", "uso", "condiciones", "no_cubierto"],
+      "additionalProperties": false,
+      "properties": {
+        "descripcion": { "$ref": "#/$defs/text" },
+        "uso": { "$ref": "#/$defs/text" },
+        "condiciones": { "$ref": "#/$defs/notes" },
+        "no_cubierto": { "$ref": "#/$defs/notes" }
+      }
+    },
+    "takeId": { "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "webTake": {
+      "type": "object",
+      "required": ["descripcion", "uso", "no_cubierto", "duracion_s", "viewport"],
+      "additionalProperties": false,
+      "properties": {
+        "descripcion": { "$ref": "#/$defs/text" },
+        "uso": { "$ref": "#/$defs/text" },
+        "condiciones": { "$ref": "#/$defs/notes" },
+        "no_cubierto": { "$ref": "#/$defs/notes" },
+        "duracion_s": { "$ref": "#/$defs/duration" },
+        "viewport": { "$ref": "#/$defs/viewport" }
+      }
+    },
+    "physicalSize": {
+      "type": "object",
+      "required": ["ancho", "alto"],
+      "additionalProperties": false,
+      "properties": {
+        "ancho": { "$ref": "#/$defs/dimension" },
+        "alto": { "$ref": "#/$defs/dimension" }
+      }
+    },
+    "regionSide": { "type": "integer", "minimum": 160, "maximum": 8192, "multipleOf": 2 },
+    "regionSize": {
+      "type": "object",
+      "required": ["ancho", "alto"],
+      "additionalProperties": false,
+      "properties": {
+        "ancho": { "$ref": "#/$defs/regionSide" },
+        "alto": { "$ref": "#/$defs/regionSide" }
+      }
+    },
+    "coordinate": { "type": "integer", "minimum": 0 },
+    "cursor": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" }
+      }
+    },
+    "nativeTake": {
+      "type": "object",
+      "required": ["descripcion", "uso", "no_cubierto", "duracion_s", "region", "instrucciones"],
+      "additionalProperties": false,
+      "if": { "required": ["region"], "properties": { "region": { "type": "object" } } },
+      "then": { "required": ["cursor"] },
+      "properties": {
+        "descripcion": { "$ref": "#/$defs/text" },
+        "uso": { "$ref": "#/$defs/text" },
+        "condiciones": { "$ref": "#/$defs/notes" },
+        "no_cubierto": { "$ref": "#/$defs/notes" },
+        "duracion_s": { "$ref": "#/$defs/duration" },
+        "region": { "oneOf": [{ "const": "ventana" }, { "$ref": "#/$defs/regionSize" }] },
+        "cursor": { "$ref": "#/$defs/cursor" },
+        "instrucciones": { "$ref": "#/$defs/notes", "minItems": 1 },
+        "prohibido": { "$ref": "#/$defs/notes" },
+        "miniatura_s": { "type": "number", "minimum": 0, "exclusiveMaximum": 120 }
+      }
+    },
+    "native": {
+      "type": "object",
+      "required": ["ejecutable", "tomas"],
+      "additionalProperties": false,
+      "properties": {
+        "ejecutable": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "ruta": { "$ref": "#/$defs/text" },
+            "proceso": { "$ref": "#/$defs/text" }
+          }
+        },
+        "version": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "campo": { "enum": ["ProductVersion", "FileVersion"] }
+          }
+        },
+        "monitor": { "oneOf": [{ "const": "principal" }, { "$ref": "#/$defs/physicalSize" }] },
+        "tomas": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/takeId" },
+          "additionalProperties": { "$ref": "#/$defs/nativeTake" }
+        }
+      }
+    }
+  }
+}

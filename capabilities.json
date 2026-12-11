@@ -4237,6 +4237,350 @@
       "since": "0.9.0"
     },
     {
+      "id": "alerta-overlay",
+      "kind": "scenario",
+      "purpose": "Una alerta de nuevo seguidor entra y se anima en el overlay real de Antena.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 8,
+        "viewport": {
+          "width": 960,
+          "height": 540
+        }
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "alertas.bienvenida.variaciones",
+      "kind": "scenario",
+      "purpose": "Alertas › Bienvenida › Variaciones, con la variación de serie Vuelve.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "apariencia.temas",
+      "kind": "scenario",
+      "purpose": "Apariencia › Temas: «Temas guardados» (3 / 10) con la lista y el detalle del tema seleccionado, su vista previa de alerta, objetivo y chat, y las acciones Activar, Duplicar, Editar, Exportar y Borrar.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "apariencia.temas.activar",
+      "kind": "scenario",
+      "purpose": "Apariencia › Temas tras pulsar «Activar» con «Neón ficticio» seleccionado: el tema aparece como «✓ Activo» en la lista y el botón Activar queda desactivado.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "chat-demo",
+      "kind": "scenario",
+      "purpose": "Tres mensajes de demostración llegan y se animan en el widget de chat.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 7,
+        "viewport": {
+          "width": 600,
+          "height": 420
+        }
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "conexiones.obs",
+      "kind": "scenario",
+      "purpose": "Conexiones con OBS elegido: tarjeta «OBS Studio · Conexión experimental» sin conexión a OBS y selector «Programa de emisión».",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "conexiones.youtube",
+      "kind": "scenario",
+      "purpose": "Conexiones › YouTube: interruptor «Avisar de suscriptores sin nombre» (activado por defecto) con la explicación de totales exactos por debajo de 1000.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "dock.atajos",
+      "kind": "scenario",
+      "purpose": "Dock con el módulo Atajos activado: lista de atajos guardados y efecto real del atajo integrado «pausa» (botón Alertas → «▶ Reanudar»).",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "dock.columnas",
+      "kind": "scenario",
+      "purpose": "Dock abierto tras guardar la distribución Columnas, con Alertas junto a Audio y sin recargar la página.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "dock.control",
+      "kind": "scenario",
+      "purpose": "Dock abierto en su distribución de serie (pestañas Control · Audio · Interactivos), antes de guardar el diseño o sin el módulo Atajos.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "dock.emision",
+      "kind": "scenario",
+      "purpose": "Tarjeta Emisión del dock con espectadores separados y logos de Twitch y YouTube.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "dock.entrevista",
+      "kind": "scenario",
+      "purpose": "Dock › Interactivos › Entrevista: pregunta actual, notas privadas, siguiente, controles y avance 1/3 → 2/3.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "entrevistas.editor",
+      "kind": "scenario",
+      "purpose": "Editor de entrevista: Guion con rondas y preguntas, edición y Vista previa en pantalla sin notas.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "entrevistas.guardar",
+      "kind": "scenario",
+      "purpose": "Barra Guardar/Descartar con cambio pendiente y aviso enlazado al campo inválido.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "entrevistas.lista",
+      "kind": "scenario",
+      "purpose": "Página Entrevista con listado, + Nueva entrevista e Importar pack JSON.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "entrevistas.parar",
+      "kind": "scenario",
+      "purpose": "Parar entrevista en el panel: antes en directo y después guardada en el listado, con el widget vacío.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "historial.alertas",
+      "kind": "scenario",
+      "purpose": "Historial de alertas, vacío antes de la lectura y con la fila «+3 suscriptores · nuevos en el canal» después.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlay.alerta.bienvenida",
+      "kind": "scenario",
+      "purpose": "Overlay real con la alerta Bienvenida de primera visita y su variación Vuelve.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlay.alerta.jewels",
+      "kind": "scenario",
+      "purpose": "Overlay real con la alerta Regalo de YouTube y el ejemplo Rosa ×5 · 125 Jewels.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlay.alerta.racha",
+      "kind": "scenario",
+      "purpose": "Overlay real con la alerta Racha y el número de directos seguidos.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlay.alerta.ytsubcount",
+      "kind": "scenario",
+      "purpose": "Overlay real de alertas mostrando «+3 SUSCRIPTORES · nuevos en el canal» (fondo transparente).",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlays.editor.codigo-css",
+      "kind": "scenario",
+      "purpose": "Editor de Personalizados, pestaña CSS: código actual y regla de sombra añadida antes de guardar.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "overlays.editor.permisos",
+      "kind": "scenario",
+      "purpose": "Editor de Personalizados: bloque de permisos (0 de 1 → 1 de 1 aprobados) y aviso «El código ha cambiado desde que aprobaste los permisos» tras editar el CSS.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "paneles.vista.dock-editor",
+      "kind": "scenario",
+      "purpose": "Paneles › Vista: editor del dock con distribución (Automática/Columnas), lista de módulos con interruptores, zonas y vista previa en vivo (Estrecho/Ancho).",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "personalizados.campos",
+      "kind": "scenario",
+      "purpose": "Editor de un personalizado, pestaña «Campos» del código: los campos declarados como una lista JSON (key, label, type y default) y la ayuda de tipos.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "personalizados.lista",
+      "kind": "scenario",
+      "purpose": "Personalizados: listado «Tus personalizados» con la vista previa en vivo del ejemplo en su tarjeta y el botón «Nuevo overlay».",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "personalizados.valores",
+      "kind": "scenario",
+      "purpose": "Editor de un personalizado con campos: formulario «Valores» (Título, Color, Tamaño del texto, En mayúsculas) y vista previa en vivo, con los valores por defecto, editados sin guardar y guardados.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "registro.directos",
+      "kind": "scenario",
+      "purpose": "Registro › Directos anteriores: renombrar en la cabecera del directo seleccionado.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "temas-en-vivo",
+      "kind": "scenario",
+      "purpose": "Apariencia › Temas: previsualización y activación en vivo de Neón ficticio.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 10,
+        "viewport": {
+          "width": 1190,
+          "height": 1050
+        }
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widget-rotador",
+      "kind": "scenario",
+      "purpose": "La tarjeta animada de Mensajes en pantalla rota entre dos avisos ficticios.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 9,
+        "viewport": {
+          "width": 760,
+          "height": 150
+        }
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widget.entrevista",
+      "kind": "scenario",
+      "purpose": "Widget Entrevista con pregunta aprobada, publicación ficticia y Fuente, antes y después de Siguiente; al ocultar la media queda la pregunta sobre fondo transparente.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widget.mensajes-en-pantalla",
+      "kind": "scenario",
+      "purpose": "Widget Mensajes en pantalla (/widget/rotator?demo) a 1200×120: la tarjeta con la etiqueta «Aviso» y dos mensajes seguidos de la lista.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widget.redes-sociales",
+      "kind": "scenario",
+      "purpose": "Widget Redes sociales (/widget/socials?demo) a 1600×80 con la etiqueta «Sígueme» y el icono y el nick de seis plataformas.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widgets.entrevista",
+      "kind": "scenario",
+      "purpose": "Panel › Widgets › Se manejan en directo, con la tarjeta Entrevista.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widgets.mensajes-en-pantalla",
+      "kind": "scenario",
+      "purpose": "Widgets › Mensajes en pantalla: vista previa en vivo, cadencia (segundos entre mensajes y en pantalla), orden y la lista de mensajes con «Añadir mensaje» y CSS propio.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
+      "id": "widgets.redes-sociales",
+      "kind": "scenario",
+      "purpose": "Widgets › Redes sociales: dirección de la fuente de navegador, vista previa en vivo y formulario con las redes (plataforma y nick), «Añadir red» y CSS propio; antes y después de añadir una séptima red.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.25.0"
+    },
+    {
       "id": "widget.chat",
       "kind": "widget",
       "purpose": "Muestra el chat de Twitch y YouTube en pantalla; selecciona una variante con su URL. El ajuste hideTimers oculta los mensajes programados sin depender del filtro de mensajes del propietario.",
