@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/egdev6/kede/main/schema/capabilities.v1.schema.json",
+  "title": "egdev.capabilities/v1",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "commit",
+    "capabilities"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "app": {
+      "type": "string"
+    },
+    "generatedAt": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+\\.capabilities/v1$"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{7,40}$"
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "$comment": "A capability is identified by kind + id, which must be unique across the array. JSON Schema uniqueItems compares whole entries; the Kede validator also checks uniqueness by kind + id.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "purpose"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "props": {
+            "type": [
+              "array",
+              "object"
+            ]
+          },
+          "limits": {
+            "type": [
+              "array",
+              "object"
+            ]
+          },
+          "since": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "stable",
+              "experimental",
+              "deprecated",
+              "blocked"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

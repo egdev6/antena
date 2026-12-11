@@ -64,7 +64,8 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
   estado actual, no una confirmación de conexión, o 409 si está seleccionado OBS. Sin Meld,
   Directo no pide la sesión cada 30 s: se actualiza al recibir eventos del servidor, incluido
   el cambio de título en la cronología.
-- **Panel, MCP y Stream Deck:** panel por API REST, MCP con 142 herramientas y atajos `/sd/…`.
+- **Panel, MCP y Stream Deck:** panel por API REST, MCP con 182 herramientas (consulta `tools/list` y
+  el [catálogo de capacidades](../capabilities.json)) y atajos `/sd/…`.
 - **Teleprompter:** guiones por bloques que avanzan solos a X palabras/min, con notas entre
   [corchetes] y línea de lectura. Solo lo ves tú (`/widget/teleprompter`, con su propio kind
   de cliente SSE: el texto del guion nunca llega a otros widgets). El servidor es la fuente

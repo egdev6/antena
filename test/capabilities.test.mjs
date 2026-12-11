@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
+import { compareMcpTools } from '../vendor/kede/lib/parity.mjs';
+import { validateCapabilities } from '../vendor/kede/lib/validate.mjs';
 
 const read = file => readFile(new URL('../' + file, import.meta.url), 'utf8');
 const readJson = async file => JSON.parse(await read(file));
@@ -21,10 +24,10 @@ const names = caps => caps.map(cap => cap.id.slice(cap.kind.length + 1)).sort();
 
 test('capabilities.json: formato, versión de la release, campos e ids únicos', async () => {
   const [catalog, pkg] = await Promise.all([readJson('capabilities.json'), readJson('package.json')]);
+  assert.deepEqual(validateCapabilities(catalog), [], 'esquema común de Kede');
   assert.equal(catalog.format, 'antena.capabilities/v1');
   assert.equal(catalog.version, pkg.version);
   assert.match(catalog.version, versionPattern);
-  if (catalog.commit !== null) assert.match(catalog.commit, /^[a-f0-9]{40}$/);
   assert.ok(Array.isArray(catalog.capabilities) && catalog.capabilities.length > 0);
   const ids = new Set();
   for (const cap of catalog.capabilities) {
@@ -48,9 +51,26 @@ test('capabilities.json: formato, versión de la release, campos e ids únicos',
       for (const route of cap.limits.routes) assert.match(route, routePattern, cap.id);
     }
   }
+
+  // El esquema comprueba siempre el SHA; un archivo fuente o un clon superficial
+  // (como el de CI) puede no tener el commit que se usó para preparar la release.
+  const checkout = new URL('../', import.meta.url);
+  if (!existsSync(new URL('.git', checkout))) return;
+  const gitOptions = {
+    cwd: fileURLToPath(checkout), encoding: 'utf8', timeout: 10000,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  };
+  const shallow = spawnSync('git', ['rev-parse', '--is-shallow-repository'], gitOptions);
+  if (shallow.error?.code === 'ENOENT') return;
+  assert.ifError(shallow.error);
+  assert.equal(shallow.status, 0, shallow.stderr);
+  if (shallow.stdout.trim() === 'true') return;
+  const source = spawnSync('git', ['cat-file', '-e', `${catalog.commit}^{commit}`], gitOptions);
+  assert.ifError(source.error);
+  assert.equal(source.status, 0, source.stderr);
 });
 
-test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async () => {
+test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async t => {
   // Listar no llama herramientas ni arranca el servidor. El opt-out protege también el fixture.
   const input = ['tools/list', 'prompts/list'].map((method, id) => JSON.stringify({ jsonrpc: '2.0', id, method }) + '\n').join('');
   const child = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp.mjs', import.meta.url))], {
@@ -63,25 +83,43 @@ test('las herramientas y prompts del catálogo coinciden con el descubrimiento M
   assert.equal(child.stderr, '');
   const replies = child.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(replies.length, 2, child.stdout);
-  const tools = new Map(replies.find(reply => reply.id === 0).result.tools.map(tool => [tool.name, tool]));
-  const toolCaps = await entries('mcp_tool');
-  for (const cap of toolCaps) {
-    const tool = tools.get(cap.id.slice('mcp_tool.'.length));
-    assert.ok(tool, `${cap.id}: herramienta no anunciada por tools/list`);
-    const { properties, required } = tool.inputSchema;
-    assert.deepEqual([...(cap.props ?? [])].sort(), Object.keys(properties).sort(), cap.id);
-    assert.deepEqual([...(cap.limits?.required ?? [])].sort(), [...required].sort(), cap.id);
-    const enums = Object.fromEntries(Object.entries(properties).filter(([, prop]) => prop.enum)
-      .map(([key, prop]) => [key, prop.enum]));
-    assert.deepEqual(cap.limits?.enums ?? {}, enums, cap.id);
-    assert.equal(cap.limits?.readOnly ?? false, tool.annotations?.readOnlyHint ?? false, cap.id);
-    if (tool.annotations?.destructiveHint) {
-      assert.equal(cap.limits?.confirmation, required.includes('confirmar') ? 'required' : 'conditional', cap.id);
+  const toolList = replies.find(reply => reply.id === 0).result;
+  const { prompts } = replies.find(reply => reply.id === 1).result;
+  const { capabilities } = await readJson('capabilities.json');
+
+  await t.test('tools/list: paridad de nombres y metadatos', () => {
+    assert.deepEqual(compareMcpTools({ capabilities }, toolList), {
+      missingInContract: [],
+      missingInMcp: [],
+    }, 'tools/list');
+    const tools = new Map(toolList.tools.map(tool => [tool.name, tool]));
+    assert.equal(tools.size, toolList.tools.length, 'tools/list: nombres duplicados');
+    for (const cap of capabilities.filter(cap => cap.kind === 'mcp_tool')) {
+      const tool = tools.get(cap.id.slice('mcp_tool.'.length));
+      assert.ok(tool, `${cap.id}: herramienta no anunciada por tools/list`);
+      const { properties, required } = tool.inputSchema;
+      assert.deepEqual([...(cap.props ?? [])].sort(), Object.keys(properties).sort(), cap.id);
+      assert.deepEqual([...(cap.limits?.required ?? [])].sort(), [...required].sort(), cap.id);
+      const enums = Object.fromEntries(Object.entries(properties).filter(([, prop]) => prop.enum)
+        .map(([key, prop]) => [key, prop.enum]));
+      assert.deepEqual(cap.limits?.enums ?? {}, enums, cap.id);
+      assert.equal(cap.limits?.readOnly ?? false, tool.annotations?.readOnlyHint ?? false, cap.id);
+      if (tool.annotations?.destructiveHint) {
+        assert.equal(cap.limits?.confirmation, required.includes('confirmar') ? 'required' : 'conditional', cap.id);
+      }
     }
-  }
-  assert.deepEqual(names(toolCaps), [...tools.keys()].sort(), 'tools/list');
-  const prompts = replies.find(reply => reply.id === 1).result.prompts.map(prompt => prompt.name).sort();
-  assert.deepEqual(names(await entries('mcp_prompt')), prompts, 'prompts/list');
+  });
+
+  await t.test('prompts/list: paridad de nombres', () => {
+    const promptCaps = capabilities.filter(cap => cap.kind === 'mcp_prompt');
+    assert.deepEqual(names(promptCaps), prompts.map(prompt => prompt.name).sort(), 'prompts/list');
+  });
+
+  await t.test('docs/estado.md: recuento de herramientas', async () => {
+    const count = /MCP con (\d+) herramientas\b/.exec(await read('docs/estado.md'));
+    assert.ok(count, 'docs/estado.md: falta el recuento de herramientas MCP');
+    assert.equal(Number(count[1]), toolList.tools.length, 'docs/estado.md: recuento distinto de tools/list');
+  });
 });
 
 test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }, async t => {

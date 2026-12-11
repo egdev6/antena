@@ -88,12 +88,18 @@ de macOS](docs/firma-macos.md) for credentials, recovery and the real Mac checkl
 
 [`capabilities.json`](capabilities.json) is Antena's catalog for other tools. Keep it
 in sync with MCP discovery, the public HTTP routes and browser sources, and the
-Nexo actions. Run `node --test test/capabilities.test.mjs` before preparing the
-release. The initial catalog uses the earliest verifiable release for each `since`.
+Nexo actions. Run `node --test test/capabilities.test.mjs` during release
+preparation. It uses the [pinned Kede validator](vendor/kede/README.md) and checks
+MCP parity and the tool count in [docs/estado.md](docs/estado.md) without a
+separate Kede checkout. The initial catalog uses the earliest verifiable release
+for each `since`.
 
-Keep the catalog's `version` equal to `package.json` in every release. A release
-that adds or changes capabilities must bump the version and set `since` on each
-new or changed entry to that release version; keep `since` on unchanged entries.
+Keep the catalog's `version` equal to `package.json` in every release. For every
+release, set `commit` to the `main` SHA that the release is prepared from: the
+same SHA after `...` in the release notes' compare link, not the commit that
+edits the catalog. A release that adds or changes capabilities must bump the
+version and set `since` on each new or changed entry to that release version;
+keep `since` on unchanged entries.
 When publishing that release (not when creating the draft), send an inter-session
 message to the **Criterio** session with the release version, Git tag, and the IDs
 and details of the new or changed capabilities. Do not send this notice via Recado.
