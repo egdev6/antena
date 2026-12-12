@@ -17,7 +17,7 @@
 //   fn(vars, body, url, req); sin vars, fn(body, null, url, req).
 // - Se puede probar sin arrancar la app: construyendo un ctx falso y llamando a los
 //   handlers directamente (ver test/routes-sessions.test.mjs).
-import { NOTE_KINDS, viewerMetrics, chatMetrics, publicSession } from '../session.mjs';
+import { NOTE_KINDS, viewerMetrics, chatMetrics, publicSession, isValidRoot } from '../session.mjs';
 import { httpError } from '../http-util.mjs';
 
 // #68: tope de limit para eventos del directo; la respuesta documenta el recorte.
@@ -63,6 +63,24 @@ export function registerSessionRoutes({ route, session, timelinePayload, pushTim
     ...(session.data.chatStats !== undefined ? { chatMetrics: chatMetrics(session.data, Date.now(), false) } : {}) }, past: await session.list() }));
 
   // ---------- cronología y marcas ----------
+  // Exportación completa para integraciones: no cambia la ventana del panel.
+  route('GET', '/api/timeline/v1', async (_, __, url) => {
+    const ids = url.searchParams.getAll('id');
+    if (ids.length > 1 || (ids.length && !/^[\w-]+$/.test(ids[0]))) throw httpError(400, 'Id de directo no válido.');
+    const data = await session.get(ids[0]).catch(error => {
+      if (error.status === 404) throw httpError(404, 'No existe ese directo');
+      throw error;
+    });
+    if (!isValidRoot(data) || !data.id || !data.startedAt || !Array.isArray(data.events) || (ids.length && data.id !== ids[0])) {
+      throw httpError(500, 'El directo archivado contiene datos no válidos.');
+    }
+    const kinds = new Set(url.searchParams.getAll('kinds').flatMap(value => value.split(',')).filter(Boolean));
+    const items = session.timeline(data);
+    return {
+      session: { id: data.id, title: data.title ?? '', startedAt: data.startedAt, endedAt: data.endedAt ?? null },
+      items: kinds.size ? items.filter(i => kinds.has(i.kind) || (i.kind === 'event' && kinds.has(i.type))) : items,
+    };
+  });
   route('GET', '/api/timeline', async (_, __, url) => {
     const kinds = (url.searchParams.get('kinds') || '').split(',').filter(Boolean);
     if (!kinds.length) return timelinePayload();

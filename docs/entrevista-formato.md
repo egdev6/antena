@@ -138,7 +138,11 @@ interview) clears it.
   **nothing stored changes**.
 - A valid pack is stored as it came (antena only adds the missing ids) and `GET /api/interviews/:id`
   returns it equal.
-- Limits: 50 interviews, 250 000 bytes of JSON per interview and 1 000 000 in total.
+- Draft validation (`POST /api/interviews/validate` or `validar_paquete_entrevista`) permits at most
+  250 000 UTF-8 bytes of compact JSON for the submitted package.
+- Legacy storage limits remain unchanged: 50 interviews, 250 000 UTF-16 code units of JSON per
+  interview and 1 000 000 in total. Legacy import can accept a non-ASCII package that draft
+  validation rejects.
 - Interviews live in `config.json` under `interviews`, like the teleprompter scripts.
 - Interviews are written **only** through `/api/interviews` (including the panel) and the MCP tools. `PUT /api/config` and
   `POST /api/config/set` reject `interviews` with 400. Config import (zip/JSON) validates every
@@ -192,7 +196,8 @@ after every change (select, stop, edit, delete, import); the payload carries the
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/interviews` | Summaries (`id`, `title`, `guest`, `rounds`, `items`, `approved`) plus `activeId` and `activeItemId`. |
-| `GET /api/interviews/:id` | The full interview: `{ "interview": … }`. |
+| `GET /api/interviews/:id` | The full v1 package: `{ "interview": … }`, including presenter notes. |
+| `POST /api/interviews/validate` | Checks the v1 JSON body without storing it. Returns `{ ok, errores }`. |
 | `POST /api/interviews` | Creates one from `{ title, guest, rounds? }` (`version` defaults to 1). |
 | `POST /api/interviews/import` | Imports a complete pack (the body is the pack, `version` required). |
 | `PUT /api/interviews/:id` | Replaces the `title`, `guest` and/or `rounds` sent; the whole result is validated. |
@@ -200,9 +205,9 @@ after every change (select, stop, edit, delete, import); the payload carries the
 | `POST /api/interviews/select` | `{ id, itemId? }`: makes it active; `itemId` must be an approved item. An empty or unknown id returns 404. |
 | `POST /api/interviews/stop` | Clears `activeId` and `activeItemId`, leaving the interview and its data intact. Returns the interview snapshot; safe to repeat when none is active. |
 
-MCP tools: `listar_entrevistas`, `ver_entrevista`, `crear_entrevista`, `importar_entrevista`,
-`editar_entrevista`, `borrar_entrevista`, `elegir_entrevista` and `parar_entrevista`.
-Editing, deleting and stopping require `confirmar: true`.
+MCP tools: `listar_entrevistas`, `ver_entrevista`, `validar_paquete_entrevista`, `crear_entrevista`,
+`importar_entrevista`, `editar_entrevista`, `borrar_entrevista`, `elegir_entrevista` and `parar_entrevista`.
+Editing, deleting and stopping require `confirmar: true`. See the [HTTP and MCP reference](public-stream-data.md#interview-packages) for package reads and draft validation.
 
 ## Driving the interview live
 

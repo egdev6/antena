@@ -302,7 +302,8 @@ test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }
     finally { await rm(root, { force: true, recursive: true }); }
   });
   // createApp monta el router; startServer activaría los productores e integraciones de directo.
-  app = await createApp({ dataDir: root, mediaDir: path.join(root, 'media'), appDist: root, push: {}, log: () => {} });
+  app = await createApp({ dataDir: root, mediaDir: path.join(root, 'media'), appDist: root, push: {}, log: () => {},
+    cursorLogDirectory: () => path.join(root, 'cursor') });
   const listening = once(app.server, 'listening');
   app.server.listen(0, '127.0.0.1');
   await listening;
@@ -323,7 +324,9 @@ test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }
     themeId = (await response.json()).themes[0].id;
   }
   const missingId = 'catalog-fixture';
+  const cursorPath = '/api/cursor-logs/:id';
   const missing = {
+    [cursorPath]: 'No existe ese registro de cursor',
     '/api/metrics/v1/sessions/:id': 'No existe ese directo',
     '/api/interviews/:id': `No existe la entrevista «${missingId}»`,
     '/api/teleprompter/scripts/:id': `No existe el guion «${missingId}»`,
@@ -333,7 +336,8 @@ test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }
     const parsed = routePattern.exec(route);
     assert.ok(parsed, route);
     const [, method, pattern] = parsed;
-    const id = /^\/(?:api\/custom-overlays|custom)\//.test(pattern) ? overlayId :
+    const id = pattern === cursorPath ? 'cursor-2000-01-01_00-00-00.jsonl' :
+      /^\/(?:api\/custom-overlays|custom)\//.test(pattern) ? overlayId :
       pattern.startsWith('/api/themes/') ? themeId : undefined;
     const pathname = pattern.replace(/:[a-zA-Z]+/g, param => param === ':type' ? 'follow' : (id ?? missingId));
     if (pathname === '/api/media/upload' && method === 'POST') {

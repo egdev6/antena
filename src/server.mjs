@@ -31,6 +31,7 @@ import { createPushExport } from './push-export.mjs';
 import { createDiscord, validDiscordWebhook, validDiscordEmoji } from './discord.mjs';
 import { createScheduleCalendar, validScheduleCalendarToken } from './schedule-calendar.mjs';
 import { createCursorLogger } from './cursor-logger.mjs';
+import { registerCursorLogRoutes } from './routes/cursor-logs.mjs';
 import { registerMediaRoutes, MAX_UPLOAD } from './routes/media.mjs';
 import { registerInteractiveRoutes } from './routes/interactive.mjs';
 import { registerChatRoutes } from './routes/chat.mjs';
@@ -156,7 +157,7 @@ function sdRequestAllowed(req) {
 
 export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA || path.join(ROOT, 'media'), log = console.log, heldRecoveryWindows, heldRecoveryIO, appDist, recordingTimers,
   push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN }, pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
-  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, appVersion } = {}) {
+  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion } = {}) {
   // Version announced to overlay pages (#355): a page that reconnects to another version reloads once.
   const buildVersion = appVersion ?? JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
   let notifyPushStatus = () => {}, requestPushReconciliation = () => {}, notifyPushCheckpoint = () => {}, notifyDiscordStatus = () => {}, notifyScheduleStatus = () => {};
@@ -1080,6 +1081,9 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   registerViewersRoutes({ route, store, viewers });
   registerTeleprompterRoutes({ route, teleprompter });
   registerInterviewRoutes({ route, interviews });
+  const cursorLogs = registerCursorLogRoutes({
+    route, directory: cursorLogDirectory ?? (() => cursorLogger.outputDirectory(liveStore.config.program.cursorLogger)),
+  });
   registerCustomOverlayRoutes({ route, customOverlays, bus, engine, checkActions, log });
   // Apariencia: tema de todo lo que sale en pantalla (overlay, widgets y créditos)
   const themeRoutes = registerThemeRoutes({ route, store, listMedia, isProjection, onChange: () => {},   // el aviso sale de store 'change' (también vale para cambiar_config)
@@ -1451,6 +1455,8 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
       }
       const themeExport = req.method === 'GET' && /^\/api\/themes\/([^/]+)\/export$/.exec(url.pathname);
       if (themeExport) return await withMediaLock(() => themeTransfer.exportZip(res, themeExport[1]));
+      const cursorLog = req.method === 'GET' && /^\/api\/cursor-logs\/([^/]+)$/.exec(url.pathname);
+      if (cursorLog) return await cursorLogs.download(cursorLog[1], res);
       if (url.pathname === '/theme.css') {
         res.writeHead(200, { 'Content-Type': MIME['.css'], 'Cache-Control': 'no-store' });
         return res.end(themeCss((url.searchParams.has('draft') && themeRoutes.getDraft()) || store.config.theme));
@@ -1473,6 +1479,9 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
           const run = () => themeImport ? themeTransfer.importZip(req, applying, url.searchParams.get('name')) : configTransfer.importZip(req, applying);
           return json(res, 200, await (applying ? withMediaLock(run) : run()));
         }
+        // Count draft bytes without replacing a UTF-8 character split across body chunks.
+        // Leave the legacy body readers, including interview import, untouched.
+        if (req.method === 'POST' && url.pathname === '/api/interviews/validate') req.setEncoding('utf8');
         const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req, url.pathname === '/api/meld/stream' || url.pathname === '/api/program/stream', transfer ? 8e6 : 2e6) : {};
         // Check after the complete request body and immediately before dispatch, before any route mutates state.
         const editedTheme = req.headers['x-antena-theme'];
