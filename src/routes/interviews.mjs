@@ -3,6 +3,7 @@
 // fn(vars, body, url, req); without vars, fn(body, null, url, req).
 // Validation lives in src/interviews.mjs; here only the id is resolved.
 import { httpError } from '../http-util.mjs';
+import { INTERVIEW_LIMITS, validateInterview } from '../interviews.mjs';
 
 /** decodeURIComponent that answers 400 for a malformed id (e.g. «%zz») instead of 500. */
 function decodeId(raw) {
@@ -23,6 +24,21 @@ export function registerInterviewRoutes({ route, interviews }) {
   route('POST', '/api/interviews', async body => interviews.create(body));
   // Import is strict: the pack must carry `version` and is stored as it came (ids are filled in if missing).
   route('POST', '/api/interviews/import', async body => interviews.import(body));
+  // Format check for a draft, not an import preview or a storage/selection check.
+  route('POST', '/api/interviews/validate', async body => {
+    try {
+      validateInterview(body);
+      // The public draft limit applies to the submitted compact JSON in UTF-8.
+      // Keep the separate legacy import and storage limits unchanged.
+      if (Buffer.byteLength(JSON.stringify(body), 'utf8') > INTERVIEW_LIMITS.interviewBytes) {
+        throw httpError(400, `Paquete de entrevista no válido: paquete: ocupa demasiado: como mucho ${INTERVIEW_LIMITS.interviewBytes} bytes`);
+      }
+    } catch (error) {
+      if (error.status !== 400) throw error;
+      return { ok: false, errores: [error.message] };
+    }
+    return { ok: true, errores: [] };
+  });
   route('POST', '/api/interviews/select', async (body = {}) => interviews.select(String(body?.id ?? ''), body?.itemId));
   route('POST', '/api/interviews/stop', async () => interviews.stop());
   route('GET', '/api/interviews/:id', async ({ id }) => ({ interview: interviews.get(decodeId(id)) }));

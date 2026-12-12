@@ -235,7 +235,7 @@ Desde ahí ves las escenas, capas y pistas, cambias de escena con un clic, muest
 
 La API pública de Meld informa del estado de grabación, pero no de su identidad: no permite atribuir perfectamente un inicio simultáneo indistinguible desde otro lugar. Una desconexión, un estado desconocido, una parada externa observada u otra orden de emisión o grabación anulan la propiedad de antena; comprueba Meld antes de cambiar una grabación manualmente. Los ajustes compartidos son `program.autoSession` (por defecto `true`) y `program.recordOnStart` (por defecto `false`); los nombres antiguos `meld.autoSession` y `meld.recordOnStart` se siguen aceptando al guardar o importar la configuración. `status.meld.recordingKnown` y `status.meld.recordingWarning` llegan por estado, snapshot y SSE del panel.
 
-En Windows, **Registrar el cursor durante el directo** (en **Ajustes › Registro de cursor**, desactivado de serie) guarda un JSONL local para los zooms de Montaje y pone una marca al confirmarse la grabación. Consulta [Registro de cursor para Montaje](docs/cursor-logger.md) para elegir la carpeta y comprobar el archivo.
+En Windows, **Registrar el cursor durante el directo** (en **Ajustes › Registro de cursor**, desactivado de serie) guarda un registro JSONL para edición y pone una marca al confirmarse la grabación. Consulta la [guía del registro de cursor](docs/cursor-logger.md) o descarga los registros por la [API de solo lectura](docs/public-stream-data.md#cursor-logs).
 
 En cada alerta, variación o comando, **Acciones al salir** se ejecuta justo cuando la alerta aparece en pantalla:
 
@@ -580,10 +580,11 @@ Claude Desktop (`claude_desktop_config.json`):
 | Directo | `resumen_directo`, `metricas_directo`, `nuevo_directo`, `renombrar_directo`, `listar_directos`, `eventos_directo` |
 | Apariencia y temas guardados | `ver_tema`, `cambiar_tema`, `tema_de_partida`, `restaurar_tema`, `importar_tema`, `listar_temas`, `crear_tema`, `duplicar_tema`, `renombrar_tema`, `activar_tema`, `borrar_tema`, `exportar_tema`, `importar_tema_guardado` |
 | Récord de espectadores | `estado_espectadores`, `configurar_espectadores`, `fijar_record_espectadores` |
-| Cronología y prompter | `cronologia`, `crear_marca`, `nota_cronologia`, `editar_nota_cronologia`, `borrar_nota_cronologia`, `marcar_agradecido`, `prompter_pestana` |
+| Cronología y prompter | `cronologia`, `cronologia_directo`, `crear_marca`, `nota_cronologia`, `editar_nota_cronologia`, `borrar_nota_cronologia`, `marcar_agradecido`, `prompter_pestana` |
+| Registros de cursor | `listar_registros_cursor`, `leer_registro_cursor` |
 | Programa de emisión | `programa_estado`, `programa_conectar`, `programa_desconectar`, `programa_escena`, `programa_capa`, `programa_efecto`, `programa_comando`, `programa_evento`, `programa_audio`, `programa_media`, `programa_propiedad`, `programa_llamar`, `ejecutar_acciones` |
-| Teleprompter | `estado_teleprompter`, `controlar_teleprompter` (play, pause, toggle, reset, next, prev, block, seek, faster, slower), `configurar_teleprompter`, `crear_guion`, `editar_guion`, `elegir_guion`, `borrar_guion` |
-| Entrevistas | `listar_entrevistas`, `ver_entrevista`, `crear_entrevista`, `importar_entrevista`, `editar_entrevista`, `elegir_entrevista`, `parar_entrevista`, `borrar_entrevista`; control en directo: `entrevista_estado`, `entrevista_siguiente`, `entrevista_anterior`, `entrevista_ir`, `entrevista_media`, `entrevista_ocultar` (formato y controles: [docs/entrevista-formato.md](docs/entrevista-formato.md)) |
+| Teleprompter | `estado_teleprompter`, `ver_guion`, `controlar_teleprompter` (play, pause, toggle, reset, next, prev, block, seek, faster, slower), `configurar_teleprompter`, `crear_guion`, `editar_guion`, `elegir_guion`, `borrar_guion` |
+| Entrevistas | `listar_entrevistas`, `ver_entrevista`, `validar_paquete_entrevista`, `crear_entrevista`, `importar_entrevista`, `editar_entrevista`, `elegir_entrevista`, `parar_entrevista`, `borrar_entrevista`; control en directo: `entrevista_estado`, `entrevista_siguiente`, `entrevista_anterior`, `entrevista_ir`, `entrevista_media`, `entrevista_ocultar` (formato y controles: [docs/entrevista-formato.md](docs/entrevista-formato.md)) |
 | Conexiones | `twitch_conectar`, `twitch_desconectar`, `youtube_escuchar`, `youtube_parar`, `acceso_movil` |
 
 El prompt MCP `disenar_tema` guía al agente para diseñar un tema inactivo. `crear_tema` parte de los colores por plataforma o de una copia guardada; las herramientas de edición y lectura de elementos del tema aceptan `tema: <id>` sin activarlo. Se excluyen los contadores del directo. La activación requiere confirmación explícita. Consulta [temas guardados](docs/themes.md) para vistas previas, destinos y el contrato anterior de `importar_tema`.
@@ -608,6 +609,8 @@ Ejemplos de lo que se le puede pedir a Claude:
 - «Hazme un overlay propio con el último seguidor en una tarjeta HTML/CSS animada y añádelo al programa de emisión».
 
 ### API REST
+
+La [referencia de datos del directo](docs/public-stream-data.md) documenta la lectura por HTTP y MCP de cronologías completas, registros de cursor, paquetes de entrevista y guiones de teleprompter, además de la validación de paquetes sin importarlos.
 
 `POST /api/program/stream` (también `/api/meld/stream`) acepta `{ "action": "start" }` o `{ "action": "stop" }`, con `"record": true` opcional, y solicita la orden correspondiente al programa de emisión. Las claves extra, las claves repetidas y cualquier valor de `record` distinto del booleano `true` devuelven 400. Devuelve HTTP 200 con `{ "requested": "start" | "stop", "streaming": true | false | null }`: `streaming` es el estado confirmado por el programa de emisión antes de pedir la orden, o `null` si es desconocido; no confirma que la orden se haya completado. Un programa de emisión desconectado o un estado de destino ya confirmado devuelven 409 sin enviar ninguna orden. Entre todos los clientes, repetir la acción también devuelve 409 hasta que el programa confirme el cambio o pasen 20 segundos; una respuesta fallida no garantiza que la orden no se haya enviado. Empezar y terminar afectan a la emisión pública real; la sesión automática existente, si está activada, gestiona la sesión de antena cuando el programa informa de la transición.
 

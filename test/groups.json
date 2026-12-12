@@ -94,6 +94,7 @@
     "test/prompter-hide-timers.test.mjs",
     "test/prompter-tokens.test.mjs",
     "test/prompter.test.mjs",
+    "test/public-stream-data.test.mjs",
     "test/push-export-current-id-owed.test.mjs",
     "test/push-export-legacy-owed.test.mjs",
     "test/raw-events.test.mjs",

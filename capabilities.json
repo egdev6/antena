@@ -232,6 +232,26 @@
       "since": "0.9.0"
     },
     {
+      "id": "api.cursor_logs",
+      "kind": "api",
+      "purpose": "Lista registros de cursor por páginas y entrega una copia JSONL v1 del registro elegido, sin exponer la ruta local.",
+      "props": [
+        "after",
+        "id"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/cursor-logs",
+          "GET /api/cursor-logs/:id"
+        ],
+        "maxItems": 256,
+        "format": "jsonl",
+        "version": 1,
+        "readOnly": true
+      },
+      "since": "0.25.0"
+    },
+    {
       "id": "api.custom_overlays",
       "kind": "api",
       "purpose": "Administra fuentes de HTML/CSS/JS y solicita acciones desde el SDK; las aprobaciones se gestionan en el panel.",
@@ -379,6 +399,25 @@
         "approvedItemsOnly": true
       },
       "since": "0.18.0"
+    },
+    {
+      "id": "api.interview_package",
+      "kind": "api",
+      "purpose": "Lee un paquete completo de entrevista v1 y comprueba el formato de un borrador sin importarlo.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/interviews",
+          "GET /api/interviews/:id",
+          "POST /api/interviews/validate"
+        ],
+        "packageVersion": 1,
+        "maxDraftBytes": 250000,
+        "readOnly": true
+      },
+      "since": "0.25.0"
     },
     {
       "id": "api.interviews",
@@ -899,6 +938,23 @@
         "maxItems": 300
       },
       "since": "0.9.0"
+    },
+    {
+      "id": "api.timeline_export",
+      "kind": "api",
+      "purpose": "Lee la cronología completa del directo actual o de uno archivado, sin el límite de la vista del panel.",
+      "props": [
+        "id",
+        "kinds"
+      ],
+      "limits": {
+        "routes": [
+          "GET /api/timeline/v1"
+        ],
+        "version": 1,
+        "readOnly": true
+      },
+      "since": "0.25.0"
     },
     {
       "id": "api.viewers",
@@ -1786,6 +1842,19 @@
       "since": "0.9.0"
     },
     {
+      "id": "mcp_tool.cronologia_directo",
+      "kind": "mcp_tool",
+      "purpose": "Lee la cronología completa del directo actual o de uno archivado.",
+      "props": [
+        "id",
+        "tipos"
+      ],
+      "limits": {
+        "readOnly": true
+      },
+      "since": "0.25.0"
+    },
+    {
       "id": "mcp_tool.css_global",
       "kind": "mcp_tool",
       "purpose": "Lee o cambia el CSS común a TODAS las alertas (se aplica antes que el CSS de cada alerta).",
@@ -2658,6 +2727,22 @@
       "since": "0.24.0"
     },
     {
+      "id": "mcp_tool.leer_registro_cursor",
+      "kind": "mcp_tool",
+      "purpose": "Lee un registro de cursor por id como texto JSONL v1; para registros grandes, indica la descarga por HTTP.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ],
+        "readOnly": true,
+        "maxBytes": 262144
+      },
+      "since": "0.25.0"
+    },
+    {
       "id": "mcp_tool.listar_alertas",
       "kind": "mcp_tool",
       "purpose": "Lista las alertas con su estado, diseño, recurso y variaciones.",
@@ -2752,6 +2837,19 @@
         "readOnly": true
       },
       "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.listar_registros_cursor",
+      "kind": "mcp_tool",
+      "purpose": "Lista una página de identificadores de registros de cursor disponibles, sin rutas locales.",
+      "props": [
+        "despues"
+      ],
+      "limits": {
+        "readOnly": true,
+        "maxItems": 256
+      },
+      "since": "0.25.0"
     },
     {
       "id": "mcp_tool.listar_temas",
@@ -3898,6 +3996,21 @@
       "since": "0.9.0"
     },
     {
+      "id": "mcp_tool.validar_paquete_entrevista",
+      "kind": "mcp_tool",
+      "purpose": "Comprueba el formato de un paquete de entrevista v1 sin importarlo ni activarlo.",
+      "props": [
+        "paquete"
+      ],
+      "limits": {
+        "required": [
+          "paquete"
+        ],
+        "readOnly": true
+      },
+      "since": "0.25.0"
+    },
+    {
       "id": "mcp_tool.ver_alerta",
       "kind": "mcp_tool",
       "purpose": "Configuración completa de una alerta, con sus variaciones.",
@@ -3950,7 +4063,7 @@
     {
       "id": "mcp_tool.ver_entrevista",
       "kind": "mcp_tool",
-      "purpose": "Una entrevista completa: invitado, rondas e ítems (pregunta, media, fuente, notas privadas del presentador y aprobado).",
+      "purpose": "Lee el paquete v1 completo de una entrevista: invitado, rondas e ítems (pregunta, media, fuente, notas privadas del presentador y aprobado).",
       "props": [
         "id"
       ],
@@ -3961,6 +4074,21 @@
         "readOnly": true
       },
       "since": "0.18.0"
+    },
+    {
+      "id": "mcp_tool.ver_guion",
+      "kind": "mcp_tool",
+      "purpose": "Lee un guion guardado con sus bloques, sin activarlo.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ],
+        "readOnly": true
+      },
+      "since": "0.25.0"
     },
     {
       "id": "mcp_tool.ver_overlay",

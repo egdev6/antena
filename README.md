@@ -236,7 +236,7 @@ From there you can see scenes, layers and tracks, change scene with a click, sho
 
 Meld's public API exposes recording state, not recording IDs: an indistinguishable simultaneous recording started elsewhere cannot be attributed perfectly. Disconnections, unknown state, observed external stops and other stream/recording control commands cancel antena's ownership; check Meld before changing a recording manually. The shared settings are `program.autoSession` (default `true`) and `program.recordOnStart` (default `false`); the old names `meld.autoSession` and `meld.recordOnStart` remain accepted by config writes and imports. `status.meld.recordingKnown` and `status.meld.recordingWarning` are available in status, snapshots and panel SSE.
 
-On Windows, **Registrar el cursor durante el directo** (under **Ajustes › Registro de cursor**, off by default) saves a local JSONL file for Montaje's zooms and marks the confirmed recording start. See the [cursor logging guide](docs/cursor-logger.md) for the output folder and validation steps.
+On Windows, **Registrar el cursor durante el directo** (under **Ajustes › Registro de cursor**, off by default) saves a JSONL cursor log for editing and marks the confirmed recording start. See the [cursor logging guide](docs/cursor-logger.md) or retrieve logs through the [read-only API](docs/public-stream-data.md#cursor-logs).
 
 In every alert, variation or command, **Actions on fire** runs right when the alert appears on screen:
 
@@ -602,10 +602,11 @@ Claude Desktop (`claude_desktop_config.json`):
 | Stream | `resumen_directo`, `metricas_directo`, `nuevo_directo`, `renombrar_directo`, `listar_directos`, `eventos_directo` |
 | Appearance and saved themes | `ver_tema`, `cambiar_tema`, `tema_de_partida`, `restaurar_tema`, `importar_tema`, `listar_temas`, `crear_tema`, `duplicar_tema`, `renombrar_tema`, `activar_tema`, `borrar_tema`, `exportar_tema`, `importar_tema_guardado` |
 | Viewers record | `estado_espectadores`, `configurar_espectadores`, `fijar_record_espectadores` |
-| Timeline and prompter | `cronologia`, `crear_marca`, `nota_cronologia`, `editar_nota_cronologia`, `borrar_nota_cronologia`, `marcar_agradecido`, `prompter_pestana` |
+| Timeline and prompter | `cronologia`, `cronologia_directo`, `crear_marca`, `nota_cronologia`, `editar_nota_cronologia`, `borrar_nota_cronologia`, `marcar_agradecido`, `prompter_pestana` |
+| Cursor logs | `listar_registros_cursor`, `leer_registro_cursor` |
 | Broadcast program | `programa_estado`, `programa_conectar`, `programa_desconectar`, `programa_escena`, `programa_capa`, `programa_efecto`, `programa_comando`, `programa_evento`, `programa_audio`, `programa_media`, `programa_propiedad`, `programa_llamar`, `ejecutar_acciones` |
-| Teleprompter | `estado_teleprompter`, `controlar_teleprompter` (play, pause, toggle, reset, next, prev, block, seek, faster, slower), `configurar_teleprompter`, `crear_guion`, `editar_guion`, `elegir_guion`, `borrar_guion` |
-| Interviews | `listar_entrevistas`, `ver_entrevista`, `crear_entrevista`, `importar_entrevista`, `editar_entrevista`, `elegir_entrevista`, `parar_entrevista`, `borrar_entrevista`; live control: `entrevista_estado`, `entrevista_siguiente`, `entrevista_anterior`, `entrevista_ir`, `entrevista_media`, `entrevista_ocultar` (format and controls: [docs/entrevista-formato.md](docs/entrevista-formato.md)) |
+| Teleprompter | `estado_teleprompter`, `ver_guion`, `controlar_teleprompter` (play, pause, toggle, reset, next, prev, block, seek, faster, slower), `configurar_teleprompter`, `crear_guion`, `editar_guion`, `elegir_guion`, `borrar_guion` |
+| Interviews | `listar_entrevistas`, `ver_entrevista`, `validar_paquete_entrevista`, `crear_entrevista`, `importar_entrevista`, `editar_entrevista`, `elegir_entrevista`, `parar_entrevista`, `borrar_entrevista`; live control: `entrevista_estado`, `entrevista_siguiente`, `entrevista_anterior`, `entrevista_ir`, `entrevista_media`, `entrevista_ocultar` (format and controls: [docs/entrevista-formato.md](docs/entrevista-formato.md)) |
 | Connections | `twitch_conectar`, `twitch_desconectar`, `youtube_escuchar`, `youtube_parar`, `acceso_movil` |
 
 The MCP prompt `disenar_tema` guides an agent through designing an inactive theme. `crear_tema` starts from platform colors or a saved copy; theme-owned editing and matching read tools accept `tema: <id>` without activating that theme. Live goal counters are deliberately excluded. Activation requires explicit confirmation. See [saved themes](docs/themes.md) for previews, targeting and the legacy `importar_tema` contract.
@@ -630,6 +631,8 @@ Examples of what you can ask Claude to do:
 - «Make me a custom overlay with the latest follower as an animated HTML/CSS card and add it to the broadcast program».
 
 ### REST API
+
+The [stream data reference](docs/public-stream-data.md) documents HTTP and MCP access to full timelines, cursor logs, saved interview packages and teleprompter scripts, plus read-only package validation.
 
 `POST /api/program/stream` (also `/api/meld/stream`) accepts `{ "action": "start" }` or `{ "action": "stop" }`, with optional `"record": true`, and requests the corresponding streaming command. Extra keys, repeated keys, and any `record` value other than boolean `true` return 400. It returns HTTP 200 with `{ "requested": "start" | "stop", "streaming": true | false | null }`: `streaming` is the broadcast program's confirmed state before the request, or `null` if unknown, not confirmation that the requested action completed. A disconnected broadcast program or an already-confirmed target state returns 409 without sending a command. Across clients, a repeated action also returns 409 until the program confirms the change or 20 seconds elapse; a failed response may still mean the command was sent. Starting and stopping affect the real public broadcast; the existing automatic session, if enabled, handles the antena session when the program reports the transition.
 

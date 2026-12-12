@@ -197,6 +197,13 @@ export function createCursorLogger({ platform = process.platform, systemRoot = p
   }
 
   return {
+    // Match -Carpeta and the script's USERPROFILE default, even with collection switched off.
+    outputDirectory(settings) {
+      if (!available) return null;
+      const output = settings?.folder ?? '';
+      if (output) return localWindowsPath(output) ? output : null;
+      return localWindowsPath(userProfile) ? win32.join(userProfile, 'Videos', 'cursor') : null;
+    },
     status: () => ({ ...snapshot }),
     observe(status, settings) {
       if (!available || closed) return;
