@@ -1,8 +1,8 @@
 {
   "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
-  "version": "0.25.0",
-  "commit": "737bbe11ddd5bd7739cdbfcbfc8facd62fcf622c",
+  "version": "0.26.0",
+  "commit": "88329a5c0f2a015732e3b1afaa4ae5802c7f89e2",
   "capabilities": [
     {
       "id": "api.actions",
@@ -249,7 +249,7 @@
         "version": 1,
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "api.custom_overlays",
@@ -417,7 +417,7 @@
         "maxDraftBytes": 250000,
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "api.interviews",
@@ -954,7 +954,7 @@
         "version": 1,
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "api.viewers",
@@ -1852,7 +1852,7 @@
       "limits": {
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.css_global",
@@ -2740,7 +2740,7 @@
         "readOnly": true,
         "maxBytes": 262144
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.listar_alertas",
@@ -2849,7 +2849,7 @@
         "readOnly": true,
         "maxItems": 256
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.listar_temas",
@@ -4008,7 +4008,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.ver_alerta",
@@ -4073,7 +4073,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.18.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.ver_guion",
@@ -4088,7 +4088,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.ver_overlay",
@@ -4376,7 +4376,7 @@
           "height": 540
         }
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "alertas.bienvenida.variaciones",
@@ -4385,7 +4385,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "apariencia.temas",
@@ -4394,7 +4394,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "apariencia.temas.activar",
@@ -4403,7 +4403,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "chat-demo",
@@ -4417,7 +4417,7 @@
           "height": 420
         }
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "conexiones.obs",
@@ -4426,7 +4426,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "conexiones.youtube",
@@ -4435,7 +4435,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "dock.atajos",
@@ -4444,7 +4444,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "dock.columnas",
@@ -4453,7 +4453,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "dock.control",
@@ -4462,7 +4462,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "dock.emision",
@@ -4471,7 +4471,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "dock.entrevista",
@@ -4480,7 +4480,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "entrevistas.editor",
@@ -4489,7 +4489,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "entrevistas.guardar",
@@ -4498,7 +4498,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "entrevistas.lista",
@@ -4507,7 +4507,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "entrevistas.parar",
@@ -4516,7 +4516,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "historial.alertas",
@@ -4525,7 +4525,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlay.alerta.bienvenida",
@@ -4534,7 +4534,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlay.alerta.jewels",
@@ -4543,7 +4543,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlay.alerta.racha",
@@ -4552,7 +4552,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlay.alerta.ytsubcount",
@@ -4561,7 +4561,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlays.editor.codigo-css",
@@ -4570,7 +4570,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "overlays.editor.permisos",
@@ -4579,7 +4579,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "paneles.vista.dock-editor",
@@ -4588,7 +4588,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "personalizados.campos",
@@ -4597,7 +4597,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "personalizados.lista",
@@ -4606,7 +4606,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "personalizados.valores",
@@ -4615,7 +4615,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "registro.directos",
@@ -4624,7 +4624,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "temas-en-vivo",
@@ -4638,7 +4638,7 @@
           "height": 1050
         }
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widget-rotador",
@@ -4652,7 +4652,7 @@
           "height": 150
         }
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widget.entrevista",
@@ -4661,7 +4661,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widget.mensajes-en-pantalla",
@@ -4670,7 +4670,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widget.redes-sociales",
@@ -4679,7 +4679,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widgets.entrevista",
@@ -4688,7 +4688,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widgets.mensajes-en-pantalla",
@@ -4697,7 +4697,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widgets.redes-sociales",
@@ -4706,7 +4706,7 @@
       "limits": {
         "mode": "web"
       },
-      "since": "0.25.0"
+      "since": "0.26.0"
     },
     {
       "id": "widget.chat",
