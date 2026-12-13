@@ -169,7 +169,7 @@ test('S3/S6: edición parcial y lectura conservan los metadatos exactos y los id
   assert.deepEqual(T.getScript(id), { id, ...draft, title: 'Título editado' });
   const blocks = [draft.blocks[0], draft.blocks[2], draft.blocks[1]];
   T.updateScript(id, { blocks });
-  assert.deepEqual(T.getScript(id), { id, title: 'Título editado', formato: FORMATO, blocks });
+  assert.deepEqual(T.getScript(id), { id, ...draft, title: 'Título editado', blocks });
 });
 
 test('S6: el esquema reconoce los campos de guion y trata contenido como un objeto opaco', async t => {

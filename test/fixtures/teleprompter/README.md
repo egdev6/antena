@@ -1,8 +1,7 @@
 # Fixture de guion de vídeo grabado
 
 `video-grabado-ejemplo.json` es la salida sin cambios de Criterio en
-`dd8cc4badd683bab44b1d1bdfbe382558ab114b6` (egdev6/criterio#205; los archivos
-de origen son idénticos a los de `639e3002f078396bda5449ae473bf5fdef654dfc`).
+`1ee0809` (egdev6/criterio#206, integrado en `main`).
 Se generó desde Criterio, sin ejecutar Antena:
 
 ```sh
