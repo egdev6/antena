@@ -1,6 +1,6 @@
 # Escenarios de captura
 
-Antena publica las entradas de captura de la versión **0.25.0** en
+Desde la versión **0.26.0**, Antena publica las entradas de captura en
 [`escenarios/manifest.json`](../escenarios/manifest.json) y las acciones en
 [`escenarios/escenarios.mjs`](../escenarios/escenarios.mjs). No son un catálogo
 de capturas ya producidas. Cada pantalla o toma aparece en
