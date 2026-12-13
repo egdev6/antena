@@ -1,8 +1,16 @@
 # Calendario externo de directos
 
-En **Conexiones › Programación**, guarda la URL y una credencial de cliente con permiso de lectura; usa **Probar** para consultar el evento actual. La opción «Usar el evento programado al empezar el directo» está desactivada por defecto y exige una credencial ya guardada. La URL admite solo una dirección base HTTP o HTTPS a `localhost`, `127.0.0.1` o `[::1]`, sin ruta (salvo `/`), usuario, contraseña, consulta ni fragmento. La credencial se guarda por separado en el almacén local de secretos, se enmascara en el panel y no se exporta ni se importa con la configuración. Las redirecciones no se siguen.
+En **Conexiones › Programación**, guarda la URL y una credencial de cliente con permiso de lectura; usa **Probar** para consultar el evento actual. La URL viene vacía y no se consulta el calendario sin una dirección guardada, aunque ya haya una credencial. La opción «Usar el evento programado al empezar el directo» está desactivada por defecto y exige ambas. Para borrar la URL, el panel desactiva el calendario al guardar; por API, guarda `enabled: false` antes o junto con `url: ""`.
+
+La URL admite solo una dirección base HTTP o HTTPS a `localhost`, `127.0.0.1` o `[::1]`, sin ruta (salvo `/`), usuario, contraseña, consulta ni fragmento. Es independiente del destino de métricas. La credencial se guarda por separado en el almacén local de secretos, se enmascara en el panel y no se exporta ni se importa con la configuración. Las redirecciones no se siguen.
 
 Al iniciar la sesión, antena consulta una vez el calendario con un límite de unos tres segundos. Si encuentra un vídeo de YouTube válido, lo usa sin `search.list`, sin modificar `youtube.video`, y vincula el evento con la sesión y con el campo aditivo `scheduledEventId` de las métricas v1. Si hay título o ID de categoría de Twitch, los aplica al arrancar con el permiso `channel:manage:broadcast`; un fallo se muestra, pero no detiene el directo. No cambia el título de YouTube ni modifica el aviso de inicio de Discord. Sin evento, ante error, credencial incorrecta o vencimiento del plazo, vuelve al descubrimiento habitual de YouTube y muestra el estado.
+
+## Actualizar desde versiones anteriores
+
+Si el calendario ya estaba activado y tenía una credencial guardada, pero no había una URL guardada en la configuración, en el primer arranque antena guarda `http://localhost:4400`, la dirección que usaban esas versiones, y avisa una sola vez en el registro, sin incluir la credencial. No se asigna esta URL a instalaciones nuevas ni se sustituye ninguna dirección guardada.
+
+Si la URL está guardada como vacía y el calendario figura activado, no se consulta: el panel y el estado de la API muestran «calendario activado sin URL». Guarda una dirección válida o desactiva el calendario.
 
 ## Contrato del calendario
 

@@ -29,7 +29,7 @@ import { registerSessionRoutes, TIMELINE_MAX } from './routes/sessions.mjs';
 import { registerMetricsRoutes } from './routes/metrics.mjs';
 import { createPushExport } from './push-export.mjs';
 import { createDiscord, validDiscordWebhook, validDiscordEmoji } from './discord.mjs';
-import { createScheduleCalendar, validScheduleCalendarToken } from './schedule-calendar.mjs';
+import { createScheduleCalendar, scheduleCalendarEnableError, validScheduleCalendarToken } from './schedule-calendar.mjs';
 import { createCursorLogger } from './cursor-logger.mjs';
 import { registerCursorLogRoutes } from './routes/cursor-logs.mjs';
 import { registerMediaRoutes, MAX_UPLOAD } from './routes/media.mjs';
@@ -156,7 +156,8 @@ function sdRequestAllowed(req) {
 }
 
 export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA || path.join(ROOT, 'media'), log = console.log, heldRecoveryWindows, heldRecoveryIO, appDist, recordingTimers,
-  push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN }, pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
+  push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN, mode: process.env.ANTENA_PUSH_MODE },
+  pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
   discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion } = {}) {
   // Version announced to overlay pages (#355): a page that reconnects to another version reloads once.
   const buildVersion = appVersion ?? JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -165,7 +166,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   // Validate private process settings before loading or changing any application state.
   const pushExport = createPushExport({ config: push, timers: pushTimers, now: pushNow, timeoutMs: pushTimeoutMs,
     onChange: () => notifyPushStatus(), onSpace: () => requestPushReconciliation(), onCheckpoint: () => notifyPushCheckpoint() });
-  const liveStore = await new Store(dataDir).load();
+  const liveStore = await new Store(dataDir).load({ log });
   // Existing handlers and services see a detached Store only inside the one targeted request.
   // No shared config is ever swapped, even while handlers await filesystem reads.
   const themeContext = new AsyncLocalStorage();
@@ -706,11 +707,11 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   youtube.scheduleIdentityPending = () => scheduleIdentityPending;
   closeScheduleStart = () => { scheduleClosed = true; scheduleEpoch++; scheduleIdentityPending = false; };
   const beginYouTube = (rollover = false) => {
-    if (!store.config.scheduleCalendar?.enabled) { scheduleLive = true; youtubeAuto.begin(); return; }
+    if (!scheduleCalendar.enabled()) { scheduleLive = true; youtubeAuto.begin(); return; }
     if (scheduleClosed || (scheduleLive && !rollover)) return;
     scheduleLive = true; scheduleIdentityPending = true;
     const epoch = ++scheduleEpoch;
-    const active = () => !scheduleClosed && scheduleLive && epoch === scheduleEpoch && store.config.scheduleCalendar?.enabled === true;
+    const active = () => !scheduleClosed && scheduleLive && epoch === scheduleEpoch && scheduleCalendar.enabled();
     const startYouTube = async video => {
       if (!active()) return;
       if (video && youtubeAuto.active && youtube.status.videoId !== video) await youtubeAuto.end();
@@ -752,14 +753,14 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
       if (youtube.status.state === 'escuchando') youtube.confirmListeningIdentity().catch(() => {});
     }));
   };
-  startScheduleRollover = () => { if (store.config.scheduleCalendar?.enabled) beginYouTube(true); };
+  startScheduleRollover = () => { if (scheduleCalendar.enabled()) beginYouTube(true); };
   program.on('streaming', live => {
     if (live) beginYouTube();
     else { scheduleLive = false; scheduleEpoch++; scheduleIdentityPending = false; youtubeAuto.end().catch(() => {}); }
   });
   program.on('status', st => {
     if (st.state !== 'conectado' || !st.streaming) return;
-    if (!store.config.scheduleCalendar?.enabled) { scheduleLive = true; youtubeAuto.begin(); }
+    if (!scheduleCalendar.enabled()) { scheduleLive = true; youtubeAuto.begin(); }
     else beginYouTube();
   });
   // Meld emits the streaming edge before its new snapshot. Observe the confirmed
@@ -893,7 +894,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     return { patch, hasWebhook, value };
   };
   const saveDiscordSecret = value => store.setSecret('discord', value ? { webhookUrl: value } : undefined);
-  const prepareSchedule = section => {
+  const prepareSchedule = (section, base = store.config.scheduleCalendar) => {
     if (!section || typeof section !== 'object' || Array.isArray(section)) throw httpError(400, 'scheduleCalendar: se esperaba un objeto');
     if (Object.keys(section).some(key => !['enabled', 'url', 'token', 'tokenSet'].includes(key)))
       throw httpError(400, 'scheduleCalendar: campo desconocido');
@@ -905,10 +906,12 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     if (hasToken && value === '••••') hasToken = false;
     if (hasToken && value !== '' && value !== undefined && !validScheduleCalendarToken(value))
       throw httpError(400, 'scheduleCalendar.token: credencial no válida');
-    const enabled = patch.enabled === undefined ? store.config.scheduleCalendar?.enabled : patch.enabled;
-    if (enabled === true && (!current || store.dirty.secrets || store.pending.secrets > 0 || (hasToken && !value)))
-      throw httpError(400, 'scheduleCalendar.enabled: guarda primero una credencial');
-    return { patch, hasToken, value };
+    if (Object.hasOwn(patch, 'url') && patch.url === undefined) patch.url = DEFAULT_CONFIG.scheduleCalendar.url;
+    const next = deepMerge(base ?? DEFAULT_CONFIG.scheduleCalendar, patch);
+    const error = scheduleCalendarEnableError(next,
+      !!current && !store.dirty.secrets && store.pending.secrets === 0 && (!hasToken || !!value));
+    if (error) throw httpError(400, error);
+    return { patch, next, hasToken, value };
   };
   const saveScheduleSecret = value => store.setSecret('scheduleCalendar', value ? { token: value } : undefined);
   route('PUT', '/api/config', async (body, _, _url, req) => {
@@ -992,11 +995,10 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
         throw httpError(400, 'scheduleCalendar: campo desconocido');
       if (keys[1] === 'tokenSet') throw httpError(400, 'scheduleCalendar.tokenSet: es de solo lectura');
       const section = keys.length === 1 ? (value == null ? { enabled: false, token: '' } : value) : { [keys[1]]: value };
-      const change = prepareSchedule(section);
+      const change = prepareSchedule(section, keys.length === 1 ? DEFAULT_CONFIG.scheduleCalendar : undefined);
       const [scheduleError] = validatePatch({ scheduleCalendar: change.patch });
       if (scheduleError) throw httpError(400, scheduleError.message);
-      const next = keys.length === 1 ? deepMerge(DEFAULT_CONFIG.scheduleCalendar, change.patch) : deepMerge(store.config.scheduleCalendar, change.patch);
-      await store.setPath('scheduleCalendar', next);
+      await store.setPath('scheduleCalendar', change.next);
       if (change.hasToken) await saveScheduleSecret(change.value);
       afterConfig({ scheduleCalendar: true });
       return { path: p, value: store.getPath(keys.join('.'), store.publicConfig()) };
@@ -1212,7 +1214,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     // only now is the OBS password stored, so this snapshot carries the final passwordSet.
     if (patch.program || patch.obs || patch.meld) { includeProgramConfig = true; pushPanelConfig(); }
     if (patch.scheduleCalendar || patch.all) {
-      if (!store.config.scheduleCalendar?.enabled && scheduleIdentityPending) {
+      if (!scheduleCalendar.enabled() && scheduleIdentityPending) {
         scheduleEpoch++; scheduleIdentityPending = false;
         if (scheduleLive && !scheduleClosed) {
           youtubeAuto.begin();
@@ -1220,6 +1222,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
         }
       }
       includeScheduleConfig = true; pushPanelConfig();
+      if (patch.scheduleCalendar) notifyScheduleStatus();
     }
     if (patch.discord || patch.all) {
       includeDiscordConfig = true; pushPanelConfig();

@@ -1,6 +1,7 @@
 // Transferencia portable v1: JSON compatible y ZIP con medios. Las copias locales son privadas.
 import { readFile, readdir, lstat, mkdir, mkdtemp, open, rename, rm, unlink } from 'node:fs/promises';
 import { validDiscordEmoji } from '../discord.mjs';
+import { scheduleCalendarEnableError } from '../schedule-calendar.mjs';
 import { createReadStream } from 'node:fs';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -184,8 +185,9 @@ export function registerConfigTransferRoutes({ route, store, customOverlays, aft
       if (next.discord?.[key] && !validDiscordEmoji(next.discord[key])) throw httpError(400, `discord.${key}: se esperaba un emoji de Discord como <:nombre:id>`);
     if (next.discord?.enabled && !store.secrets.discord?.webhookUrl)
       throw httpError(400, 'discord.enabled: guarda primero un webhook de Discord');
-    if (next.scheduleCalendar?.enabled && (!store.secrets.scheduleCalendar?.token || store.dirty.secrets || store.pending.secrets > 0))
-      throw httpError(400, 'scheduleCalendar.enabled: guarda primero una credencial');
+    const scheduleError = scheduleCalendarEnableError(next.scheduleCalendar,
+      !!store.secrets.scheduleCalendar?.token && !store.dirty.secrets && store.pending.secrets === 0);
+    if (scheduleError) throw httpError(400, scheduleError);
     next.port = before.port; preserveLocal(before, next);
     const chat = deepMerge(structuredClone(DEFAULT_CONFIG.widgets.chat), before.widgets?.chat || {});
     const [variantError] = validateImportedChatVariants(before.widgets?.chatVariants, next.widgets?.chatVariants, chat);

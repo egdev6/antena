@@ -3,15 +3,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { openZip } from '../src/zip-archive.mjs';
 
 const TOKEN = 'synthetic-push-token-9Qx';
 const PATHNAME = '/api/v1/ingest/antena/sessions';
+const INGEST_PATH = '/api/v1/ingest/metrics';
 const startedAt = '2026-01-01T12:00:00.000Z';
+const endedAt = '2026-01-01T12:02:00.000Z';
 const initial = (extra = {}) => ({ id: 'synthetic-session', title: 'Prueba', startedAt,
   events: [{ id: 'e1', type: 'follow', at: startedAt, vars: {}, text: 'synthetic' }],
   notes: [], goalOffsets: {}, meldAutoSession: true,
@@ -61,19 +64,24 @@ async function receiver(t, responses = [200], host = '127.0.0.1') {
     if (choice === 'unchanged') {
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"result":"unchanged"}'); return;
     }
-    res.writeHead(choice, { 'content-type': 'application/json' });
-    res.end(choice === 200 ? '{"result":"stored"}' : JSON.stringify({ error: TOKEN }));
+    const { code, body } = typeof choice === 'number' ? { code: choice } : choice;
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body ?? (code === 200 ? { result: 'stored' } : { error: TOKEN })));
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, resolve); });
   t.after(async () => { release?.(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const authority = host === '::1' ? '[::1]' : host;
   return { requests, url: `http://${authority}:${server.address().port}${PATHNAME}`, release: () => release?.() };
 }
-async function fixture(t, { push, timers = fakeTimers(), current = initial() } = {}) {
+async function fixture(t, { push, timers = fakeTimers(), current = initial(), archives = [] } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'antena-push-test-'));
   const dataDir = path.join(root, 'data');
   await mkdir(dataDir);
   await writeFile(path.join(dataDir, 'session-current.json'), JSON.stringify(current));
+  if (archives.length) {
+    await mkdir(path.join(dataDir, 'sessions'));
+    for (const archive of archives) await writeFile(path.join(dataDir, 'sessions', `${archive.id}.json`), JSON.stringify(archive));
+  }
   const logs = [];
   let app;
   t.after(async () => {
@@ -98,7 +106,7 @@ async function fixture(t, { push, timers = fakeTimers(), current = initial() } =
     return { status: res.status, text: await res.text() };
   };
   const json = async (method, url, body) => { const r = await request(method, url, body); return { ...r, body: JSON.parse(r.text) }; };
-  return { get app() { return app; }, get base() { return base; }, logs, timers, request, json,
+  return { get app() { return app; }, get base() { return base; }, root, logs, timers, request, json,
     end: () => json('POST', '/api/session/end', {}),
     async restart(nextPush = push) {
       await app.closeHttp();
@@ -110,6 +118,8 @@ async function fixture(t, { push, timers = fakeTimers(), current = initial() } =
     } };
 }
 const config = url => ({ url, token: TOKEN });
+const generic = (url, token = TOKEN) => ({ url, token, mode: 'generic' });
+const ingestUrl = r => new URL(INGEST_PATH, r.url).href;
 const status = async f => (await f.json('GET', '/api/status')).body.push;
 async function mcpStatus(base) {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp.mjs', import.meta.url))], {
@@ -127,11 +137,13 @@ async function mcpStatus(base) {
 }
 
 // The URL and token are process settings, never public config fields.
-test('S1: disabled by default, with status and no request on session end', async t => {
-  const r = await receiver(t), f = await fixture(t, { push: {} });
+test('S1: disabled without a URL, even with a mode and credential configured', async t => {
+  const outbound = t.mock.method(http, 'request', () => { throw new Error('unexpected outbound HTTP'); });
+  const r = await receiver(t), f = await fixture(t, { push: { mode: 'generic', token: TOKEN } });
   const ended = await f.end(); assert.equal(ended.status, 200);
+  assert.equal(ended.body.session.id, 'synthetic-session');
   await sleep(50);
-  assert.deepEqual(r.requests, []);
+  assert.deepEqual(r.requests, []); assert.equal(outbound.mock.callCount(), 0);
   assert.deepEqual(await status(f), { enabled: false, lastSuccess: null, lastError: null, pending: 0 });
 });
 
@@ -169,12 +181,11 @@ test('S1: explicit IPv6 loopback with a port is accepted', async t => {
   assert.equal(r.requests.length, 1); assert.equal(r.requests[0].headers.authorization, `Bearer ${TOKEN}`);
 });
 
-test('S1/S3: process environment enables local push without exposing its token', async t => {
-  const r = await receiver(t);
+async function runWithPushEnv(t, env, current = initial()) {
   const root = await mkdtemp(path.join(tmpdir(), 'antena-push-env-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'data'));
-  await writeFile(path.join(root, 'data', 'session-current.json'), JSON.stringify(initial()));
+  await writeFile(path.join(root, 'data', 'session-current.json'), JSON.stringify(current));
   const moduleUrl = new URL('../src/server.mjs', import.meta.url).href;
   const source = `
     import { createApp } from ${JSON.stringify(moduleUrl)};
@@ -192,15 +203,122 @@ test('S1/S3: process environment enables local push without exposing its token',
     await app.closeHttp();
   `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
-    env: { ANTENA_PUSH_URL: r.url, ANTENA_PUSH_TOKEN: TOKEN }, stdio: ['ignore', 'pipe', 'pipe'],
+    env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '', err = '';
   child.stdout.on('data', chunk => { out += chunk; }); child.stderr.on('data', chunk => { err += chunk; });
   const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
   assert.equal(code, 0); assert.equal(err, ''); assert.ok(!out.includes(TOKEN));
-  const result = JSON.parse(out); assert.equal(result.end, 200); assert.equal(result.push.pending, 0);
+  return JSON.parse(out);
+}
+
+test('PRESERVE: the existing process settings default to legacy push', async t => {
+  const r = await receiver(t);
+  const result = await runWithPushEnv(t, { ANTENA_PUSH_URL: r.url, ANTENA_PUSH_TOKEN: TOKEN });
+  assert.equal(result.end, 200); assert.equal(result.push.pending, 0);
   assert.ok(result.push.lastSuccess); assert.equal(r.requests.length, 1);
   assert.equal(r.requests[0].headers.authorization, `Bearer ${TOKEN}`);
+  assert.equal(JSON.parse(r.requests[0].body).schema, 'antena.session-metrics');
+});
+
+test('S1: generic mode sends the exact v1 ingest snapshot using the configured URL and Bearer', async t => {
+  const r = await receiver(t);
+  const halfway = '2026-01-01T12:01:00.000Z';
+  const current = initial({ endedAt, scheduledEvent: { id: 'event-1' },
+    platforms: { twitch: { streamId: 'tw-1' }, youtube: { videoId: 'yt-1' } },
+    viewers: {
+      twitch: { samples: [{ at: startedAt, value: 0 }], gaps: [], intervals: [{ from: startedAt, seconds: 30 }] },
+      youtube: { samples: [{ at: startedAt, value: 2 }, { at: halfway, value: 6 }], gaps: [] },
+    } });
+  const result = await runWithPushEnv(t, { ANTENA_PUSH_URL: ingestUrl(r), ANTENA_PUSH_TOKEN: TOKEN, ANTENA_PUSH_MODE: 'generic' }, current);
+  assert.equal(result.end, 200); assert.equal(result.push.enabled, true); assert.equal(result.push.pending, 0);
+  assert.equal(result.push.lastError, null); assert.ok(result.push.lastSuccess);
+  assert.equal(r.requests.length, 1);
+  const [request] = r.requests;
+  assert.equal(request.method, 'POST'); assert.equal(request.path, INGEST_PATH);
+  assert.equal(request.headers['content-type'], 'application/json');
+  assert.equal(request.headers.authorization, `Bearer ${TOKEN}`); assert.ok(!request.body.includes(TOKEN));
+  const measure = (platform, metric, value, coverage, coverageNote, unit = 'count') => ({
+    platform, metric, unit, value, capturedAt: endedAt, coverage, coverageNote,
+  });
+  assert.deepEqual(JSON.parse(request.body), {
+    schema: 'cadencia.metrics-ingest', version: 1, source: 'antena',
+    session: { startedAt, endedAt, scheduledEventId: 'event-1',
+      streams: [{ platform: 'twitch', externalId: 'tw-1' }, { platform: 'youtube', externalId: 'yt-1' }] },
+    measurements: [
+      measure('twitch', 'avg_concurrent_viewers', 0, 'partial', 'muestras de espectadores: 30 s de 120 s'),
+      measure('twitch', 'peak_concurrent_viewers', 0, 'partial', 'muestras de espectadores: 30 s de 120 s'),
+      measure('twitch', 'unique_chatters', 0, 'partial', 'cobertura del listener no medida'),
+      measure('twitch', 'messages_per_minute', 0, 'partial', 'cobertura del listener no medida', 'per_minute'),
+      measure('youtube', 'avg_concurrent_viewers', 4, 'complete', null),
+      measure('youtube', 'peak_concurrent_viewers', 6, 'complete', null),
+    ],
+    gaps: ['unique_chatters', 'messages_per_minute'].map(metric => ({
+      platform: 'youtube', metric, reason: 'not_available', detectedAt: endedAt,
+    })),
+  });
+});
+
+test('#433: generic push retains an incompatible scheduled-event ID', async t => {
+  const r = await receiver(t);
+  const id = 'e'.repeat(257);
+  const f = await fixture(t, {
+    push: generic(ingestUrl(r)),
+    current: initial({ scheduledEvent: { id } }),
+  });
+  assert.equal((await f.end()).status, 200);
+  await until(async () => r.requests.length || (await status(f)).lastError, 'push outcome');
+  assert.equal(r.requests.length, 0, 'must not POST with the scheduled link silently omitted');
+  const pending = await until(async () => {
+    const q = JSON.parse(await readFile(path.join(f.root, 'data', 'push-export.json'), 'utf8'));
+    return q.entries.find(e => e.paused);
+  }, 'durable paused snapshot');
+  assert.equal(JSON.parse(pending.body).session.scheduledEventId, id);
+  assert.equal((await status(f)).pending, 1);
+});
+
+test('#433: generic compatibility errors report the invalid field without retrying or changing the export', async t => {
+  const id = 'e'.repeat(257);
+  for (const [field, details, message] of [
+    ['scheduledEventId', { scheduledEvent: { id } }, 'scheduledEventId: identificador no compatible con la ingesta genérica.'],
+    ['externalId', { platforms: { twitch: { streamId: id } } }, 'externalId: identificador no compatible con la ingesta genérica.'],
+  ]) await t.test(field, async t => {
+    const r = await receiver(t), f = await fixture(t, { push: generic(ingestUrl(r)), current: initial(details) });
+    assert.equal((await f.end()).status, 200);
+    await until(async () => r.requests.length || (await status(f)).lastError, 'push outcome');
+    assert.deepEqual(await status(f), { enabled: true, lastSuccess: null, lastError: message, pending: 1 });
+    assert.deepEqual(r.requests, []);
+    assert.equal(f.timers.tasks.filter(x => !x.cancelled).length, 0);
+    const saved = await f.json('GET', '/api/metrics/v1/sessions/synthetic-session');
+    assert.equal(saved.status, 200);
+    assert.equal(field === 'scheduledEventId' ? saved.body.session.scheduledEventId : saved.body.session.platforms[0].externalId, id);
+  });
+});
+
+test('PRESERVE: generic accepts a 256-character scheduled-event ID and legacy keeps longer IDs byte-identically', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(endedAt) });
+  for (const length of [256, 257]) await t.test(String(length), async t => {
+    const r = await receiver(t), id = 'e'.repeat(length);
+    const f = await fixture(t, { push: length === 256 ? generic(ingestUrl(r)) : config(r.url), current: initial({ scheduledEvent: { id } }) });
+    assert.equal((await f.end()).status, 200);
+    await until(async () => (await status(f)).lastSuccess, 'delivery');
+    assert.equal((await status(f)).pending, 0); assert.equal(r.requests.length, 1);
+    assert.equal(JSON.parse(r.requests[0].body).session.scheduledEventId, id);
+    if (length === 257) {
+      const detail = await f.request('GET', '/api/metrics/v1/sessions/synthetic-session');
+      assert.deepEqual(detail, { status: 200, text: r.requests[0].body });
+    }
+  });
+});
+
+test('S1: an unknown export mode fails before changing application state', async t => {
+  const r = await receiver(t);
+  const root = await mkdtemp(path.join(tmpdir(), 'antena-push-mode-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'), log: () => {},
+    push: { ...config(r.url), mode: TOKEN } });
+  await assert.rejects(app.then(async started => { await started.closeHttp(); }), { message: 'El modo de envío de métricas no es válido.' });
+  assert.deepEqual(await readdir(root), []); assert.deepEqual(r.requests, []);
 });
 
 test('S3: invalid bearer tokens fail without revealing the value', async t => {
@@ -352,7 +470,7 @@ test('S4: pending survives a restart and retains its original export', async t =
   assert.equal(r.requests[1].headers.authorization, `Bearer ${TOKEN}`);
 });
 
-test('S4: disabling or changing the receiver preserves pending without redirecting it', async t => {
+test('S1/S3: disabling or changing URL or mode preserves the legacy queue without redirecting it', async t => {
   const original = await receiver(t, [500, 200]), other = await receiver(t);
   const f = await fixture(t, { push: config(original.url) });
   assert.equal((await f.end()).status, 200);
@@ -362,7 +480,10 @@ test('S4: disabling or changing the receiver preserves pending without redirecti
   await f.restart(config(other.url));
   assert.equal((await status(f)).pending, 1); assert.match((await status(f)).lastError, /otro receptor/);
   assert.deepEqual(other.requests, []);
-  await f.restart(config(original.url));
+  await f.restart(generic(original.url));
+  assert.equal((await status(f)).pending, 1); assert.equal((await status(f)).lastError, 'La cola pertenece a otro receptor.');
+  assert.equal(original.requests.length, 1); assert.equal(f.timers.tasks.filter(x => !x.cancelled).length, 0);
+  await f.restart({ ...config(original.url), mode: 'legacy' });
   await until(() => f.timers.tasks.some(x => !x.cancelled), 'original receiver backoff');
   f.timers.runNext();
   await until(async () => (await status(f))?.lastSuccess, 'original receiver delivery');
@@ -420,6 +541,76 @@ test('S7: pushing leaves the read-only v1 export and existing session-end semant
   const after = await f.request('GET', '/api/metrics/v1/sessions/synthetic-session');
   assert.equal(before.status, 200); assert.equal(after.text, before.text); assert.equal(r.requests[0].body, before.text);
   await sleep(30); assert.equal(r.requests.length, 1);
+});
+
+test('S1: generic HTTP 401 and both HTTP 409 errors retain the snapshot for recovery', async t => {
+  for (const [code, error] of [[401, 'Unauthorized'], [409, 'stream_conflict'], [409, 'session_retired']]) await t.test(error, async t => {
+    const r = await receiver(t, [{ code, body: { error, reflected: TOKEN } }, 200]);
+    const f = await fixture(t, { push: generic(ingestUrl(r)) });
+    const end = await f.end(); assert.equal(end.status, 200); assert.equal(end.body.session.id, 'synthetic-session');
+    const detail = '/api/metrics/v1/sessions/synthetic-session';
+    const before = await f.json('GET', detail); assert.equal(before.status, 200);
+    const failed = await until(async () => { const s = await status(f); return s.lastError && s; }, `HTTP ${code}`);
+    assert.deepEqual(failed, { enabled: true, lastSuccess: null, lastError: `HTTP ${code}`, pending: 1 });
+    assert.equal(r.requests.length, 1); assert.equal(f.timers.tasks.filter(x => !x.cancelled).length, 0);
+    assert.equal(r.requests[0].headers.authorization, `Bearer ${TOKEN}`);
+
+    const zip = await fetch(f.base + '/api/config/export'); assert.equal(zip.status, 200);
+    const zipFile = path.join(f.root, 'export.zip'); await writeFile(zipFile, Buffer.from(await zip.arrayBuffer()));
+    const archive = await openZip(zipFile); let zipConfig;
+    try { zipConfig = (await archive.readConfig()).toString('utf8'); } finally { await archive.close(); }
+    for (const sample of [r.requests[0].body, end.text, before.text, f.logs, failed, zipConfig,
+      (await f.request('GET', '/api/config')).text, (await f.request('GET', '/api/state')).text,
+      (await f.request('GET', '/api/config/export?format=json')).text]) assert.ok(!JSON.stringify(sample).includes(TOKEN));
+    const next = await f.json('POST', '/api/session/new', { title: 'After failure' }); assert.equal(next.status, 200);
+    const saved = await f.json('GET', detail); assert.equal(saved.status, 200);
+    assert.deepEqual({ ...saved.body, generatedAt: before.body.generatedAt }, before.body);
+
+    const replacement = code === 401 ? 'replacement-synthetic-token' : TOKEN;
+    await f.restart(generic(ingestUrl(r), replacement));
+    await until(async () => (await status(f)).lastSuccess, 'delivery after recovery');
+    assert.equal((await status(f)).pending, 0); assert.equal(r.requests.length, 2);
+    assert.equal(r.requests[1].body, r.requests[0].body);
+    assert.equal(r.requests[1].headers.authorization, `Bearer ${replacement}`);
+  });
+});
+
+test('S1: generic 5xx and timeout retry the same bytes across a restart', async t => {
+  const r = await receiver(t, [503, 'hang', 'unchanged']);
+  const f = await fixture(t, { push: generic(ingestUrl(r)) });
+  assert.equal((await f.end()).status, 200);
+  await until(() => f.timers.tasks.some(x => !x.cancelled), '503 backoff');
+  assert.deepEqual(await status(f), { enabled: true, lastSuccess: null, lastError: 'HTTP 503', pending: 1 });
+  await f.restart();
+  await until(() => f.timers.tasks.some(x => !x.cancelled), 'backoff retained after restart');
+  assert.equal(f.timers.runNext(), 1000);
+  await until(() => f.timers.tasks.some(x => !x.cancelled), 'timeout backoff');
+  assert.deepEqual(await status(f), { enabled: true, lastSuccess: null, lastError: 'No se pudo contactar con el receptor.', pending: 1 });
+  assert.equal(f.timers.runNext(), 2000);
+  await until(async () => (await status(f)).lastSuccess, 'idempotent acknowledgement');
+  assert.equal((await status(f)).pending, 0); assert.equal(r.requests.length, 3);
+  assert.ok(r.requests.every(x => x.body === r.requests[0].body && x.headers.authorization === `Bearer ${TOKEN}`));
+  assert.equal(JSON.parse(r.requests[0].body).schema, 'cadencia.metrics-ingest');
+});
+
+test('S1: generic retry exhaustion keeps the snapshot and lets other sessions deliver', async t => {
+  const r = await receiver(t, [503, 503, 503, 503, 503, 200, 200]);
+  const f = await fixture(t, { push: generic(ingestUrl(r)), current: initial({ endedAt }),
+    archives: [initial({ id: 'synthetic-other', startedAt: '2026-01-01T11:00:00.000Z', endedAt: '2026-01-01T11:30:00.000Z' })] });
+  for (const delay of [1000, 2000, 4000, 8000]) {
+    await until(() => f.timers.tasks.some(x => !x.cancelled), 'next backoff');
+    assert.equal(f.timers.runNext(), delay);
+  }
+  await until(async () => (await status(f)).lastSuccess, 'other session delivered');
+  assert.equal(r.requests.length, 6);
+  assert.deepEqual(r.requests.slice(0, 5).map(x => x.body), Array(5).fill(r.requests[0].body));
+  assert.notEqual(r.requests[5].body, r.requests[0].body);
+  assert.equal((await status(f)).pending, 1); assert.equal((await status(f)).lastError, 'HTTP 503');
+  assert.equal(f.timers.tasks.filter(x => !x.cancelled).length, 0);
+  await f.restart();
+  await until(async () => (await status(f)).lastSuccess, 'delivery after restart');
+  assert.equal((await status(f)).pending, 0); assert.equal(r.requests.length, 7);
+  assert.equal(r.requests[6].body, r.requests[0].body);
 });
 
 test('PRESERVE: ordinary config writes and status remain available', async t => {
