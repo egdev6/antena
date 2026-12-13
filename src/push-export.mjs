@@ -1,10 +1,11 @@
-// Optional local delivery of the existing v1 export; receiver data is never logged.
+// Optional local delivery of finalized metrics; receiver data is never logged.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeJson } from './json-file.mjs';
 import { metricsDocument } from './routes/metrics.mjs';
+import { metricsIngestDocument } from './metrics-ingest.mjs';
 
 const MAX_BYTES = 256 * 1024;
 const MAX_PENDING = 100;
@@ -85,11 +86,15 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
   onChange = () => {}, onSpace = () => {}, onCheckpoint = () => {} } = {}) {
   const enabled = config.url !== undefined && config.url !== '';
   const url = enabled ? receiverUrl(config.url) : null;
-  const token = config.token;
+  const { token, mode = 'legacy' } = config;
+  if (enabled && mode !== 'legacy' && mode !== 'generic') throw new Error('El modo de envío de métricas no es válido.');
   if (enabled && (typeof token !== 'string' || !/^[\x21-\x7e]+$/.test(token))) throw new Error(BAD_TOKEN);
-  const receiver = url ? createHash('sha256').update(url.href).digest('hex') : null;
+  const generic = mode === 'generic';
+  // Retain the legacy fingerprint; even a mode change at the same URL cannot adopt its queued snapshots.
+  const receiver = url ? createHash('sha256').update((generic ? 'generic:' : '') + url.href).digest('hex') : null;
   const state = { enabled, lastSuccess: null, lastError: null, pending: 0 };
   const queue = [], seen = new Set(), delivered = new Set(), failed = new Set();
+  const nextSendable = () => queue.find(item => !item.paused);
   let durable = new Set();
   const successes = [], spaceRevisions = [];
   let file, owner = receiver, writes = Promise.resolve(), revision = 0, persisted = 0;
@@ -103,7 +108,7 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
   function save() {
     const savedRevision = revision;
     const snapshot = { version: 1, receiver: owner,
-      entries: queue.map(({ body, attempts, nextAt }) => ({ body, attempts, nextAt })),
+      entries: queue.map(({ body, attempts, nextAt, paused }) => ({ body, attempts, nextAt, paused })),
       delivered: [...delivered], failed: [...failed] };
     const savedIds = new Set([...snapshot.delivered, ...snapshot.failed, ...queue.map(entry => entry.id)]);
     const run = writeJson(file, snapshot, { after: writes }).then(() => {
@@ -150,15 +155,20 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
       }
       owner = saved.receiver;
       for (const entry of saved.entries) {
-        if (typeof entry?.body !== 'string' || !Number.isInteger(entry.attempts)
-          || entry.attempts < 0 || entry.attempts > MAX_ATTEMPTS || !Number.isFinite(entry.nextAt) || entry.nextAt < 0) throw new Error();
-        const doc = parseDocument(entry.body), id = doc?.session?.id;
-        if (Buffer.byteLength(entry.body) > MAX_BYTES || !validDocument(doc)) {
+        const { body, attempts, nextAt, paused } = entry || {};
+        if (typeof body !== 'string' || !Number.isInteger(attempts) || attempts < 0 || attempts > MAX_ATTEMPTS
+          || !Number.isFinite(nextAt) || nextAt < 0 || (paused !== undefined && paused !== true)) throw new Error();
+        const doc = parseDocument(body), id = doc?.session?.id;
+        if (Buffer.byteLength(body) > MAX_BYTES || !validDocument(doc)) {
           if (safeId(id)) { failed.add(id); seen.add(id); }
           dirty(); fail(BAD_DOCUMENT); continue;
         }
         if (seen.has(id)) { dirty(); continue; }
-        queue.push({ id, body: entry.body, attempts: entry.attempts, nextAt: entry.nextAt });
+        // A restart with the original receiver and mode is an explicit chance to recover
+        // from a corrected credential/conflict/outage. Do not reset ordinary backoff.
+        if (paused && generic && owner === receiver) {
+          queue.push({ id, body, attempts: 0, nextAt: 0 }); dirty();
+        } else queue.push({ id, body, attempts, nextAt, paused });
         seen.add(id); durable.add(id);
       }
     } catch {
@@ -215,9 +225,13 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
     });
   }
   function terminal(item, result) {
-    queue.shift();
-    const id = parseDocument(item.body)?.session?.id;
-    if (safeId(id)) (result.delivered ? delivered : failed).add(id);
+    if (generic && !result.delivered) {
+      // A failure is not an acknowledgement: keep the exact snapshot and let later items proceed.
+      item.paused = true; dirty(); fail(result.error);
+      return;
+    }
+    queue.splice(queue.indexOf(item), 1);
+    (result.delivered ? delivered : failed).add(item.id);
     const rev = dirty();
     spaceRevisions.push(rev);
     if (result.delivered) successes.push({ revision: rev, at: new Date().toISOString() });
@@ -233,10 +247,13 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
       // snapshot before transmitting anything else, including after recovery.
       await writes;
       if (persisted < revision) await save();
-      if (closed || !queue.length) return;
-      const item = queue[0], doc = parseDocument(item.body);
-      if (!validDocument(doc)) {
-        terminal(item, { error: BAD_DOCUMENT });
+      const item = nextSendable();
+      if (closed || !item) return;
+      const doc = parseDocument(item.body);
+      // Use the canonical stored export for validation and identity, and only adapt the wire body.
+      const wire = !validDocument(doc) ? null : generic ? metricsIngestDocument(doc) : { document: doc };
+      if (!wire?.document) {
+        terminal(item, { error: wire?.error ?? BAD_DOCUMENT });
         await save();
         return;
       }
@@ -256,7 +273,7 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
         throw error;
       }
       if (closed) return;
-      const result = await post(item.body);
+      const result = await post(generic ? JSON.stringify(wire.document) : item.body);
       if (closed) return;
       if (!result.delivered && result.retry && item.attempts < MAX_ATTEMPTS) {
         fail(result.error);
@@ -275,7 +292,7 @@ export function createPushExport({ config = {}, timers = { setTimeout, clearTime
       running = false;
       if (!closed) {
         if (delay !== null) schedule(delay);
-        else if (queue.length || persisted < revision) void run();
+        else if (nextSendable() || persisted < revision) void run();
       }
     }
   }

@@ -148,7 +148,9 @@ Panel: http://127.0.0.1:4500/ · prompter: `/prompter` · dock: `/dock`. Without
 
 ### Scheduled streams
 
-**Conexiones › Programación** can use a local external stream calendar at stream start (off by default). Save a read-only credential, test it, then enable the switch. A matching event supplies the YouTube video without search and can set Twitch title/category once; on failure antena falls back to normal discovery. Credentials remain local and are excluded from exports. The loopback-only API contract and details are in [docs/scheduled-stream-calendar.md](docs/scheduled-stream-calendar.md).
+**Conexiones › Programación** can use a local external stream calendar at stream start (off by default). Save its URL and a read-only credential, test the connection, then enable the switch. No calendar address is provided by default. A matching event supplies the YouTube video without search and can set Twitch title/category once; on failure antena falls back to normal discovery. Credentials remain local and are excluded from exports. The loopback-only API contract and details are in [docs/scheduled-stream-calendar.md](docs/scheduled-stream-calendar.md).
+
+**Upgrading from earlier versions:** If the calendar was enabled with a saved credential but no URL was stored, antena saves the former default (`http://localhost:4400`) on the first startup. An explicitly empty URL stays empty: the panel reports «calendario activado sin URL» (calendar enabled without a URL) and makes no request.
 
 ### Saved themes
 
@@ -666,24 +668,32 @@ Version 1 allows additive fields, metrics and coverage bases; removing or renami
 
 #### Optional local push
 
-Push is **off by default**. To send an ended automatic session to a local receiver, set both process environment variables before starting antena. For example, in PowerShell:
+Push is **off by default**: if `ANTENA_PUSH_URL` is unset or empty, antena sends no request. To send ended automatic sessions, set the receiver URL and token in antena's process environment before starting it. For example, to use the generic metrics ingest endpoint in PowerShell:
 
 ```powershell
-$env:ANTENA_PUSH_URL = 'http://127.0.0.1:4311/api/v1/ingest/antena/sessions'
+$env:ANTENA_PUSH_MODE = 'generic'
+$env:ANTENA_PUSH_URL = 'http://127.0.0.1:4311/api/v1/ingest/metrics'
 $secret = Read-Host 'Receiver token' -AsSecureString
 $env:ANTENA_PUSH_TOKEN = [System.Net.NetworkCredential]::new('', $secret).Password
 pnpm start
 ```
 
-Only explicit `http://127.0.0.1:<port>` or `http://[::1]:<port>` URLs are accepted, optionally with a path: no credentials, query or fragment. The token is sent only as a Bearer authorization header. It is not saved in the delivery queue or exposed by the status and config APIs. Protect the process environment and the session data directory.
+- `ANTENA_PUSH_MODE=generic` sends `cadencia.metrics-ingest` v1 with `source: "antena"`. It exports the stream IDs, the scheduled event link when available, and each platform's measurements and gaps. Total chat messages are still available in the read-only export; the generic vocabulary has no corresponding metric. Use a separate receiver credential with the `metrics_ingest` scope.
+- `ANTENA_PUSH_MODE=legacy` (also the default when unset) keeps posting the unchanged `antena.session-metrics` v1 detail document, for example to `/api/v1/ingest/antena/sessions`. Use the legacy receiver credential. A later GET builds a fresh export, so its `generatedAt` can differ from the queued POST. The read-only HTTP and MCP exports work independently of either mode.
 
-The POST body is the existing v1 detail document, with no added fields, and is limited to 256 KiB. Each retry reuses the same bytes; a later GET can have a different `generatedAt` because it generates a fresh document. Responses 200/`stored` and 200/`unchanged` complete delivery. HTTP 408, 429, 5xx and connection failures retry up to five total attempts, with waits of 1, 2, 4 and 8 seconds; other responses are permanent failures. Each request has a five-second timeout. A failed receiver does not hold up session capture or ending.
+Only explicit `http://127.0.0.1:<port>` or `http://[::1]:<port>` URLs are accepted, optionally with a path: no credentials, query or fragment. Antena does not follow redirects. As with legacy push, keep the token in private process settings: it is sent only in the Bearer authorization header, never logged, written to the queue or included in the config API or JSON/ZIP backups.
 
-Up to 100 pending documents, their attempt count and retry time, and the IDs of delivered or permanently failed sessions are stored in `push-export.json` in the data directory. It contains session metrics but no token; keep it private and use only one antena process per data directory. A changed receiver leaves the old queue pending rather than sending it to the new address. On startup, after a successful end and as queue space opens, antena reconciles finished automatic sessions still present in the data directory against those IDs. Enabling push can therefore send older finished sessions too. If the queue is full, a document is too large, or the queue cannot be read or written, delivery reports an error. An oversized stored document is permanently rejected without holding up later items.
+The POST is limited to 256 KiB, and each retry reuses the same bytes. Responses 200/`stored` and 200/`unchanged` complete delivery. In either mode, HTTP 408, 429, 5xx, connection failures and five-second timeouts retry up to five total attempts, with waits of 1, 2, 4 and 8 seconds. Failures never hold up session capture or ending.
+
+In generic mode, HTTP 401 (check or replace the credential), HTTP 409 (resolve the conflict or retirement at the receiver), other unacknowledged responses and exhausted retries leave the snapshot pending without blocking the next item. After fixing the receiver or credential, restart antena with the same URL and mode to reattempt delivery. If a stream or scheduled-event ID is incompatible (for example, longer than 256 characters), antena reports the field and keeps the full snapshot pending without making a POST. Legacy permanent failures and exhausted retries are recorded as failures as before.
+
+Up to 100 pending documents, their attempt count and retry time, and the IDs of delivered or permanently failed sessions are stored in `push-export.json` in the data directory. It contains session metrics but no token; keep it private and use only one antena process per data directory. A change of URL or mode leaves the old queue pending rather than sending it to the new destination. Drain the queue with its original settings before changing modes. On startup, after a successful end and as queue space opens, antena reconciles finished automatic sessions still present in the data directory against those IDs. Enabling push can therefore send older finished sessions too. If the queue is full, a document is too large, or the queue cannot be read or written, delivery reports an error. An oversized stored document is permanently rejected without holding up later items.
+
+**Before turning off polling:** In the receiver's export, verify that each session from the period when polling and generic push ran together (including sessions that were pending) appears exactly once, with all expected measurements and gaps for each platform. An HTTP 200 alone is not enough.
 
 Automatic sessions that end while push is enabled, and older eligible archives discovered during reconciliation, remain protected until their queue or permanent-failure record is durable. This also covers a recovered ended current session after an interrupted cutover, including a disabled restart after the first queue write failed. Archives awaiting reconciliation while push is enabled, or while a saved queue remains pending, can temporarily exceed configured session retention. Normal retention resumes after the record is saved; ordinary sessions captured with push disabled and no saved queue retain their usual behavior.
 
-Delivery uses **at-least-once**, not exactly-once, semantics: a crash after a POST but before its result is durably recorded can cause another POST. The receiver **must be idempotent**. A permanent response can also be repeated if a crash occurs before its record can be saved. Delivery is not guaranteed after the retry limit, a permanent failure, loss of queue data, or external removal of an unsent session. Last success and error are in-memory; pending survives restart. `GET /api/status`, `GET /api/state` (`status.push`) and MCP `estado` show the last success, sanitized last error and pending count.
+Delivery uses **at-least-once**, not exactly-once, semantics: a crash after a POST but before its result is durably recorded can cause another POST. The receiver **must be idempotent**. A permanent response can also be repeated if a crash occurs before its record can be saved. Delivery is not guaranteed after a permanent failure in legacy mode, loss of queue data, or external removal of an unsent session. Last success and error are in-memory; pending (including paused generic snapshots) survives restart. `GET /api/status`, `GET /api/state` (`status.push`) and MCP `estado` show the last success, sanitized last error and pending count.
 
 ### Discord
 

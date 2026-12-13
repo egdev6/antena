@@ -11,6 +11,7 @@ import { cleanUrl } from './http-util.mjs';
 import { sanitizeInterviews } from './interviews.mjs';
 import { sanitizeConfig, schemaAt, PROTO_KEYS, validateChatVariantsTransition } from './config-schema.mjs';
 import { CURRENT_CONFIG_VERSION, migrateConfig } from './config-migrations.mjs';
+import { validScheduleCalendarToken } from './schedule-calendar.mjs';
 import { DEFAULT_ALERTS } from './alerts.mjs';
 import { DEFAULT_FILTERS } from './filters.mjs';
 import { DEFAULT_VIEWERS } from './viewers.mjs';
@@ -31,7 +32,7 @@ export const DEFAULT_CONFIG = {
   paused: false,
   twitch: { clientId: '' },
   discord: { enabled: false },
-  scheduleCalendar: { enabled: false, url: 'http://localhost:4400' },
+  scheduleCalendar: { enabled: false, url: '' },
   youtube: { apiKey: '', channelId: '', video: '', pollSeconds: 8, subscriberPollSeconds: 120, subscriberCountAlert: true, streakAlert: true, streakMinSessions: 3, clientId: '', clientSecret: '' },  // clientId/Secret: app OAuth «de escritorio» para escribir en el chat
   chat: { twitchChannel: '', sendTo: 'twitch' },   // sendTo: twitch | youtube | both (desde dónde escribes por defecto)        // vacío = tu propio canal al conectar Twitch
   overlay: { volume: 0.6, gapMs: 700, css: '', queueMax: 20 },   // css: común a todas las alertas; queueMax (#66): tope de la cola del overlay, 0 = sin tope
@@ -166,14 +167,20 @@ export class Store extends EventEmitter {
   persistenceState() {
     return structuredClone({ dirty: { ...this.dirty }, message: { ...this.dirtyMessage }, pending: { ...this.pending } });
   }
-  async load() {
+  async load({ log = console.log } = {}) {
     // Migrar los datos originales antes de fusionar defaults: así un default nuevo no
     // pisa el valor antiguo. Una versión futura nunca se migra ni se rebaja al cargar.
     // Un fichero inexistente o corrupto no se reemplaza ni tiene copia previa.
     const raw = await readJson(this.cfgFile, null);
     const migration = raw === null ? { config: {}, changed: false, future: false } : migrateConfig(raw);
     if (migration.future) console.warn(`config.json: configVersion ${migration.config.configVersion} es más reciente; no se migra`);
+    const secrets = await readJson(this.secFile, {});
+    const calendar = raw?.scheduleCalendar;
+    const migrateCalendarUrl = !migration.future && calendar?.enabled === true && !Object.hasOwn(calendar, 'url')
+      && validScheduleCalendarToken(secrets?.scheduleCalendar?.token);
     this.config = deepMerge(structuredClone(DEFAULT_CONFIG), migration.config);
+    // Only an already enabled calendar that relied on the old default gets this persisted URL.
+    if (migrateCalendarUrl) this.config.scheduleCalendar.url = 'http://localhost:4400';
     // Nunca importar una contraseña de config.json a las vistas o a guardados posteriores.
     if (this.config.obs && typeof this.config.obs === 'object') delete this.config.obs.password;
     if (this.config.discord && typeof this.config.discord === 'object') {
@@ -187,6 +194,10 @@ export class Store extends EventEmitter {
     // El mismo backup transaccional que usa la importación conserva los bytes y el modo.
     // Solo el cambio de datos, no añadir la versión en memoria, exige escribir al cargar.
     if (migration.changed) await this.replaceConfigWithBackup(this.config, this.config, { all: true });
+    else if (migrateCalendarUrl) await this.replaceConfigWithBackup(this.config, this.config, { all: true });
+    if (migrateCalendarUrl) {
+      try { log('[programación] Se migró la URL del calendario de versiones anteriores.'); } catch { /* diagnostic only */ }
+    }
     // #106: cada hoja inválida de config.json vuelve a su default con un aviso; el arranque sigue
     const warnings = sanitizeConfig(this.config, DEFAULT_CONFIG);
     // #276: un paquete incompleto o un ítem activo sin aprobar nunca llega a la API ni al directo.
@@ -197,7 +208,7 @@ export class Store extends EventEmitter {
     }
     this.configWarnings = warnings.map(w => w.path);
     for (const w of warnings) console.warn(`config.json: ${w.message}`);
-    this.secrets = await readJson(this.secFile, {});
+    this.secrets = secrets;
     return this;
   }
   // las escrituras van en fila para que dos cambios seguidos no se pisen.

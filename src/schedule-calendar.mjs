@@ -26,6 +26,13 @@ export function validScheduleCalendarUrl(value) {
 export { BAD_URL as SCHEDULE_CALENDAR_URL_ERROR };
 export const validScheduleCalendarToken = value => typeof value === 'string' && /^[\x21-\x7e]+$/.test(value);
 
+export function scheduleCalendarEnableError(config, hasSavedToken) {
+  if (config?.enabled !== true) return null;
+  if (!hasSavedToken) return 'scheduleCalendar.enabled: guarda primero una credencial';
+  if (config.url === '' || config.url === undefined) return 'scheduleCalendar.enabled: guarda primero la URL del calendario';
+  return null;
+}
+
 // The remote response is untrusted: don't echo a credential even if a provider returns it as event data.
 function containsSecret(value, secret) {
   if (typeof value === 'string') return value.includes(secret);
@@ -55,7 +62,12 @@ function validEvent(event, token) {
 export function createScheduleCalendar({ store, timeoutMs = 3000, onChange = () => {} }) {
   let state = { state: 'sin consultar' };
   const publish = value => { state = { state: value }; try { onChange(); } catch {} };
-  const status = () => ({ ...state });
+  const missingUrl = () => {
+    const config = store.config.scheduleCalendar;
+    return config?.enabled === true && !config.url;
+  };
+  const status = () => missingUrl() ? { state: 'calendario activado sin URL' } : { ...state };
+  const enabled = () => store.config.scheduleCalendar?.enabled === true && validScheduleCalendarUrl(store.config.scheduleCalendar.url);
   function current(at) {
     const base = store.config.scheduleCalendar?.url, token = store.secrets.scheduleCalendar?.token;
     if (!validScheduleCalendarUrl(base) || !validScheduleCalendarToken(token) || !Number.isFinite(at)) return Promise.resolve(unavailable());
@@ -99,9 +111,10 @@ export function createScheduleCalendar({ store, timeoutMs = 3000, onChange = () 
     });
   }
   async function test() {
+    if (missingUrl()) return status();
     const result = await current(Date.now());
     publish(result.state);
     return result.event ? { state: result.state, event: { title: result.event.title, scheduledStart: result.event.scheduledStart } } : { state: result.state };
   }
-  return { current, status, publish, test };
+  return { current, enabled, status, publish, test };
 }

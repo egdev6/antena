@@ -754,6 +754,7 @@
         "routes": [
           "POST /api/schedule-calendar/test"
         ],
+        "requiresConfiguredUrl": true,
         "requiresReadCredential": true
       },
       "since": "0.19.0"
@@ -1034,13 +1035,19 @@
     {
       "id": "integration.metrics_push",
       "kind": "integration",
-      "purpose": "Envía el documento v1 de métricas finales a un receptor HTTP local, sin bloquear la captura del directo.",
+      "purpose": "Envía métricas finales a un receptor HTTP local configurable, con el formato anterior o el de ingesta genérica, sin bloquear la captura.",
       "props": [
         "ANTENA_PUSH_URL",
-        "ANTENA_PUSH_TOKEN"
+        "ANTENA_PUSH_TOKEN",
+        "ANTENA_PUSH_MODE"
       ],
       "limits": {
         "enabledByDefault": false,
+        "defaultMode": "legacy",
+        "modes": {
+          "legacy": "antena.session-metrics v1",
+          "generic": "cadencia.metrics-ingest v1"
+        },
         "hosts": [
           "127.0.0.1",
           "::1"

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createApp } from '../src/server.mjs';
+import { CURRENT_CONFIG_VERSION } from '../src/config-migrations.mjs';
 import { Twitch } from '../src/twitch.mjs';
 import { openZip } from '../src/zip-archive.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
@@ -105,6 +106,139 @@ test('S2/S6: disabled by default makes no calendar request and preserves YouTube
   assert.equal(f.youtubeCalls.filter(c => c.pathname === '/search').length, 1);
   assert.equal(f.app.youtube.status.videoId, SEARCH_VIDEO);
   assert.equal((await f.ok('GET', '/api/session')).scheduledEvent, undefined);
+});
+
+test('#433 S1: no outbound integration without addresses, even after saving a calendar credential', async t => {
+  const outbound = t.mock.method(http, 'request', () => { throw new Error('unexpected outbound HTTP'); });
+  const f = await fixture(t);
+  const saved = await f.ok('PUT', '/api/config', { scheduleCalendar: { token: TOKEN } });
+  assert.deepEqual(await f.call('POST', '/api/schedule-calendar/test', {}), {
+    status: 200, text: '{"state":"calendario no disponible"}', body: { state: 'calendario no disponible' },
+  });
+  await f.start();
+  await until(() => f.youtubeCalls.some(c => c.pathname === '/videos'), 'ordinary YouTube search');
+  await f.end();
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.deepEqual(f.requests, []); assert.deepEqual(f.pushed, []);
+  assert.deepEqual(saved.config.scheduleCalendar, { enabled: false, url: '', token: '••••', tokenSet: true });
+  assert.deepEqual((await f.ok('GET', '/api/status')).push, { enabled: false, lastSuccess: null, lastError: null, pending: 0 });
+});
+
+test('#433: an enabled legacy calendar without a saved URL is not silently inert', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ant-calendar-upgrade-'));
+  const logs = [];
+  let app;
+  t.after(async () => {
+    try { await app?.closeHttp(); }
+    finally { await rm(root, { recursive: true, force: true }); }
+  });
+  await writeFile(path.join(root, 'config.json'), '{"scheduleCalendar":{"enabled":true}}');
+  await writeFile(path.join(root, 'secrets.json'), '{"scheduleCalendar":{"token":"synthetic-calendar"}}');
+  app = await createApp({ dataDir: root, mediaDir: path.join(root, 'media'), push: {},
+    log: (...args) => logs.push(args.join(' ')) });
+  await listen(app.server);
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const { scheduleCalendar: status } = await fetch(`${base}/api/status`, {
+    signal: AbortSignal.timeout(3000),
+  }).then(r => r.json());
+  const config = app.store.publicConfig().scheduleCalendar;
+  assert.equal(config.tokenSet, true);
+  assert.ok(
+    (config.enabled && config.url === 'http://localhost:4400') ||
+    [...logs, status.state].some(s => /calendario.*\bURL\b|\bURL\b.*calendario/i.test(s)),
+    'preserve the previous calendar or explicitly warn that its URL is missing',
+  );
+});
+
+async function storedCalendar(t, config, token) {
+  const root = await mkdtemp(path.join(tmpdir(), 'ant-calendar-upgrade-'));
+  const logs = [], file = path.join(root, 'config.json');
+  // A pre-existing LAN key avoids an unrelated startup write of all config defaults.
+  const bytes = JSON.stringify({ configVersion: CURRENT_CONFIG_VERSION, access: { key: 'synthetic-lan-key' }, scheduleCalendar: config });
+  let app;
+  t.after(async () => {
+    try { await app?.closeHttp(); }
+    finally { await rm(root, { recursive: true, force: true }); }
+  });
+  await writeFile(file, bytes);
+  if (token) await writeFile(path.join(root, 'secrets.json'), JSON.stringify({ scheduleCalendar: { token } }));
+  const launch = async () => {
+    app = await createApp({ dataDir: root, mediaDir: path.join(root, 'media'), push: {},
+      log: (...args) => logs.push(args.join(' ')) });
+    await listen(app.server);
+  };
+  await launch();
+  const call = async (url, method = 'GET') => {
+    const result = await fetch(`http://127.0.0.1:${app.server.address().port}${url}`, { method, signal: AbortSignal.timeout(3000) });
+    const body = await result.text();
+    assert.equal(result.status, 200);
+    assert.ok(!body.includes(TOKEN));
+    return JSON.parse(body);
+  };
+  return { logs, bytes, file, call, restart: async () => { await app.closeHttp(); await launch(); } };
+}
+
+test('#433: calendar upgrade persists the prior URL and logs it once without credentials', async t => {
+  const f = await storedCalendar(t, { enabled: true }, TOKEN);
+  const expected = { enabled: true, url: 'http://localhost:4400' };
+  const message = '[programación] Se migró la URL del calendario de versiones anteriores.';
+  assert.deepEqual((await f.call('/api/config')).scheduleCalendar, { ...expected, token: '••••', tokenSet: true });
+  const saved = await readFile(f.file, 'utf8');
+  assert.deepEqual(JSON.parse(saved).scheduleCalendar, expected);
+  assert.ok(!saved.includes(TOKEN));
+  assert.deepEqual(f.logs.filter(line => line.includes('Se migró la URL')), [message]);
+  assert.ok(f.logs.every(line => !line.includes(TOKEN)));
+  await f.restart();
+  assert.equal(await readFile(f.file, 'utf8'), saved);
+  assert.deepEqual((await f.call('/api/status')).scheduleCalendar, { state: 'sin consultar' });
+  assert.deepEqual(f.logs.filter(line => line.includes('Se migró la URL')), [message]);
+  assert.ok(f.logs.every(line => !line.includes(TOKEN)));
+});
+
+test('#433: an explicitly empty calendar URL is not migrated and is reported without a request', async t => {
+  const outbound = t.mock.method(http, 'request', () => { throw new Error('unexpected outbound HTTP'); });
+  const f = await storedCalendar(t, { enabled: true, url: '' }, TOKEN);
+  const expected = { state: 'calendario activado sin URL' };
+  assert.deepEqual((await f.call('/api/status')).scheduleCalendar, expected);
+  assert.deepEqual((await f.call('/api/state')).status.scheduleCalendar, expected);
+  assert.deepEqual(await f.call('/api/schedule-calendar/test', 'POST'), expected);
+  assert.deepEqual((await f.call('/api/config')).scheduleCalendar, { enabled: true, url: '', token: '••••', tokenSet: true });
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal(await readFile(f.file, 'utf8'), f.bytes);
+  assert.ok(f.logs.every(line => !line.includes('Se migró la URL') && !line.includes(TOKEN)));
+});
+
+test('PRESERVE: an enabled legacy calendar without a saved credential does not acquire a destination', async t => {
+  const f = await storedCalendar(t, { enabled: true });
+  assert.deepEqual((await f.call('/api/config')).scheduleCalendar, { enabled: true, url: '', token: '', tokenSet: false });
+  assert.equal(await readFile(f.file, 'utf8'), f.bytes);
+});
+
+test('#433 S1: the calendar requires an explicit URL to enable and exports the blank default', async t => {
+  const f = await fixture(t);
+  await f.ok('PUT', '/api/config', { scheduleCalendar: { token: TOKEN } });
+  const before = { config: await f.ok('GET', '/api/config'), persistence: (await f.ok('GET', '/api/status')).persistence };
+  const exported = await f.ok('GET', '/api/config/export?format=json');
+  const activeExport = structuredClone(exported); activeExport.config.scheduleCalendar.enabled = true;
+  const error = 'scheduleCalendar.enabled: guarda primero la URL del calendario';
+  for (const [method, url, body] of [
+    ['PUT', '/api/config', { scheduleCalendar: { enabled: true } }],
+    ['POST', '/api/config/set', { path: 'scheduleCalendar.enabled', value: true }],
+    ['POST', '/api/config/import/preview', activeExport],
+  ]) {
+    assert.deepEqual(await f.call(method, url, body), { status: 400, body: { error }, text: JSON.stringify({ error }) });
+    assert.deepEqual({ config: await f.ok('GET', '/api/config'), persistence: (await f.ok('GET', '/api/status')).persistence }, before);
+  }
+  assert.deepEqual(exported.config.scheduleCalendar, { enabled: false, url: '' });
+  assert.equal((await f.call('POST', '/api/config/import/preview', exported)).status, 200);
+  assert.deepEqual(f.requests, []);
+
+  await f.enable();
+  assert.deepEqual(await f.call('PUT', '/api/config', { scheduleCalendar: { url: '' } }), {
+    status: 400, body: { error }, text: JSON.stringify({ error }),
+  });
+  const cleared = await f.ok('PUT', '/api/config', { scheduleCalendar: { enabled: false, url: '' } });
+  assert.deepEqual(cleared.config.scheduleCalendar, before.config.scheduleCalendar);
 });
 
 test('S2/S7: current event supplies YouTube, links the session and both v1 exports and pushes once', async t => {
