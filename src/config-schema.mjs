@@ -17,7 +17,8 @@ import { ACTION_KINDS } from './actions.mjs';
 import { TIMER_DESTINATIONS, ANNOUNCE_COLORS, DEFAULT_TIMER } from './timers.mjs';
 import { DEFAULT_ALERTS, DEFAULT_COMMAND } from './alerts.mjs';
 import { PLATFORM_METRICS } from './goals.mjs';
-import { TELEPROMPTER_SCRIPTS_MAX_BYTES } from './teleprompter.mjs';
+import { TELEPROMPTER_SCRIPTS_MAX_BYTES, VIDEO_SCRIPT_FORMAT, VIDEO_BLOCK_TYPES, VIDEO_TRANSITIONS, VIDEO_PANEL_TEMPLATES,
+  teleprompterScriptsSize, videoScriptError } from './teleprompter.mjs';
 import { INTERVIEWS_MAX_BYTES, INTERVIEWS_MAX_ITEMS } from './interviews.mjs';
 import { CUSTOM_OVERLAY_MAX_BYTES, CUSTOM_OVERLAYS_MAX_ITEMS, CUSTOM_OVERLAYS_MAX_BYTES, CUSTOM_OVERLAY_ID } from './custom-overlays.mjs';
 import { LOOK_SECTIONS } from './theme-looks.mjs';
@@ -39,6 +40,16 @@ const arrStr = values => ({ kind: 'arrStr', values });
 // Support types offered by «Últimos» and the ticker (the groups mirror session.latest()).
 const SUPPORT_TYPES = ['follow', 'sub', 'cheer', 'raid', 'superchat', 'member', 'any'];
 const list = (item, o = {}) => ({ kind: 'list', item, ...o });   // lista de objetos con esquema por elemento
+
+// Estructura de configuración; la validación del guion completo también usa videoScriptError.
+const TELEPROMPTER_SCRIPTS = list({
+  id: str, title: str, formato: en([VIDEO_SCRIPT_FORMAT]),
+  blocks: list({
+    id: str, title: str, text: str, tipo: en(VIDEO_BLOCK_TYPES), diapositiva: str,
+    paneles: list({ plantilla: en(VIDEO_PANEL_TEMPLATES), clave: str, contenido: { kind: 'struct', type: 'object' } }),
+    transicion: en(VIDEO_TRANSITIONS),
+  }),
+}, { maxItems: 50, maxBytes: TELEPROMPTER_SCRIPTS_MAX_BYTES });
 
 // Objetivos por plataforma (#128): cada objetivo es una caja con barras. La métrica válida
 // de una barra depende de su plataforma (src/goals.mjs); la comprobación cruzada va en el
@@ -285,7 +296,7 @@ export const CONFIG_SCHEMA = {
     mirror: bool, line: bool, pauseAtNotes: bool, countdownSec: num({ int: true, min: 0, max: 10 }), monitor: str,
     // Tope de tamaño total de los guiones (TELEPROMPTER_SCRIPTS_MAX_BYTES, src/teleprompter.mjs): por debajo
     // del límite de cuerpo de 2e6 bytes de readBody (src/server.mjs), así un PUT nunca truena por tamaño.
-    scripts: list({ id: str, title: str, blocks: list({ id: str, title: str, text: str }) }, { maxItems: 50, maxBytes: TELEPROMPTER_SCRIPTS_MAX_BYTES }),
+    scripts: TELEPROMPTER_SCRIPTS,
   },
   // Entrevistas (#276). Estructura y tipos; las reglas estrictas del paquete (URLs https, media de
   // media/, límites de texto) las aplica validateInterview (src/interviews.mjs) en la API y el MCP.
@@ -522,12 +533,21 @@ function checkNode(node, value, path, errors) {
     case 'list':
       if (!Array.isArray(value)) return fail('se esperaba una lista');
       if (node.maxItems !== undefined && value.length > node.maxItems) return fail(`como mucho ${node.maxItems} elementos`);
-      if (node.maxBytes !== undefined && JSON.stringify(value ?? []).length > node.maxBytes) {
+      if (node.maxBytes !== undefined &&
+          (node === TELEPROMPTER_SCRIPTS ? teleprompterScriptsSize(value) : JSON.stringify(value).length) > node.maxBytes) {
         return fail(`ocupan demasiado: como mucho ${node.maxBytes} bytes de JSON`);
       }
       for (const [i, item] of value.entries()) {
-        checkObject(itemSchemaOf(node), item, `${path}.${i}`, errors);
-        if (node.item?.kind === 'crossBar') crossCheckBar(item, `${path}.${i}`, errors);
+        const itemPath = `${path}.${i}`, before = errors.length;
+        checkObject(itemSchemaOf(node), item, itemPath, errors);
+        if (node === TELEPROMPTER_SCRIPTS && errors.length === before) {
+          const videoError = videoScriptError(item);
+          if (videoError) {
+            const field = `${itemPath}.${videoError.path}`;
+            errors.push({ path: field, message: `${field}: ${videoError.reason}` });
+          }
+        }
+        if (node.item?.kind === 'crossBar') crossCheckBar(item, itemPath, errors);
       }
       return;
     case 'struct':

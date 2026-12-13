@@ -36,6 +36,21 @@ export const TELEPROMPTER_SCRIPTS_MAX_BYTES = 1_000_000;
 // Tope de bloques por guion (un bloque por clic de la presentación: 100–200 en un vídeo).
 // Si se supera, crear/editar devuelven 400: nunca se recorta en silencio.
 export const TELEPROMPTER_MAX_BLOCKS = 500;
+export const VIDEO_SCRIPT_FORMAT = 'video-grabado/1';
+export const VIDEO_BLOCK_TYPES = ['presentacion', 'explicacion'];
+export const VIDEO_TRANSITIONS = ['suave', 'fuerte', 'marca'];
+export const VIDEO_PANEL_TEMPLATES = ['flujo', 'tabla', 'checklist', 'codigo', 'cifra', 'antes-despues', 'linea-tiempo', 'callout']
+  .map(name => 'largo/' + name);
+const VIDEO_BLOCK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const VIDEO_BLOCK_FIELDS = ['tipo', 'diapositiva', 'paneles', 'transicion'];
+
+export function teleprompterScriptsSize(scripts) {
+  const json = JSON.stringify(scripts);
+  // Guiones antiguos: el límite histórico cuenta unidades UTF-16. En el formato
+  // nuevo cuentan los bytes UTF-8 reales, incluido el contenido opaco de los paneles.
+  return scripts.some(s => s?.formato === VIDEO_SCRIPT_FORMAT) ? Buffer.byteLength(json) : json.length;
+}
+
 const clamp = (v, [a, b]) => Math.min(b, Math.max(a, v));
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -71,29 +86,94 @@ export function compile(script) {
     return block;
   });
   const notes = blocks.flatMap(b => b.tokens.filter(t => t.note).map(t => t.at));
-  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes };
+  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes,
+    ...(script?.formato === VIDEO_SCRIPT_FORMAT && { formato: script.formato }) };
+}
+
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const issue = (path, reason) => ({ path, reason });
+const blockText = block => String(block?.text ?? '').slice(0, 20000);
+const tooManyBlocks = blocks => `El guion tiene ${blocks.length} bloques: el máximo es ${TELEPROMPTER_MAX_BLOCKS}`;
+const videoBlockFields = block => Object.fromEntries(VIDEO_BLOCK_FIELDS
+  .filter(key => Object.hasOwn(block, key)).map(key => [key, block[key]]));
+
+function videoBlockError(block, i, ids) {
+  const path = `blocks.${i}`;
+  if (typeof block?.id !== 'string' || !VIDEO_BLOCK_ID.test(block.id))
+    return issue(path + '.id', 'se esperaba un id estable (1–40 caracteres: minúsculas, números o guiones)');
+  if (ids.has(block.id)) return issue(path + '.id', 'id de bloque repetido');
+  ids.add(block.id);
+  if (!VIDEO_BLOCK_TYPES.includes(block.tipo)) return issue(path + '.tipo', 'se esperaba presentacion o explicacion');
+  if (block.tipo === 'presentacion') {
+    if (typeof block.diapositiva !== 'string' || !block.diapositiva.trim())
+      return issue(path + '.diapositiva', 'se requiere un id de diapositiva');
+    if (Object.hasOwn(block, 'paneles')) return issue(path + '.paneles', 'solo en explicacion');
+  } else {
+    if (Object.hasOwn(block, 'diapositiva')) return issue(path + '.diapositiva', 'solo en presentacion');
+    if (Object.hasOwn(block, 'paneles')) {
+      if (!Array.isArray(block.paneles)) return issue(path + '.paneles', 'se esperaba una lista');
+      const text = blockText(block);
+      for (const [j, panel] of block.paneles.entries()) {
+        const panelPath = `${path}.paneles.${j}`;
+        if (!object(panel)) return issue(panelPath, 'se esperaba un objeto');
+        if (!VIDEO_PANEL_TEMPLATES.includes(panel.plantilla))
+          return issue(panelPath + '.plantilla', 'se esperaba un id de plantilla de Montaje');
+        if (typeof panel.clave !== 'string' || !panel.clave.trim() || !text.includes(panel.clave))
+          return issue(panelPath + '.clave', 'se esperaba una palabra o frase literal del texto');
+        if (!object(panel.contenido)) return issue(panelPath + '.contenido', 'se esperaba un objeto');
+      }
+    }
+  }
+  if ((i > 0 || Object.hasOwn(block, 'transicion')) && !VIDEO_TRANSITIONS.includes(block.transicion))
+    return issue(path + '.transicion', 'se esperaba suave, fuerte o marca');
+  return null;
+}
+
+// El CRUD y la configuración genérica validan el mismo guion completo antes de guardar.
+export function videoScriptError(script) {
+  const formato = script?.formato;
+  if (formato === undefined) return null;
+  if (formato !== VIDEO_SCRIPT_FORMAT) return issue('formato', `se esperaba ${VIDEO_SCRIPT_FORMAT}`);
+  const { blocks } = script;
+  if (!Array.isArray(blocks)) return issue('blocks', 'se esperaba una lista');
+  if (blocks.length > TELEPROMPTER_MAX_BLOCKS) return issue('blocks', tooManyBlocks(blocks));
+  const ids = new Set();
+  for (const [i, block] of blocks.entries()) {
+    const error = videoBlockError(block, i, ids);
+    if (error) return error;
+  }
+  return null;
 }
 
 function cleanScript(s = {}, prev = {}) {
-  const blocks = Array.isArray(s.blocks) ? s.blocks : prev.blocks || [];
-  if (blocks.length > TELEPROMPTER_MAX_BLOCKS) {
-    throw httpErr(400, `El guion tiene ${blocks.length} bloques: el máximo es ${TELEPROMPTER_MAX_BLOCKS}`);
-  }
+  const formato = s.formato === undefined ? prev.formato : s.formato;
+  const supplied = Array.isArray(s.blocks) || (formato !== undefined && s.blocks !== undefined);
+  const blocks = supplied ? s.blocks : prev.blocks || [];
+  if (Array.isArray(blocks) && blocks.length > TELEPROMPTER_MAX_BLOCKS) throw httpErr(400, tooManyBlocks(blocks));
+  const error = videoScriptError({ formato, blocks });
+  if (error) throw httpErr(400, `Guion de vídeo no válido: ${error.path}: ${error.reason}`);
   return {
     id: prev.id || String(s.id || uid('g')).slice(0, 40),
     title: String(s.title ?? prev.title ?? 'Guion sin título').slice(0, 120) || 'Guion sin título',
+    ...(formato && { formato }),
     blocks: blocks.map((b, i) => ({
-      id: String(b?.id || uid('b')).slice(0, 40),
+      id: formato ? b.id : String(b?.id || uid('b')).slice(0, 40),
       title: String(b?.title ?? `Bloque ${i + 1}`).slice(0, 120),
-      text: String(b?.text ?? '').slice(0, 20000),
+      text: blockText(b),
+      ...(formato && structuredClone(videoBlockFields(b))),
     })),
   };
 }
 
+export function playbackStop(script, from, pauseAtNotes) {
+  const note = pauseAtNotes ? script.notes.find(at => at > from + 1e-6 && at < script.total) : undefined;
+  return note ?? script.total;
+}
+
 export class Teleprompter extends EventEmitter {
-  constructor({ store, log = () => {}, now = Date.now } = {}) {
+  constructor({ store, log = () => {}, now = Date.now, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout } = {}) {
     super();
-    this.store = store; this.log = log; this.now = now;
+    this.store = store; this.log = log; this.now = now; this.schedule = schedule; this.cancel = cancel;
     this.play = { playing: false, anchorWord: 0, anchorAt: 0 };
     this.timer = null;
     this.compiled = null;
@@ -116,7 +196,7 @@ export class Teleprompter extends EventEmitter {
   }
 
   #checkSize(scripts) {
-    if (JSON.stringify(scripts).length > TELEPROMPTER_SCRIPTS_MAX_BYTES) {
+    if (teleprompterScriptsSize(scripts) > TELEPROMPTER_SCRIPTS_MAX_BYTES) {
       throw httpErr(400, `Los guiones ocupan demasiado: el tope total es ${TELEPROMPTER_SCRIPTS_MAX_BYTES} bytes`);
     }
   }
@@ -146,31 +226,30 @@ export class Teleprompter extends EventEmitter {
   }
 
   // ---------- control ----------
-  #anchor(word, playing, delayMs = 0) {
+  #anchor(word, playing, { delayMs = 0, reenter = false, entryIndex } = {}) {
     const total = this.script().total;
     this.play = { playing: !!playing && total > 0, anchorWord: Math.max(0, Math.min(total, word)), anchorAt: this.now() + delayMs };
     this.#schedule();
-    this.#changed();
+    this.#changed({ reenter, entryIndex });
   }
   #schedule() {
-    clearTimeout(this.timer); this.timer = null;
+    this.cancel(this.timer); this.timer = null;
     const p = this.play;
     if (!p.playing) return;
-    const sc = this.script();
     const from = this.position();
-    // siguiente parada: el final, o la próxima nota si «Pausar en los [corchetes]»
-    let stop = sc.total;
-    if (this.cfg.pauseAtNotes) { const n = sc.notes.find(at => at > from + 1e-6 && at < sc.total); if (n !== undefined) stop = n; }
+    const stop = playbackStop(this.script(), from, this.cfg.pauseAtNotes);
     const startAt = Math.max(this.now(), p.anchorAt);
     const ms = Math.max(0, startAt - this.now()) + (stop - from) / this.cfg.wpm * 60000;
-    this.timer = setTimeout(() => {
+    this.timer = this.schedule(() => {
       this.timer = null;
       this.play = { playing: false, anchorWord: stop, anchorAt: this.now() };
       this.#changed();
     }, Math.max(0, Math.ceil(ms)));
     this.timer.unref?.();
   }
-  #changed() { this.emit('change', this.snapshot()); }
+  // La entrada elegida es interna: si dos bloques comparten palabra de inicio,
+  // la marca identifica el elegido sin modificar el cursor que reciben los lectores.
+  #changed(entry = {}) { this.emit('change', this.snapshot(), entry); }
 
   control(action, arg) {
     const pos = this.position();
@@ -179,30 +258,38 @@ export class Teleprompter extends EventEmitter {
     switch (action) {
       case 'play': {
         if (this.play.playing) return this.snapshot();
-        const at = pos >= sc.total ? 0 : pos;   // terminado: vuelve a empezar
-        this.#anchor(at, true, (Number(c.countdownSec) || 0) * 1000);
+        const restart = pos >= sc.total;
+        this.#anchor(restart ? 0 : pos, true, { delayMs: (Number(c.countdownSec) || 0) * 1000,
+          reenter: restart && sc.total > 0, entryIndex: restart && sc.total > 0 ? 0 : undefined });
         break;
       }
       case 'pause': this.#anchor(pos, false); break;
       case 'toggle': return this.control(this.play.playing ? 'pause' : 'play');
-      case 'reset': this.#anchor(0, false); break;
+      case 'reset': this.#anchor(0, false, { reenter: true, entryIndex: 0 }); break;
       case 'next': {
-        const b = sc.blocks[this.blockIndex(pos) + 1];
-        this.#anchor(b ? b.start : sc.total, this.play.playing); break;
+        const i = this.blockIndex(pos) + 1, b = sc.blocks[i];
+        this.#anchor(b ? b.start : sc.total, this.play.playing, { entryIndex: b ? i : undefined }); break;
       }
       case 'prev': {
         const i = this.blockIndex(pos);
         const cur = sc.blocks[i];
         // a mitad de bloque, primero vuelve a su principio
-        const target = cur && pos - cur.start > 2 ? cur.start : (sc.blocks[i - 1]?.start ?? 0);
-        this.#anchor(target, this.play.playing); break;
+        const restart = !!cur && pos - cur.start > 2;
+        const entryIndex = restart ? i : Math.max(0, i - 1);
+        this.#anchor(sc.blocks[entryIndex]?.start ?? 0, this.play.playing, { reenter: restart, entryIndex }); break;
       }
       case 'block': {
-        const b = sc.blocks.find(x => x.id === arg) || sc.blocks[Number(arg)];
+        const found = sc.blocks.findIndex(x => x.id === arg);
+        const entryIndex = found < 0 ? Number(arg) : found;
+        const b = sc.blocks[entryIndex];
         if (!b) throw httpErr(404, `No existe el bloque «${arg}»`);
-        this.#anchor(b.start, this.play.playing); break;
+        this.#anchor(b.start, this.play.playing, { reenter: true, entryIndex }); break;
       }
-      case 'seek': this.#anchor(Number(arg) || 0, this.play.playing); break;
+      case 'seek': {
+        const target = Math.max(0, Number(arg) || 0);
+        const reenter = target < pos && target === sc.blocks[this.blockIndex(pos)]?.start;
+        this.#anchor(target, this.play.playing, { reenter }); break;
+      }
       case 'faster': case 'slower': {
         const step = action === 'faster' ? 10 : -10;
         this.settings({ wpm: c.wpm + step });
@@ -235,15 +322,16 @@ export class Teleprompter extends EventEmitter {
     t.activeId = id;
     this.revision++;
     this.#save();
-    this.#anchor(0, false);
+    this.#anchor(0, false, { reenter: true, entryIndex: 0 });
     return this.snapshot();
   }
 
   createScript(data = {}) {
-    const t = this.#ensure();
-    if (t.scripts.length >= 50) throw httpErr(400, 'Como mucho 50 guiones');
+    const { scripts } = this.cfg;
+    if (scripts.length >= 50) throw httpErr(400, 'Como mucho 50 guiones');
     const s = cleanScript({ title: 'Nuevo guion', blocks: [{ title: 'Bloque 1', text: '' }], ...data, id: undefined });
-    this.#checkSize(t.scripts.concat(s));   // valida sobre una copia: si truena, la configuración queda intacta
+    this.#checkSize(scripts.concat(s));   // valida antes de tocar la configuración
+    const t = this.#ensure();
     t.scripts.push(s);
     if (data.select !== false) t.activeId = s.id;
     this.revision++;
@@ -256,16 +344,22 @@ export class Teleprompter extends EventEmitter {
   getScript(id) {
     const s = this.cfg.scripts.find(x => x.id === id);
     if (!s) throw httpErr(404, `No existe el guion «${id}»`);
-    return { id: s.id, title: s.title, blocks: (s.blocks || []).map(b => ({ id: b.id, title: b.title, text: b.text })) };
+    const formato = s.formato === VIDEO_SCRIPT_FORMAT ? s.formato : undefined;
+    return {
+      id: s.id, title: s.title, ...(formato && { formato }),
+      blocks: (s.blocks || []).map(b => ({ id: b.id, title: b.title, text: b.text,
+        ...(formato && structuredClone(videoBlockFields(b))) })),
+    };
   }
 
   updateScript(id, data = {}) {
-    const t = this.#ensure();
-    const i = t.scripts.findIndex(s => s.id === id);
+    const { scripts } = this.cfg;
+    const i = scripts.findIndex(s => s.id === id);
     if (i < 0) throw httpErr(404, `No existe el guion «${id}»`);
-    const pos = this.position();
-    const siguiente = t.scripts.slice(); siguiente[i] = cleanScript(data, t.scripts[i]);
+    const siguiente = scripts.slice(); siguiente[i] = cleanScript(data, scripts[i]);
     this.#checkSize(siguiente);
+    const pos = this.position();
+    const t = this.#ensure();
     t.scripts[i] = siguiente[i];
     this.revision++;
     this.#save();
@@ -285,7 +379,7 @@ export class Teleprompter extends EventEmitter {
     return this.snapshot();
   }
 
-  stop() { clearTimeout(this.timer); this.timer = null; }
+  stop() { this.cancel(this.timer); this.timer = null; }
 
   snapshot() {
     const c = this.cfg;

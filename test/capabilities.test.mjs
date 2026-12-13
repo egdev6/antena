@@ -292,6 +292,19 @@ test('las herramientas y prompts del catálogo coinciden con el descubrimiento M
   });
 });
 
+test('S1/S9: el catálogo declara las tomas de solo lectura y la orden de grabación sin emisión', async () => {
+  const { capabilities } = await readJson('capabilities.json');
+  const byId = new Map(capabilities.map(capability => [capability.id, capability]));
+  const routes = byId.get('api.teleprompter_takes')?.limits;
+  assert.deepEqual(routes?.routes, ['GET /api/teleprompter/takes', 'GET /api/teleprompter/takes/:id']);
+  assert.equal(routes.readOnly, true);
+  assert.deepEqual(byId.get('api.program_video_recording')?.limits?.routes, ['POST /api/program/video-recording']);
+  for (const id of ['listar_tomas_teleprompter', 'ver_toma_teleprompter'])
+    assert.equal(byId.get('mcp_tool.' + id)?.limits?.readOnly, true);
+  for (const id of ['crear_guion', 'editar_guion'])
+    assert.deepEqual(byId.get('mcp_tool.' + id)?.limits?.enums?.formato, ['video-grabado/1']);
+});
+
 test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }, async t => {
   const { capabilities } = await readJson('capabilities.json');
   const routes = new Set(capabilities.flatMap(cap => cap.limits?.routes ?? []));
@@ -330,6 +343,7 @@ test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }
     '/api/metrics/v1/sessions/:id': 'No existe ese directo',
     '/api/interviews/:id': `No existe la entrevista «${missingId}»`,
     '/api/teleprompter/scripts/:id': `No existe el guion «${missingId}»`,
+    '/api/teleprompter/takes/:id': 'No existe esa toma de teleprompter',
     '/sd/custom/:id': `No existe el atajo «${missingId}»`,
   };
   for (const route of routes) {
@@ -337,6 +351,7 @@ test('las rutas publicadas responden en un servidor aislado', { timeout: 20000 }
     assert.ok(parsed, route);
     const [, method, pattern] = parsed;
     const id = pattern === cursorPath ? 'cursor-2000-01-01_00-00-00.jsonl' :
+      pattern === '/api/teleprompter/takes/:id' ? '00000000-0000-4000-8000-000000000001' :
       /^\/(?:api\/custom-overlays|custom)\//.test(pattern) ? overlayId :
       pattern.startsWith('/api/themes/') ? themeId : undefined;
     const pathname = pattern.replace(/:[a-zA-Z]+/g, param => param === ':type' ? 'follow' : (id ?? missingId));

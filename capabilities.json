@@ -661,6 +661,31 @@
       "since": "0.24.0"
     },
     {
+      "id": "api.program_video_recording",
+      "kind": "api",
+      "purpose": "Solicita iniciar o detener una grabación de vídeo del dock sin emitir. Solo el inicio confirmado abre una toma del teleprompter.",
+      "props": [
+        "action"
+      ],
+      "limits": {
+        "routes": [
+          "POST /api/program/video-recording"
+        ],
+        "actions": [
+          "start",
+          "stop"
+        ],
+        "programs": [
+          "meld",
+          "obs"
+        ],
+        "requiresConnectedProgram": true,
+        "requiresConfirmedNotStreaming": true,
+        "confirmationTimeoutSec": 20
+      },
+      "since": "0.26.0"
+    },
+    {
       "id": "api.prompter",
       "kind": "api",
       "purpose": "Consulta o cambia la pestaña del prompter de presentación.",
@@ -842,7 +867,7 @@
     {
       "id": "api.teleprompter",
       "kind": "api",
-      "purpose": "Administra guiones por bloques y controla la reproducción sincronizada del teleprompter privado.",
+      "purpose": "Administra y lee guiones por bloques, con metadatos de vídeo grabado opcionales, y controla la reproducción sincronizada del teleprompter privado.",
       "limits": {
         "routes": [
           "GET /api/teleprompter",
@@ -857,12 +882,28 @@
         "maxScripts": 50,
         "maxBlocksPerScript": 500,
         "maxScriptsBytes": 1000000,
+        "recordedScriptFormat": "video-grabado/1",
         "wpm": {
           "min": 60,
           "max": 300
         }
       },
       "since": "0.9.0"
+    },
+    {
+      "id": "api.teleprompter_takes",
+      "kind": "api",
+      "purpose": "Lista las tomas de vídeo del teleprompter y lee las marcas de entrada en cada bloque, con repeticiones y tiempos.",
+      "limits": {
+        "routes": [
+          "GET /api/teleprompter/takes",
+          "GET /api/teleprompter/takes/:id"
+        ],
+        "readOnly": true,
+        "maxTakes": 32,
+        "maxTakeBytes": 131072
+      },
+      "since": "0.26.0"
     },
     {
       "id": "api.theme",
@@ -1668,15 +1709,21 @@
     {
       "id": "mcp_tool.crear_guion",
       "kind": "mcp_tool",
-      "purpose": "Crea un guion de teleprompter y lo deja activo.",
+      "purpose": "Crea y activa un guion de teleprompter, con el formato y los metadatos de vídeo grabado opcionales.",
       "props": [
         "bloques",
+        "formato",
         "titulo"
       ],
       "limits": {
         "required": [
           "titulo"
-        ]
+        ],
+        "enums": {
+          "formato": [
+            "video-grabado/1"
+          ]
+        }
       },
       "since": "0.9.0"
     },
@@ -2069,16 +2116,22 @@
     {
       "id": "mcp_tool.editar_guion",
       "kind": "mcp_tool",
-      "purpose": "Sustituye el título y/o los bloques de un guion (los bloques se envían completos).",
+      "purpose": "Sustituye el título y/o los bloques completos de un guion; admite los ids y metadatos de cada bloque de vídeo grabado y conserva el formato si se omite.",
       "props": [
         "bloques",
+        "formato",
         "id",
         "titulo"
       ],
       "limits": {
         "required": [
           "id"
-        ]
+        ],
+        "enums": {
+          "formato": [
+            "video-grabado/1"
+          ]
+        }
       },
       "since": "0.9.0"
     },
@@ -2867,6 +2920,17 @@
         "readOnly": true
       },
       "since": "0.20.0"
+    },
+    {
+      "id": "mcp_tool.listar_tomas_teleprompter",
+      "kind": "mcp_tool",
+      "purpose": "Lista las tomas de vídeo del teleprompter, de la más reciente a la más antigua, sin incluir las marcas.",
+      "props": [],
+      "limits": {
+        "readOnly": true,
+        "maxItems": 32
+      },
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.marcar_agradecido",
@@ -4085,7 +4149,7 @@
     {
       "id": "mcp_tool.ver_guion",
       "kind": "mcp_tool",
-      "purpose": "Lee un guion guardado con sus bloques, sin activarlo.",
+      "purpose": "Lee un guion guardado con sus bloques y sus metadatos de vídeo grabado, cuando los hay, sin activarlo.",
       "props": [
         "id"
       ],
@@ -4123,6 +4187,21 @@
         "readOnly": true
       },
       "since": "0.9.0"
+    },
+    {
+      "id": "mcp_tool.ver_toma_teleprompter",
+      "kind": "mcp_tool",
+      "purpose": "Lee una toma de vídeo del teleprompter con las marcas de bloque, repeticiones y tiempos en orden de grabación.",
+      "props": [
+        "id"
+      ],
+      "limits": {
+        "required": [
+          "id"
+        ],
+        "readOnly": true
+      },
+      "since": "0.26.0"
     },
     {
       "id": "mcp_tool.ver_widgets",

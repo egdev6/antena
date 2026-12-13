@@ -112,6 +112,29 @@ test('PRESERVE S-133: las rutas de emisión conservan la grabación bajo confirm
   assert.deepEqual(await f.sessions(), archives);
 });
 
+test('PRESERVE S9: grabación automática y manual en directo no abren tomas y conservan sus comandos', async t => {
+  const f = await setup(t, { initial: enabled }); await f.connect();
+  const takes = '/api/teleprompter/takes';
+  const empty = { status: 200, body: { takes: [] } };
+  const timeline = await f.api('GET', '/api/timeline/v1');
+  await startOwned(f);
+  assert.deepEqual(await f.api('GET', takes), empty);
+  assert.deepEqual(await f.stream('stop'), { status: 200, body: { requested: 'stop', streaming: true } });
+  await f.report({ streaming: false }); await f.expectCalls([START, RECORD, STOP, END_RECORD]);
+  await f.report({ recording: false });
+  assert.deepEqual(await f.api('GET', takes), empty);
+
+  await f.report({ streaming: true });
+  assert.deepEqual(await f.api('POST', '/api/meld/command', { command: RECORD }), { status: 200, body: { ok: true } });
+  await f.report({ recording: true });
+  assert.deepEqual(await f.api('GET', takes), empty);
+  assert.deepEqual(await f.api('POST', '/api/meld/command', { command: END_RECORD }), { status: 200, body: { ok: true } });
+  await f.report({ recording: false });
+  await f.expectCalls([START, RECORD, STOP, END_RECORD, RECORD, END_RECORD]);
+  assert.deepEqual(await f.api('GET', '/api/timeline/v1'), timeline);
+  assert.deepEqual(await f.api('GET', takes), empty);
+});
+
 test('setting: legacy/default false, validated writes, persistence and rejected inputs do not change public state', async t => {
   const f = await setup(t, { initial: { meld: { autoSession: false } } });
   await f.connect();

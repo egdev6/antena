@@ -62,6 +62,8 @@ import { registerInterviewRoutes } from './routes/interviews.mjs';
 import { Interviews } from './interviews.mjs';
 import { registerCustomOverlayRoutes } from './routes/custom-overlays.mjs';
 import { Teleprompter } from './teleprompter.mjs';
+import { TeleprompterTakes } from './teleprompter-takes.mjs';
+import { createVideoRecording } from './meld-recording.mjs';
 import { CustomOverlays, CUSTOM_OVERLAY_ID, FRAME_CSP, shellHtml, frameHtml, publicOverlay } from './custom-overlays.mjs';
 import { httpError, id8, safePath, cleanName, freeName } from './http-util.mjs';
 import { Interactive } from './interactive.mjs';
@@ -158,7 +160,7 @@ function sdRequestAllowed(req) {
 export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA || path.join(ROOT, 'media'), log = console.log, heldRecoveryWindows, heldRecoveryIO, appDist, recordingTimers,
   push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN, mode: process.env.ANTENA_PUSH_MODE },
   pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
-  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion } = {}) {
+  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion, teleprompterClock } = {}) {
   // Version announced to overlay pages (#355): a page that reconnects to another version reloads once.
   const buildVersion = appVersion ?? JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
   let notifyPushStatus = () => {}, requestPushReconciliation = () => {}, notifyPushCheckpoint = () => {}, notifyDiscordStatus = () => {}, notifyScheduleStatus = () => {};
@@ -319,7 +321,10 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     bus.send('viewers', publicViewers(snap), ['widget']);
   });
   // teleprompter: guion y avance compartidos por panel y su ventana dedicada (kind propio SSE)
-  const teleprompter = new Teleprompter({ store, log });
+  const teleprompter = new Teleprompter({ store, log, ...teleprompterClock });
+  const teleprompterTakes = new TeleprompterTakes({ dir: store.dir, teleprompter, log, ...teleprompterClock });
+  await teleprompterTakes.load();
+  const videoRecording = createVideoRecording({ program, takes: teleprompterTakes, timers: recordingTimers, onChange: () => pushStatus() });
   // entrevistas (#276): paquetes validados y la activa; sin estado vivo, solo configuración
   // el widget `interview` recibe solo el ítem activo y aprobado, sin notas privadas (activeItem()).
   // `interviewControl` is the presenter view WITH private notes: panel clients only (#278).
@@ -347,8 +352,12 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   if (!store.config.access.key) await store.patchConfig({ access: { key: randomBytes(9).toString('base64url') } });
 
   // ---------- estado ----------
+  const meldStatus = () => {
+    const video = videoRecording.status();
+    return video ? { ...program.status, videoRecording: video } : program.status;
+  };
   const status = () => ({
-    twitch: twitch.status, youtube: youtube.status, chat: chat.status, meld: program.status,
+    twitch: twitch.status, youtube: youtube.status, chat: chat.status, meld: meldStatus(),
     program: { kind: selectedProgram, capabilities: [...program.capabilities].sort() },
     overlays: bus.overlayCount(), pause: engine.pauseState(),
     persistence: store.persistenceState(),
@@ -367,7 +376,8 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   notifyDiscordStatus = pushStatus;
   notifyScheduleStatus = pushStatus;
   notifyCursorLoggerStatus = pushStatus;
-  for (const src of [twitch, youtube, chat, program]) src.on('status', pushStatus);
+  for (const src of [twitch, youtube, chat]) src.on('status', pushStatus);
+  program.on('status', st => { videoRecording.observe(st); pushStatus(); });
 
   // eventos de plataforma → motor
   // #132: el total del canal se complementa con el evento real de la plataforma, aunque su
@@ -1044,6 +1054,23 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
       if (migrated.program) { value = migrated.meld; programPatch = migrated.program; }
     }
     const target = configAliasPath(p);
+    if (keys[0] === 'teleprompter' && keys[1] === 'scripts' && keys.length > 2) {
+      const current = store.config.teleprompter?.scripts;
+      if (keys[3] === 'formato' || value?.formato !== undefined ||
+          (Array.isArray(current) && current.some(script => script?.formato !== undefined))) {
+        // Un id, una transición o una clave pueden ser válidos aislados pero no en
+        // su bloque. Reutiliza el setter (índices, borrados y saneo) sin escribir.
+        const before = structuredClone(current);
+        const draft = new Store(store.dir);
+        draft.config = { teleprompter: { scripts: structuredClone(before) } };
+        draft.write = async () => {};
+        await draft.setPath(target, value);
+        const [scriptError] = validatePath('teleprompter.scripts', draft.config.teleprompter.scripts);
+        if (scriptError) throw httpError(400, scriptError.message);
+        if (!isDeepStrictEqual(store.config.teleprompter?.scripts, before))
+          throw httpError(409, 'Los guiones cambiaron mientras los editabas; vuelve a intentarlo');
+      }
+    }
     await store.setPath(target, value, { programPatch });
     if (hasPassword || (clearObs && store.secrets.obs !== undefined)) await setObsPassword(password);
     const onlyRecording = keys.length === 2 && keys[0] === 'meld' && keys[1] === 'recordOnStart';
@@ -1081,7 +1108,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   registerChatRoutes({ route, store, engine, twitch, youtube, chat, id8, chatPreview });
   registerInteractiveRoutes({ route, store, interactive, isProjection });
   registerViewersRoutes({ route, store, viewers });
-  registerTeleprompterRoutes({ route, teleprompter });
+  registerTeleprompterRoutes({ route, teleprompter, teleprompterTakes });
   registerInterviewRoutes({ route, interviews });
   const cursorLogs = registerCursorLogRoutes({
     route, directory: cursorLogDirectory ?? (() => cursorLogger.outputDirectory(liveStore.config.program.cursorLogger)),
@@ -1121,7 +1148,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   registerMetricsRoutes({ route, session });
 
   // Meld
-  registerMeldRoutes({ route, store, meld: program, scheduleLayerHide, recordingTimers });
+  registerMeldRoutes({ route, store, meld: program, scheduleLayerHide, recordingTimers, videoRecording });
   route('POST', '/api/actions/run', async ({ actions = [], vars = {} }) => { checkActions(actions); await engine.runActions(actions, vars); return { ok: true }; });
 
   // conexiones
@@ -1482,10 +1509,11 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
           const run = () => themeImport ? themeTransfer.importZip(req, applying, url.searchParams.get('name')) : configTransfer.importZip(req, applying);
           return json(res, 200, await (applying ? withMediaLock(run) : run()));
         }
-        // Count draft bytes without replacing a UTF-8 character split across body chunks.
-        // Leave the legacy body readers, including interview import, untouched.
-        if (req.method === 'POST' && url.pathname === '/api/interviews/validate') req.setEncoding('utf8');
-        const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req, url.pathname === '/api/meld/stream' || url.pathname === '/api/program/stream', transfer ? 8e6 : 2e6) : {};
+        // Preserve UTF-8 characters split across chunks in drafts and versioned scripts.
+        if ((req.method === 'POST' && ['/api/interviews/validate', '/api/teleprompter/scripts'].includes(url.pathname)) ||
+            (req.method === 'PUT' && url.pathname.startsWith('/api/teleprompter/scripts/'))) req.setEncoding('utf8');
+        const retainRaw = ['/api/meld/stream', '/api/program/stream', '/api/program/video-recording'].includes(url.pathname);
+        const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req, retainRaw, transfer ? 8e6 : 2e6) : {};
         // Check after the complete request body and immediately before dispatch, before any route mutates state.
         const editedTheme = req.headers['x-antena-theme'];
         if (editedTheme !== undefined && isThemedWrite(req.method, url.pathname, body) && editedTheme !== store.config.themes.activeId)
@@ -1618,7 +1646,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   const isHttpClosing = () => closing;
   const closeHttp = () => {
     if (httpClosePromise) return httpClosePromise;
-    let idle, pushClose, discordClose, cursorClose;
+    let idle, pushClose, discordClose, cursorClose, videoClose;
     try {
       clearTimeout(discordStartTimer);
       discordClose = discord.close();
@@ -1626,9 +1654,10 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
       closeAckWindow();          // terminal: la ventana no revive
       stopAdmission();
       cursorClose = cursorLogger.close();
+      videoClose = videoRecording.close(); // sin inventar un fin de grabación; guarda las marcas aceptadas
       idle = whenIdle();         // idle fresca: incluye handlers ACK admitidos en la ventana
     } catch (err) { httpClosePromise = Promise.reject(err); return httpClosePromise; }
-    httpClosePromise = Promise.all([idle, pushClose, discordClose, cursorClose]).then(() => new Promise((resolve, reject) => {
+    httpClosePromise = Promise.all([idle, pushClose, discordClose, cursorClose, videoClose]).then(() => new Promise((resolve, reject) => {
       try {
         for (const { timer } of ssePings) clearInterval(timer);
         ssePings.clear();

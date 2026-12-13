@@ -9,7 +9,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ROOT, DEFAULT_CONFIG, deepMerge } from '../store.mjs';
 import { migrateConfig } from '../config-migrations.mjs';
-import { PROTO_KEYS, validatePatch, validateImportedChatVariants } from '../config-schema.mjs';
+import { PROTO_KEYS, validatePatch, validatePath, validateImportedChatVariants } from '../config-schema.mjs';
 import { httpError, credential, credentialParam, cleanUrl } from '../http-util.mjs';
 import { checkZipName, openZip, writeZip, MAX_ZIP_TOTAL, MAX_ZIP_ENTRIES, MAX_SESSION } from '../zip-archive.mjs';
 import { extractLook } from '../theme-looks.mjs';
@@ -189,6 +189,13 @@ export function registerConfigTransferRoutes({ route, store, customOverlays, aft
       !!store.secrets.scheduleCalendar?.token && !store.dirty.secrets && store.pending.secrets === 0);
     if (scheduleError) throw httpError(400, scheduleError);
     next.port = before.port; preserveLocal(before, next);
+    // El filtro portable sigue siendo opaco para el guion. Los campos locales
+    // restaurados también pueden afectar al guion resultante (p. ej. a sus paneles).
+    const scripts = next.teleprompter?.scripts;
+    if (Array.isArray(scripts) && scripts.some(script => script?.formato !== undefined)) {
+      const [scriptError] = validatePath('teleprompter.scripts', scripts);
+      if (scriptError) throw httpError(400, scriptError.message);
+    }
     const chat = deepMerge(structuredClone(DEFAULT_CONFIG.widgets.chat), before.widgets?.chat || {});
     const [variantError] = validateImportedChatVariants(before.widgets?.chatVariants, next.widgets?.chatVariants, chat);
     if (variantError) throw httpError(400, variantError.message);

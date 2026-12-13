@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Teleprompter, tokenize, compile, DEFAULT_TELEPROMPTER } from '../src/teleprompter.mjs';
+import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
 
 function setup(tp = {}) {
   let t = 5_000_000;
@@ -150,6 +151,53 @@ test('createScript por encima del tope: 400 y la configuración queda intacta (s
   assert.throws(() => T.createScript({ title: 'Enorme', blocks: Array.from({ length: 60 }, (_, i) => ({ title: `B${i}`, text: GRANDE })) }), err => err.status === 400);
   assert.deepEqual(store.config.teleprompter.scripts, antes, 'los guiones vivos no cambian');
   assert.deepEqual(saves, [], 'no se guarda nada');
+});
+
+test('S3/S6: edición parcial y lectura conservan los metadatos exactos y los ids límite', () => {
+  const { T } = setup();
+  const draft = recordedScript();
+  // Los ids de 1 y 40 caracteres son válidos; editar no vuelve a generarlos.
+  draft.blocks[2].id = '1' + '-'.repeat(39);
+  const seed = structuredClone(draft.blocks[1].paneles[0]);
+  draft.blocks[1].paneles = ['flujo', 'tabla', 'checklist', 'codigo', 'cifra', 'antes-despues', 'linea-tiempo', 'callout']
+    .map(name => ({ ...seed, plantilla: 'largo/' + name }));
+  draft.blocks[0].transicion = 'fuerte';
+  T.createScript(draft);
+  const id = T.snapshot().activeId;
+  assert.deepEqual(T.getScript(id), { id, ...draft });
+  T.updateScript(id, { title: 'Título editado' });
+  assert.deepEqual(T.getScript(id), { id, ...draft, title: 'Título editado' });
+  const blocks = [draft.blocks[0], draft.blocks[2], draft.blocks[1]];
+  T.updateScript(id, { blocks });
+  assert.deepEqual(T.getScript(id), { id, title: 'Título editado', formato: FORMATO, blocks });
+});
+
+test('S6: el esquema reconoce los campos de guion y trata contenido como un objeto opaco', async t => {
+  const { validatePatch, warnUnknownKeys } = await import('../src/config-schema.mjs');
+  const draft = recordedScript();
+  assert.deepEqual(validatePatch({ teleprompter: { scripts: [draft] } }), []);
+  const warn = t.mock.method(console, 'warn', () => {});
+  warnUnknownKeys({ formato: FORMATO }, 'teleprompter.scripts.0');
+  warnUnknownKeys(draft.blocks[0], 'teleprompter.scripts.0.blocks.0');
+  warnUnknownKeys(draft.blocks[1], 'teleprompter.scripts.0.blocks.1');
+  warnUnknownKeys(draft.blocks[1].paneles[0], 'teleprompter.scripts.0.blocks.1.paneles.0');
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), []);
+});
+
+test('S6: el tope de 1 MB incluye el contenido opaco en UTF-8 y no altera el guion existente', () => {
+  const { T } = setup({ scripts: [], activeId: null });
+  const draft = recordedScript();
+  T.createScript(draft);
+  const id = T.snapshot().activeId;
+  const before = T.getScript(id);
+  const contenido = { data: '界'.repeat(334_000) };
+  draft.blocks[1].paneles[0].contenido = contenido;
+  assert.ok(JSON.stringify(draft).length < 1_000_000);
+  assert.throws(() => T.updateScript(id, draft), {
+    status: 400, message: 'Los guiones ocupan demasiado: el tope total es 1000000 bytes',
+  });
+  assert.deepEqual(T.getScript(id), before);
+  assert.deepEqual(T.snapshot().scripts, [{ id, title: draft.title }]);
 });
 
 test('tope de bloques por guion: hasta TELEPROMPTER_MAX_BLOCKS se guardan todos; por encima, 400 sin recortar ni guardar', async () => {

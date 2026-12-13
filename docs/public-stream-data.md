@@ -10,6 +10,8 @@ Use these interfaces for editing and production integrations instead of reading 
 | Saved interview package | `GET /api/interviews/:id` | `ver_entrevista` `{ id }` |
 | Validate an interview draft | `POST /api/interviews/validate` | `validar_paquete_entrevista` `{ paquete }` |
 | Saved teleprompter script | `GET /api/teleprompter/scripts/:id` | `ver_guion` `{ id }` |
+| Teleprompter video takes | `GET /api/teleprompter/takes` | `listar_tomas_teleprompter` `{}` |
+| Teleprompter take by ID | `GET /api/teleprompter/takes/:id` | `ver_toma_teleprompter` `{ id }` |
 
 ## Timeline v1
 
@@ -41,3 +43,33 @@ To check a draft, send the package itself as JSON to `POST /api/interviews/valid
 ## Teleprompter scripts
 
 Find script IDs in `scripts` from `GET /api/teleprompter` / `estado_teleprompter`. `GET /api/teleprompter/scripts/:id` and `ver_guion` return `{ "script": { "id": "…", "title": "…", "blocks": [{ "id": "…", "title": "…", "text": "…" }] } }`. `blocks` are in saved order, with the original text and bracketed presenter notes, whether or not the script is selected. An unknown ID returns 404. Reading a script does not change the active script or its playback position.
+
+### Recorded-video script format
+
+Pass the optional root field `"formato": "video-grabado/1"` to `crear_guion` / `editar_guion` (which take `titulo` and `bloques`) or in the JSON body of `POST /api/teleprompter/scripts` / `PUT /api/teleprompter/scripts/:id` (which take `title` and `blocks`). On edit, omitting `formato` preserves the saved format; if replacing the block list, send the complete blocks. Without the format, legacy scripts retain their shape.
+
+With this format, script reads include `formato` and the saved block fields, in addition to `title` and `text`:
+
+- `id`: stable, unique within the script; must match `^[a-z0-9][a-z0-9-]{0,39}$`. Pass the ID from the source script; Antena doesn't generate or change it.
+- `tipo`: `presentacion` or `explicacion`.
+- `diapositiva`: an opaque Pizarra slide ID (nonempty string); required for `presentacion`, not allowed for `explicacion`.
+- `paneles`: optional array (including `[]`), only for `explicacion`. Each entry has `plantilla`, `clave` (a literal word or phrase in the block's `text`), and `contenido` (an opaque JSON object for Montaje, not interpreted by Antena). The template IDs are `largo/flujo`, `largo/tabla`, `largo/checklist`, `largo/codigo`, `largo/cifra`, `largo/antes-despues`, `largo/linea-tiempo`, and `largo/callout`.
+- `transicion`: `suave`, `fuerte` or `marca` (entry transition intent). Only the first block may omit it.
+
+Invalid scripts return 400 without replacing a saved script, changing the active script, or moving playback. Configuration writes and portable import preview/apply also validate complete video scripts before saving. The limits remain 50 scripts, 500 blocks per script and 1,000,000 for the combined JSON of all saved scripts (UTF-8 bytes when a video-format script is present, legacy character count otherwise). Script POST and PUT decode UTF-8 across HTTP body chunks, including a multibyte character split between chunks.
+
+Use the saved-script endpoint to get the block metadata; the playback snapshot only adds the root format and doesn't send the opaque panel data over SSE. Portable configuration backups (JSON and ZIP) omit keys matching the credential-name filter, even inside opaque `contenido` (for example `lexerTokens`). For a lossless script round-trip, use the script API or its MCP tools, not a configuration backup.
+
+## Teleprompter video takes
+
+In the dock, **Grabar vídeo** opens a confirmation dialog and requests a recording without going live. A take is published and saved only when the start command succeeds and Meld or OBS confirms the recording start while not streaming. An early confirmation still provides the take's start time; a rejected command leaves no take. A manual recording or one started by **Grabar al iniciar directo** never opens a take. Use **Detener grabación** to request a stop; the take closes only when the program confirms it.
+
+The dock uses `POST /api/program/video-recording` with `{ "action": "start" }` or `{ "action": "stop" }`. It uses the same HTTP access and origin checks as the stream commands. The response `{ requested, recording }` reports the requested action and the recording state *before* the request, not confirmation. The start must be confirmed within 20 seconds. The route returns 409 when the program is disconnected, its state is unknown, streaming is active or starting, or the requested recording operation isn't available. It won't stop a recording started elsewhere.
+
+`GET /api/teleprompter/takes` returns `{ takes: [...] }`, newest first. Each header contains `id`, `scriptId` and `scriptTitle` at recording start (null and empty string if no script), `formato` (null for legacy scripts), `startedAt` and `endedAt` (UTC Unix milliseconds). An open or interrupted take has `endedAt: null`. Use a listed ID with `GET /api/teleprompter/takes/:id` to get `{ take: { ...header, marks: [...] } }`. A malformed ID returns 400, an unknown ID returns 404.
+
+Each mark has `{ scriptId, scriptTitle, blockId, index, title, repeat, utc_ms, elapsed_ms }`. `scriptId` and `scriptTitle` identify the script at that entry, even if it differs from the take header's starting script. Resolve a block by its script ID and block ID. The first mark is the current block at recording start, if there is one. Subsequent marks include navigation (including an explicitly selected block containing only a note) and automatic crossings, in recording order. `index` is zero-based; `repeat` means the same script and block ID have already been entered in this take. `utc_ms` is a UTC Unix timestamp and `elapsed_ms` is milliseconds from the confirmed recording start.
+
+An open take continues marking while recording remains confirmed, even if a stream starts later. Unknown recording intervals aren't reconstructed; a connection loss interrupts the take. The live timeline is unchanged.
+
+Takes are kept locally in `teleprompter-takes.json` under Antena's data directory. Antena retains the newest 32 takes, dropping the oldest first. Each take fits in 128 KiB of compact UTF-8 JSON. If the next mark would exceed the limit, the take keeps the ordered prefix, sets `truncated: true`, and still records the confirmed stop time. A normal shutdown saves accepted marks without inventing a stop time. Share takes only with trusted tools or people.

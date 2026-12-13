@@ -1,5 +1,7 @@
 // La API pública de Meld solo informa booleanos, no la identidad de una grabación.
 // Se conserva propiedad únicamente durante la conexión y operación observadas.
+import { httpError } from './http-util.mjs';
+
 const CONFIRM_MS = 20000;
 const STREAM_START_CONFIRM_MS = 120000;
 const STREAM_START_TIMEOUT = 'El directo no se confirmó a tiempo: no se inició la grabación. Comprueba la grabación.';
@@ -11,7 +13,7 @@ const STOP_TIMEOUT = 'El programa de emisión no confirmó el fin de la grabaci�
 const UNKNOWN = 'El programa de emisión no informa si está grabando. Comprueba la grabación en el programa de emisión.';
 const STOP_UNCERTAIN = 'No se pudo comprobar si detener la grabación. Comprueba la grabación en el programa de emisión.';
 
-export function createMeldRecording({ meld, enabled, timers = { setTimeout, clearTimeout } }) {
+export function createMeldRecording({ meld, enabled, timers = { setTimeout, clearTimeout }, observeControl = () => {} }) {
   let operation = null, sendingOwn = false;
   const now = () => (timers.now ? timers.now() : Date.now());
   const sendOwn = command => {
@@ -98,7 +100,10 @@ export function createMeldRecording({ meld, enabled, timers = { setTimeout, clea
   meld.on?.('status', onStatus);
   // También pasan por aquí comandos genéricos, atajos y acciones del motor. Se revoca
   // antes del RPC: esperar al cambio booleano dejaría una carrera con el fin del directo.
-  meld.on?.('controlCommand', () => { if (!sendingOwn) discard(); });
+  meld.on?.('controlCommand', () => {
+    if (!sendingOwn) discard();
+    observeControl();
+  });
   return {
     streamCommand: sendOwn,
     // Solo se llama después de validar y reservar la guarda compartida de /stream,
@@ -126,6 +131,111 @@ export function createMeldRecording({ meld, enabled, timers = { setTimeout, clea
       if (action === 'start' && (op.phase === 'stream-start' || op.phase === 'starting'))
         discard(op.phase === 'starting' ? START_FAILED : null);
       else if (action === 'stop' && op.phase === 'stream-stop') discard(STOP_UNCERTAIN);
+    },
+  };
+}
+
+// La orden de grabación sin emisión tiene su propia intención. No reutiliza ni
+// adquiere propiedad sobre las grabaciones de «Grabar al iniciar directo».
+export function createVideoRecording({ program, takes, onChange, timers = { setTimeout, clearTimeout } }) {
+  let pending = null, owner = null, sending = false, closed = false, notice = null;
+  const target = () => program.raw ?? program;
+  const now = () => timers.now?.() ?? performance.now();
+  const knownRecording = st => st.recordingKnown === true && typeof st.recording === 'boolean';
+  const knownIdle = st => st.streamingKnown === true && st.streaming === false;
+  const clear = (message = null) => {
+    if (pending) timers.clearTimeout(pending.timer);
+    pending = null; notice = message;
+    takes.discard();
+  };
+  const expire = () => clear(pending.action === 'start' ? START_TIMEOUT : STOP_TIMEOUT);
+  const settleStart = request => {
+    if (!request.acknowledged || !request.confirmed) return false;
+    takes.commit();
+    if (!request.ended) owner = request.target;
+    clear();
+    return true;
+  };
+  const observeTake = (st, source) => {
+    if (st.state !== 'conectado' || target() !== source) {
+      takes.end(false);
+      return true;
+    }
+    if (knownRecording(st) && st.recording === false) {
+      takes.end(true);
+      return true;
+    }
+    // La emisión solo veta el inicio. Una toma en curso sigue a la grabación.
+    takes.observe(knownRecording(st) && st.recording === true);
+    return false;
+  };
+  const onStatus = st => {
+    if (closed) return;
+    const request = pending;
+    if (request) {
+      if (now() >= request.deadline) expire();
+      else if (request.confirmed) {
+        if (!request.ended) request.ended = observeTake(st, request.target);
+      } else if (st.state !== 'conectado' || !knownRecording(st) || !knownIdle(st) || target() !== request.target) clear();
+      else if (st.recording === (request.action === 'start')) {
+        if (request.action === 'start') {
+          request.confirmed = true;
+          takes.begin();
+          settleStart(request);
+        } else clear();
+      }
+    }
+    if (owner && observeTake(st, owner)) owner = null;
+  };
+
+  return {
+    observe: onStatus,
+    observeControl() {
+      if (sending || !pending || pending.confirmed) return;
+      clear(); onChange();
+    },
+    status() {
+      const phase = pending ? (pending.action === 'start' ? 'starting' : 'stopping') : owner ? 'recording' : 'idle';
+      return phase === 'idle' && notice === null ? undefined : { phase, notice };
+    },
+    async request(action) {
+      if (closed) throw httpError(409, 'Antena está cerrando.');
+      const st = program.status;
+      if (st.streamingKnown === true && st.streaming === true)
+        throw httpError(409, 'No se puede grabar un vídeo mientras estás en directo.');
+      if (!knownIdle(st) || !knownRecording(st))
+        throw httpError(409, 'El programa de emisión no informa del estado de emisión y grabación.');
+      if (pending) throw httpError(409, 'Ya hay una orden de grabación pendiente de confirmación.');
+      if (action === 'start' && st.recording) throw httpError(409, 'El programa de emisión ya está grabando.');
+      if (action === 'stop' && (!owner || !st.recording)) throw httpError(409, 'No hay una grabación de vídeo del dock que detener.');
+      const request = { action, target: target(), deadline: now() + CONFIRM_MS };
+      request.timer = timers.setTimeout(() => { if (pending === request) { expire(); onChange(); } }, CONFIRM_MS);
+      request.timer.unref?.();
+      // Reservar antes del RPC (su aviso de estado puede llegar antes que la respuesta).
+      pending = request; notice = null;
+      onChange();
+      try {
+        let rpc;
+        sending = true;
+        try { rpc = program.command(action === 'start' ? 'meld.startRecordingAction' : 'meld.stopRecordingAction'); }
+        finally { sending = false; }
+        await rpc;
+      } catch (error) {
+        if (pending === request) { clear(); onChange(); }
+        throw error;
+      }
+      if (action === 'start' && pending === request) {
+        if (now() >= request.deadline) { expire(); onChange(); }
+        else {
+          request.acknowledged = true;
+          if (settleStart(request)) onChange();
+        }
+      }
+      return { requested: action, recording: st.recording };
+    },
+    close() {
+      closed = true; clear(); owner = null;
+      return takes.close();
     },
   };
 }
