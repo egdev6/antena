@@ -12,6 +12,7 @@ import { ConnPill, cx, guard, Icon, mmss, PfIcon, Status as StatusBadge, toast, 
 import { DockQuestions } from './DockQuestions';
 import { DockTierlist } from './DockTierlist';
 import { DockGiveaway } from './DockGiveaway';
+import { VideoRecording } from './VideoRecording';
 import { InterviewPad, useInterview } from '../lib/InterviewControls';
 import { activateTheme, ThemeAvatar, useThemes, type ThemeLook } from '../lib/themes';
 import type { DockConfig, DockModuleId, DockZone, MeldTrack, SavedThemeSummary, TeleprompterState, TimelineItem, ViewerPlatform, ViewerSettings } from '../lib/types';
@@ -430,7 +431,7 @@ function InterviewModule() {
 
 type ModuleContext = { stream: ReturnType<typeof useStreamControl>; meters: Record<string, Meter>; isObs: boolean };
 const MODULES: Record<DockModuleId, (context: ModuleContext) => ReactNode> = {
-  stream: ({ stream }) => <StreamControl control={stream} />,
+  stream: ({ stream }) => <><StreamControl control={stream} /><VideoRecording /></>,
   alerts: () => <AlertsModule />,
   marks: () => <MarksModule />,
   scenes: () => <section className="d-sec" aria-label="Escenas"><h3 className="d-sub">Escenas</h3><Scenes /></section>,

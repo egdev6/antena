@@ -1,0 +1,55 @@
+{
+  "titulo": "Ejemplo de vídeo grabado",
+  "formato": "video-grabado/1",
+  "bloques": [
+    {
+      "title": "S1 · Qué se va a comprobar",
+      "text": "Vamos a seguir un guion desde el borrador hasta el teleprompter.",
+      "id": "entrada",
+      "tipo": "presentacion",
+      "diapositiva": "demo-validacion/portada"
+    },
+    {
+      "title": "S2 · Por qué validarlo",
+      "text": "Si falta un dato de montaje, mejor enterarse antes de grabar.",
+      "id": "motivo",
+      "tipo": "explicacion",
+      "paneles": [],
+      "transicion": "suave"
+    },
+    {
+      "title": "S3 · Los pasos",
+      "text": "Este es el recorrido: primero lee el guion.\n\nDespués comprueba los datos de cada bloque.",
+      "id": "pasos",
+      "tipo": "explicacion",
+      "paneles": [
+        {
+          "plantilla": "largo/flujo",
+          "clave": "el recorrido",
+          "contenido": {
+            "nodos": [
+              {
+                "id": "leer",
+                "titulo": "Leer",
+                "en": "lee el guion"
+              },
+              {
+                "id": "comprobar",
+                "titulo": "Comprobar",
+                "en": "comprueba los datos"
+              }
+            ],
+            "conexiones": [
+              {
+                "de": "leer",
+                "a": "comprobar"
+              }
+            ],
+            "orientacion": "fila"
+          }
+        }
+      ],
+      "transicion": "marca"
+    }
+  ]
+}

@@ -103,6 +103,28 @@ test('record state transitions preserve confirmed booleans; pause still means an
   }
 });
 
+test('S9: la grabación de vídeo en OBS usa StartRecord y StopRecord, nunca StartStream', async t => {
+  const f = await fixture(t, { deferRecordConfirmation: true });
+  const endpoint = '/api/program/video-recording', takes = '/api/teleprompter/takes';
+  const timeline = await f.api('GET', '/api/timeline/v1');
+  assert.deepEqual(await f.api('POST', endpoint, { action: 'start' }), { status: 200, body: { requested: 'start', recording: false } });
+  assert.deepEqual(f.calls(), ['StartRecord']);
+  assert.deepEqual(await f.api('GET', takes), { status: 200, body: { takes: [] } });
+  f.fake.confirmRecord();
+  await until(async () => (await f.status()).recording, 'confirmed video start');
+  const list = await f.api('GET', takes);
+  assert.equal(list.status, 200);
+  assert.equal(list.body.takes.length, 1);
+  assert.equal(list.body.takes[0].endedAt, null);
+  assert.deepEqual(await f.api('POST', endpoint, { action: 'stop' }), { status: 200, body: { requested: 'stop', recording: true } });
+  assert.deepEqual(f.calls(), ['StartRecord', 'StopRecord']);
+  f.fake.confirmRecord();
+  await until(async () => !(await f.status()).recording, 'confirmed video stop');
+  assert.ok((await f.api('GET', takes)).body.takes[0].endedAt >= list.body.takes[0].startedAt);
+  assert.equal((await f.status()).streaming, false);
+  assert.deepEqual(await f.api('GET', '/api/timeline/v1'), timeline);
+});
+
 test('S4: a bare start goes live without auto-recording in OBS', async t => {
   const f = await fixture(t, { deferStreamConfirmation: true });
   assert.deepEqual(await f.api('POST', '/api/program/stream', { action: 'start' }), started);

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTION_KINDS as CUSTOM_OVERLAY_ACTION_KINDS } from './actions.mjs';
 import { MELD_COMMANDS, MELD_STREAM_EVENTS } from './programs/index.mjs';
+import { VIDEO_SCRIPT_FORMAT } from './teleprompter.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // La versión anunciada sale de package.json (única fuente de verdad, sin duplicar el número).
@@ -254,19 +255,27 @@ tool('restaurar_tema', 'Restaura el aspecto de serie (Color de cada plataforma) 
 tool('importar_tema', 'Sustituye el tema entero por uno exportado (JSON del tema); lo que falte vuelve al de serie.', { tema: S.obj('El objeto del tema') }, ({ tema }) => post('/api/theme/import', { theme: tema }), ['tema']);
 // teleprompter (solo lo ves tú: /widget/teleprompter)
 tool('estado_teleprompter', 'Guion activo, bloques, posición, velocidad y ajustes del teleprompter, y la lista de guiones.', {}, () => get('/api/teleprompter'));
-tool('ver_guion', 'Lee un guion guardado con sus bloques (id, title y text), sin activarlo.', { id: S.str('Id del guion') },
+tool('ver_guion', 'Lee un guion guardado con sus bloques, sin activarlo. Incluye los metadatos de cada bloque si el guion es de vídeo grabado.', { id: S.str('Id del guion') },
   ({ id }) => get('/api/teleprompter/scripts/' + enc(id)), ['id']);
 tool('controlar_teleprompter', 'Maneja el teleprompter: play, pause, toggle, reset (al principio), next y prev (bloque), block (ir a un bloque: arg = id o número desde 0), seek (ir a la palabra arg, contando desde 0), faster y slower (±10 palabras/min).',
   { accion: S.enum('Acción', ['play', 'pause', 'toggle', 'reset', 'next', 'prev', 'block', 'seek', 'faster', 'slower']), arg: S.str('Para block: id del bloque o su número. Para seek: palabra a la que ir') },
   ({ accion, arg }) => post('/api/teleprompter/control', { action: accion, arg }), ['accion']);
 tool('configurar_teleprompter', 'Ajustes de lectura: wpm (palabras/min, 60–300), size (tamaño del texto, 14–72), mirror (espejo), line (línea de lectura), pauseAtNotes (pararse antes de cada [nota]), countdownSec (cuenta atrás al empezar, 0–10).',
   { cambios: S.obj('{"wpm":150,"mirror":true}') }, ({ cambios }) => put('/api/teleprompter/settings', cambios), ['cambios']);
-tool('crear_guion', 'Crea un guion de teleprompter y lo deja activo. Cada bloque: { title, text }. En el texto, lo que va entre [corchetes] son notas para ti: salen en amarillo y no se leen; una línea en blanco separa párrafos.',
-  { titulo: S.str('Título del guion'), bloques: S.arr('Lista de bloques [{ "title": "Saludo", "text": "…" }] (máximo 500; si se supera, error)') }, ({ titulo, bloques }) => post('/api/teleprompter/scripts', { title: titulo, blocks: bloques }), ['titulo']);
-tool('editar_guion', 'Sustituye el título y/o los bloques de un guion (los bloques se envían completos).',
-  { id: S.str('Id del guion'), titulo: S.str('Título nuevo'), bloques: S.arr('Lista completa de bloques [{ "title", "text" }] (máximo 500; si se supera, error)') }, ({ id, titulo, bloques }) => put('/api/teleprompter/scripts/' + encodeURIComponent(id), { ...(titulo !== undefined && { title: titulo }), ...(bloques !== undefined && { blocks: bloques }) }), ['id']);
+const guionFormato = S.enum('Opcional. Formato de vídeo grabado: conserva tipo, diapositiva, paneles e intención de transición por bloque.', [VIDEO_SCRIPT_FORMAT]);
+const guionBloques = S.arr('Lista completa de bloques { title, text } (máximo 500). En video-grabado/1 añade id estable y único, tipo (presentacion o explicacion), diapositiva (solo en presentacion, obligatoria), paneles { plantilla, clave, contenido } (solo en explicacion, opcionales) y transicion (suave, fuerte o marca; obligatoria salvo en el primero).');
+tool('crear_guion', 'Crea un guion de teleprompter y lo deja activo. Admite guiones de vídeo grabado. En el texto, lo que va entre [corchetes] son notas para ti: salen en amarillo y no se leen; una línea en blanco separa párrafos.',
+  { titulo: S.str('Título del guion'), bloques: guionBloques, formato: guionFormato },
+  ({ titulo, bloques, formato }) => post('/api/teleprompter/scripts', { title: titulo, blocks: bloques, formato }), ['titulo']);
+tool('editar_guion', 'Sustituye el título y/o los bloques de un guion. Envía los bloques completos con sus ids estables y metadatos si son de vídeo grabado. Si omites formato, se conserva el del guion.',
+  { id: S.str('Id del guion'), titulo: S.str('Título nuevo'), bloques: guionBloques, formato: guionFormato },
+  ({ id, titulo, bloques, formato }) => put('/api/teleprompter/scripts/' + enc(id), { title: titulo, blocks: bloques, formato }), ['id']);
 tool('elegir_guion', 'Deja activo otro guion (vuelve al principio).', { id: S.str('Id del guion') }, ({ id }) => post('/api/teleprompter/select', { id }), ['id']);
 tool('borrar_guion', 'Borra un guion del teleprompter.', { id: S.str('Id del guion') }, ({ id }) => del('/api/teleprompter/scripts/' + encodeURIComponent(id)), ['id']);
+tool('listar_tomas_teleprompter', 'Lista las tomas de vídeo del teleprompter, de la más reciente a la más antigua, sin incluir las marcas.', {},
+  () => get('/api/teleprompter/takes'));
+tool('ver_toma_teleprompter', 'Lee una toma de vídeo del teleprompter con sus marcas de bloque, repeticiones y tiempos, en orden de grabación.',
+  { id: S.str('Id anunciado por listar_tomas_teleprompter') }, ({ id }) => get('/api/teleprompter/takes/' + enc(id)), ['id']);
 
 // entrevistas (#276): paquetes versionados, formato en docs/entrevista-formato.md
 tool('listar_entrevistas', 'Entrevistas guardadas (id, título, invitado, rondas, ítems y cuántos aprobados) y cuál está activa, con su ítem activo si lo hay.', {}, () => get('/api/interviews'));
@@ -523,6 +532,7 @@ const READ_ONLY = new Set([
   'estado', 'ver_config', 'exportar_configuracion', 'listar_alertas', 'ver_alerta', 'historial_alertas',
   'listar_comandos', 'listar_mensajes', 'estado_interactivos', 'listar_preguntas', 'estado_sorteo',
   'estado_espectadores', 'ver_tema', 'listar_temas', 'estado_teleprompter', 'ver_guion', 'listar_archivos', 'leer_chat', 'ver_widgets',
+  'listar_tomas_teleprompter', 'ver_toma_teleprompter',
   'listar_overlays', 'ver_overlay', 'metricas_directo', 'resumen_directo', 'listar_directos',
   'eventos_directo', 'cronologia', 'cronologia_directo', 'listar_registros_cursor', 'leer_registro_cursor',
   'listar_atajos', 'fuentes_meld', 'meld_estado', 'programa_estado',

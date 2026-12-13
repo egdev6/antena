@@ -64,15 +64,19 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
   estado actual, no una confirmación de conexión, o 409 si está seleccionado OBS. Sin Meld,
   Directo no pide la sesión cada 30 s: se actualiza al recibir eventos del servidor, incluido
   el cambio de título en la cronología.
-- **Panel, MCP y Stream Deck:** panel por API REST, MCP con 187 herramientas (consulta `tools/list` y
+- **Panel, MCP y Stream Deck:** panel por API REST, MCP con 189 herramientas (consulta `tools/list` y
   el [catálogo de capacidades](../capabilities.json)) y atajos `/sd/…`.
 - **Edición externa:** [contratos públicos de solo lectura](public-stream-data.md) para la
-  cronología completa de un directo, los registros de cursor y los paquetes de entrevista.
+  cronología completa de un directo, los registros de cursor, los paquetes de entrevista,
+  los guiones y las tomas de vídeo del teleprompter.
 - **Teleprompter:** guiones por bloques que avanzan solos a X palabras/min, con notas entre
   [corchetes] y línea de lectura. Solo lo ves tú (`/widget/teleprompter`, con su propio kind
   de cliente SSE: el texto del guion nunca llega a otros widgets). El servidor es la fuente
   de verdad del avance (ancla + reloj) y comparte el estado con panel, ventana, Stream Deck
-  (`/sd/teleprompter*`) y MCP (8 herramientas). Lista de guiones limitada a 50 y un tope total
+  (`/sd/teleprompter*`) y MCP (10 herramientas, incluidas las dos de lectura de tomas). «Grabar vídeo»
+  en el dock usa Meld u OBS sin emitir; cuando se confirma el inicio, abre una toma con marcas
+  de bloque y repetición. No cambia la grabación automática ni la cronología del directo.
+  Lista de guiones limitada a 50 y un tope total
   de 1.000.000 bytes de JSON, declarado en el esquema de configuración y por debajo del límite
   de cuerpo de 2e6. En la app de escritorio (#144), el botón «Abrir en ventana» y el desplegable
   de pantalla la abren a pantalla completa (comando `open_teleprompter`, quinta ventana con la

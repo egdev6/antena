@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, request as requestHttp } from 'node:http';
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
+import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
+import { call, mcp, toolResult, toolError } from './helpers/public-stream-mcp.mjs';
 
 const TIMELINE = '/api/timeline/v1';
 const CURSOR = '/api/cursor-logs';
@@ -79,26 +79,6 @@ async function fixture(t, { lan = false } = {}) {
 }
 
 const post = body => ({ method: 'POST', body });
-const call = (name, args = {}) => ({ method: 'tools/call', params: { name, arguments: args } });
-const toolResult = value => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] });
-const toolError = message => ({ ...toolResult(`Error: ${message}`), isError: true });
-
-async function mcp(base, messages) {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp.mjs', import.meta.url))], {
-    env: { ...process.env, ANTENA_URL: base, ANTENA_NO_EMBED: '1' }, timeout: 10000,
-  });
-  const closed = once(child, 'close');
-  let stdout = '', stderr = '';
-  child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
-  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  child.stdin.end(messages.map((message, id) => JSON.stringify({ jsonrpc: '2.0', id, ...message })).join('\n') + '\n');
-  assert.deepEqual(await closed, [0, null], stderr);
-  assert.equal(stderr, '');
-  const replies = stdout.trim().split('\n').map(line => JSON.parse(line)).sort((a, b) => a.id - b.id);
-  assert.deepEqual(replies.map(({ jsonrpc, id }) => [jsonrpc, id]), messages.map((_, id) => ['2.0', id]));
-  return replies.map(reply => reply.result ?? { error: reply.error });
-}
-
 test('timeline export returns the full current and archived session in chronological order', async t => {
   const { base, json } = await fixture(t);
   const expected = { session: SESSION, items: [TIMELINE_EVENT, ...MARKERS] };
@@ -216,24 +196,82 @@ test('MCP can read a saved teleprompter script by id without making it active', 
   assert.equal((await json('/api/teleprompter')).activeId, before);
 });
 
+test('S3/S4: MCP crea, edita y lee los guiones de vídeo con los campos intactos, y conserva la llamada antigua', async t => {
+  const { json, base } = await fixture(t);
+  const draft = recordedScript();
+  const [created] = await mcp(base, [call('crear_guion', { titulo: draft.title, bloques: draft.blocks, formato: FORMATO })]);
+  const { activeId: id } = JSON.parse(created.content[0].text);
+  const url = '/api/teleprompter/scripts/' + id;
+  const expected = { id, ...draft };
+  assert.deepEqual(await json(url), { script: expected });
+  const bloques = draft.blocks.map((block, i) => i === 1 ? { ...block, transicion: 'fuerte' } : block);
+  const [edited] = await mcp(base, [call('editar_guion', { id, titulo: 'Sin pérdida', bloques })]);
+  assert.ok(!edited.isError);
+  const updated = { ...expected, title: 'Sin pérdida', blocks: bloques };
+  assert.deepEqual(await json(url), { script: updated });
+  assert.deepEqual(await mcp(base, [call('ver_guion', { id })]), [toolResult({ script: updated })]);
+
+  // El JSON real de Criterio entra en crear_guion sin conversión de nombres o metadatos.
+  const ejemplo = JSON.parse(await readFile(new URL('./fixtures/teleprompter/video-grabado-ejemplo.json', import.meta.url), 'utf8'));
+  const [other] = await mcp(base, [call('crear_guion', ejemplo)]);
+  assert.ok(!other.isError);
+  const convertedId = JSON.parse(other.content[0].text).activeId;
+  const fromCriterio = { script: { id: convertedId, title: ejemplo.titulo, formato: ejemplo.formato,
+    blocks: ejemplo.bloques.map(({ id, title, text, ...meta }) => ({ id, title, text, ...meta })) } };
+  assert.deepEqual(await json('/api/teleprompter/scripts/' + convertedId), fromCriterio);
+  assert.deepEqual(await mcp(base, [call('ver_guion', { id: convertedId })]), [toolResult(fromCriterio)]);
+  const [converted] = await mcp(base, [call('editar_guion', { id: 'ejemplo', ...ejemplo })]);
+  assert.ok(!converted.isError);
+  assert.deepEqual(await json('/api/teleprompter/scripts/ejemplo'), { script: { ...fromCriterio.script, id: 'ejemplo' } });
+
+  const legacy = { title: 'Otro directo', blocks: [{ id: 'A', title: 'Saludo', text: 'hola' }] };
+  const [old] = await mcp(base, [call('crear_guion', { titulo: legacy.title, bloques: legacy.blocks })]);
+  const oldId = JSON.parse(old.content[0].text).activeId;
+  const [renamed] = await mcp(base, [call('editar_guion', { id: oldId, titulo: 'Renombrado' })]);
+  assert.ok(!renamed.isError);
+  assert.deepEqual(await mcp(base, [call('ver_guion', { id: oldId })]),
+    [toolResult({ script: { id: oldId, ...legacy, title: 'Renombrado' } })]);
+});
+
+test('S1: editar_guion permite editar solo el título, solo los bloques o los dos', async () => {
+  const { capabilities } = JSON.parse(await readFile(new URL('../capabilities.json', import.meta.url), 'utf8'));
+  const edit = capabilities.find(cap => cap.id === 'mcp_tool.editar_guion');
+  assert.match(edit.purpose, /el título y\/o los bloques/);
+});
+
 test('public reads and validation stay behind HTTP admission', async t => {
   const { cursor, json, request } = await fixture(t, { lan: true });
   await mkdir(cursor);
   await writeFile(path.join(cursor, LOG_ID), CURSOR_TEXT);
   const denied = { error: 'Acceso desde la red: abre el enlace con la clave que aparece en el panel (General › Acceso desde el móvil).' };
-  for (const [pathname, options] of [[TIMELINE], [CURSOR], [`${CURSOR}/${LOG_ID}`], [VALIDATE, post(PACK)]]) {
+  const takes = '/api/teleprompter/takes';
+  for (const [pathname, options] of [[TIMELINE], [CURSOR], [`${CURSOR}/${LOG_ID}`], [VALIDATE, post(PACK)], [takes]]) {
     assert.deepEqual(await json(pathname, 401, options), denied);
     const allowed = await request(pathname, { ...options, headers: { 'x-egdev-key': LAN_KEY } });
     assert.equal(allowed.status, 200, pathname);
     await allowed.arrayBuffer();
   }
+  const headers = { 'x-egdev-key': LAN_KEY };
+  const full = takes + '/00000000-0000-4000-8000-000000000001';
+  assert.deepEqual(await json(takes, 200, { headers }), { takes: [] });
+  assert.deepEqual(await json(full, 401), denied);
+  assert.deepEqual(await json(full, 404, { headers }), { error: 'No existe esa toma de teleprompter' });
+
+  const video = '/api/program/video-recording', action = post({ action: 'start' });
+  assert.deepEqual(await json(video, 401, action), denied);
+  assert.deepEqual(await json(video, 403, { ...action, headers: { ...headers, origin: 'https://other.invalid' } }),
+    { error: 'Origen no permitido para acciones que cambian el directo.' });
+  assert.deepEqual(await json(video, 409, { ...action, headers }),
+    { error: 'El programa de emisión no está conectado. Conéctalo en Conexiones.' });
+  assert.deepEqual(await json(takes, 200, { headers }), { takes: [] });
 });
 
 test('new MCP tools advertise read-only access', async t => {
   const { base } = await fixture(t);
   const [list] = await mcp(base, [{ method: 'tools/list' }]);
   const names = new Map(list.tools.map(tool => [tool.name, tool]));
-  for (const name of ['cronologia_directo', 'listar_registros_cursor', 'leer_registro_cursor', 'validar_paquete_entrevista', 'ver_guion']) {
+  for (const name of ['cronologia_directo', 'listar_registros_cursor', 'leer_registro_cursor', 'validar_paquete_entrevista', 'ver_guion',
+    'listar_tomas_teleprompter', 'ver_toma_teleprompter']) {
     assert.equal(names.get(name)?.annotations?.readOnlyHint, true, name);
   }
 });

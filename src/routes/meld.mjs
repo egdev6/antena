@@ -44,13 +44,14 @@ function repeatedStreamKey(raw = '') {
 
 const STREAM_PENDING_MS = 20000;
 
-export function registerMeldRoutes({ route: register, store, meld, scheduleLayerHide, httpError = httpErrorBase, now = () => performance.now(), recordingTimers }) {
+export function registerMeldRoutes({ route: register, store, meld, scheduleLayerHide, httpError = httpErrorBase, now = () => performance.now(), recordingTimers, videoRecording }) {
   // Permanent aliases share the exact handler and all per-instance state.
   const route = (method, pattern, handler) => {
     register(method, pattern, handler);
     register(method, pattern.replace('/api/meld', '/api/program'), handler);
   };
-  const recording = createMeldRecording({ meld, enabled: () => store.config.program.recordOnStart === true, timers: recordingTimers });
+  const recording = createMeldRecording({ meld, enabled: () => store.config.program.recordOnStart === true,
+    timers: recordingTimers, observeControl: videoRecording?.observeControl });
   const needMeld = () => { if (!meld.connected) throw httpError(409, 'El programa de emisión no está conectado. Conéctalo en Conexiones.'); };
   // Por instancia, compartido entre todos los clientes HTTP; no se borra al desconectar.
   const pending = new Map();
@@ -135,4 +136,16 @@ export function registerMeldRoutes({ route: register, store, meld, scheduleLayer
   route('POST', '/api/meld/media', async ({ layer, command = 'play', seconds }) => { needMeld(); await meld.media(layer, command, seconds); return { ok: true }; });
   route('POST', '/api/meld/property', async ({ id, property, value }) => { needMeld(); await meld.setProperty(id, property, value); return { ok: true }; });
   route('POST', '/api/meld/call', async ({ method, args = [] }) => { needMeld(); return { result: await meld.call(method, ...args) }; });
+
+  register('POST', '/api/program/video-recording', async (body, _unused, _url, req) => {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        !Object.hasOwn(body, 'action') || !['start', 'stop'].includes(body.action) || Object.keys(body).length !== 1)
+      throw httpError(400, 'Indica una acción válida: start o stop.');
+    if (repeatedStreamKey(req?.rawBody) !== null)
+      throw httpError(400, 'La acción no puede repetirse en el mismo JSON.');
+    needMeld();
+    if (pending.get('start') > now())
+      throw httpError(409, 'Ya hay una orden pendiente de confirmación del programa de emisión.');
+    return videoRecording.request(body.action);
+  });
 }

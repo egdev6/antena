@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
 import { fakeObs } from './helpers/fake-obs.mjs';
+import { recordedScript } from './helpers/recorded-script.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const listen = server => new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -53,7 +54,7 @@ async function fixture(t, extra = {}) {
     app.customOverlays.onChange = () => { throw new Error('fallo del callback'); };
     return () => { app.customOverlays.onChange = callback; };
   };
-  return { base, call, ok, snapshot, config, credentials, dataDir, throwChange, failWrite, throwOverlay };
+  return { base, call, ok, snapshot, config, credentials, dataDir, throwChange, failWrite, throwOverlay, saved: () => app.store.chain };
 }
 
 const exp = f => f.ok('GET', '/api/config/export?format=json');
@@ -106,6 +107,92 @@ test('rechaza formato, versión, valores, tema y credenciales con mensaje exacto
     const file = structuredClone(original); mutate(file); const r = await run(f, file);
     assert.equal(r.status, 400, message); assert.equal(r.body.error, message); assert.deepEqual(await f.snapshot(), before);
   }
+});
+
+test('S6: los escritores de configuración rechazan un guion de vídeo inválido sin cambiar los bytes guardados', async t => {
+  const cases = [
+    ['PUT /api/config', (f, file) => f.call('PUT', '/api/config', { teleprompter: file.config.teleprompter })],
+    ['POST /api/config/set', (f, file) => f.call('POST', '/api/config/set', { path: 'teleprompter.scripts', value: file.config.teleprompter.scripts })],
+    ['preview portátil', preview],
+    ['aplicar copia portátil', applyFingerprint],
+  ];
+  for (const [name, submit] of cases) await t.test(name, async t => {
+    const f = await fixture(t);
+    const file = await exp(f);
+    const valid = { id: 'video-regression', ...recordedScript() };
+    for (const [mutate, error] of [
+      [s => { s.blocks[1].id = s.blocks[0].id; }, 'blocks.1.id: id de bloque repetido'],
+      [s => { delete s.blocks[0].diapositiva; }, 'blocks.0.diapositiva: se requiere un id de diapositiva'],
+      [s => { s.formato = null; }, 'formato: se esperaba video-grabado/1'],
+      [s => { s.blocks[1].text = { toString: 1 }; }, 'blocks.1.text: se esperaba un texto'],
+    ]) {
+      const bad = structuredClone(valid); mutate(bad);
+      file.config.teleprompter.scripts = [bad];
+      const bytes = await readFile(f.config), before = await f.snapshot();
+      const { status, body } = await submit(f, file);
+      assert.equal(status, 400, error);
+      assert.deepEqual(body, { error: 'teleprompter.scripts.0.' + error });
+      assert.deepEqual(await readFile(f.config), bytes);
+      assert.deepEqual(await f.snapshot(), before);
+    }
+  });
+});
+
+test('S6: una edición por ruta interior valida el guion resultante, no solo el tipo de la hoja', async t => {
+  const f = await fixture(t);
+  const { activeId } = await f.ok('POST', '/api/teleprompter/scripts', recordedScript());
+  const scriptPath = '/api/teleprompter/scripts/' + activeId;
+  const key = 'teleprompter.scripts.1.blocks.1.id';
+  assert.deepEqual(await f.ok('POST', '/api/config/set', { path: key, value: 'segundo' }), { path: key, value: 'segundo' });
+  assert.equal((await f.ok('GET', scriptPath)).script.blocks[1].id, 'segundo');
+  const bytes = await readFile(f.config), before = await f.snapshot(), script = await f.ok('GET', scriptPath);
+  const { status, body } = await f.call('POST', '/api/config/set', { path: key, value: 'a' });
+  assert.deepEqual({ status, body }, { status: 400, body: { error: key + ': id de bloque repetido' } });
+  assert.deepEqual(await readFile(f.config), bytes);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.deepEqual(await f.ok('GET', scriptPath), script);
+});
+
+test('S6: el filtro de copias portátiles omite lexerTokens; la API de guiones conserva contenido intacto', async t => {
+  const f = await fixture(t);
+  const draft = recordedScript();
+  const panel = draft.blocks[1].paneles[0];
+  panel.contenido = { ...panel.contenido, lexerTokens: ['synthetic-lexer-marker'] };
+  const { activeId: id } = await f.ok('POST', '/api/teleprompter/scripts', draft);
+  const script = { id, ...draft };
+  assert.deepEqual(await f.ok('GET', '/api/teleprompter/scripts/' + id), { script });
+  await f.saved(); // El POST del guion ya fue aceptado; espera su guardado antes de comprobar que exportar no escribe.
+  const before = await f.snapshot();
+  const file = await exp(f);
+  const saved = file.config.teleprompter.scripts.find(s => s.id === id);
+  const portable = structuredClone(script);
+  delete portable.blocks[1].paneles[0].contenido.lexerTokens;
+  assert.deepEqual(saved, portable);
+  assert.equal(JSON.stringify(file).includes('synthetic-lexer-marker'), false);
+  assert.deepEqual(await f.ok('GET', '/api/teleprompter/scripts/' + id), { script });
+  assert.deepEqual(await f.snapshot(), before);
+});
+
+test('S6: una importación tampoco deja un panel incompatible al conservar campos locales', async t => {
+  const f = await fixture(t);
+  const draft = recordedScript();
+  draft.blocks[1].paneles[0].contenido.lexerTokens = ['synthetic-lexer-marker'];
+  const { activeId: id } = await f.ok('POST', '/api/teleprompter/scripts', draft);
+  await f.saved();
+  const file = await exp(f);
+  const block = file.config.teleprompter.scripts.find(s => s.id === id).blocks[1];
+  block.tipo = 'presentacion';
+  block.diapositiva = 'cambio-de-diapositiva';
+  delete block.paneles;
+  const bytes = await readFile(f.config), before = await f.snapshot();
+  for (const submit of [preview, applyFingerprint]) {
+    const { status, body } = await submit(f, file);
+    assert.equal(status, 400);
+    assert.deepEqual(body, { error: 'teleprompter.scripts.1.blocks.1.paneles: solo en explicacion' });
+    assert.deepEqual(await readFile(f.config), bytes);
+    assert.deepEqual(await f.snapshot(), before);
+  }
+  assert.deepEqual(await f.ok('GET', '/api/teleprompter/scripts/' + id), { script: { id, ...draft } });
 });
 
 test('export→import conserva variantes editadas, medios, secciones y credenciales locales', async t => {

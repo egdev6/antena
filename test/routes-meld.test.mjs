@@ -56,7 +56,7 @@ test('registra exactamente las rutas de Meld y sus alias genéricos', () => {
     'POST /api/meld/stream',
     'POST /api/meld/command', 'POST /api/meld/event', 'POST /api/meld/track',
     'POST /api/meld/media', 'POST /api/meld/property', 'POST /api/meld/call',
-  ].flatMap(r => [r, r.replace('/api/meld', '/api/program')]));
+  ].flatMap(r => [r, r.replace('/api/meld', '/api/program')]).concat('POST /api/program/video-recording'));
 });
 
 test('GET /api/meld y connect/disconnect tocan la config', async () => {
