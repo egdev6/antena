@@ -1,8 +1,8 @@
 {
   "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
-  "version": "0.26.0",
-  "commit": "88329a5c0f2a015732e3b1afaa4ae5802c7f89e2",
+  "version": "0.27.0",
+  "commit": "0968d86d517612933dd33036328e22f348d629ff",
   "capabilities": [
     {
       "id": "api.actions",
@@ -683,7 +683,7 @@
         "requiresConfirmedNotStreaming": true,
         "confirmationTimeoutSec": 20
       },
-      "since": "0.26.0"
+      "since": "0.27.0"
     },
     {
       "id": "api.prompter",
@@ -757,7 +757,7 @@
         "requiresConfiguredUrl": true,
         "requiresReadCredential": true
       },
-      "since": "0.19.0"
+      "since": "0.27.0"
     },
     {
       "id": "api.session_delete",
@@ -888,7 +888,7 @@
           "max": 300
         }
       },
-      "since": "0.9.0"
+      "since": "0.27.0"
     },
     {
       "id": "api.teleprompter_takes",
@@ -903,7 +903,7 @@
         "maxTakes": 32,
         "maxTakeBytes": 131072
       },
-      "since": "0.26.0"
+      "since": "0.27.0"
     },
     {
       "id": "api.theme",
@@ -1058,7 +1058,7 @@
         "maxAttempts": 5,
         "maxPending": 100
       },
-      "since": "0.14.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_prompt.disenar_tema",
@@ -1726,7 +1726,7 @@
           ]
         }
       },
-      "since": "0.9.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_tool.crear_marca",
@@ -2135,7 +2135,7 @@
           ]
         }
       },
-      "since": "0.9.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_tool.editar_mensaje",
@@ -2932,7 +2932,7 @@
         "readOnly": true,
         "maxItems": 32
       },
-      "since": "0.26.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_tool.marcar_agradecido",
@@ -4161,7 +4161,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.26.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_tool.ver_overlay",
@@ -4203,7 +4203,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.26.0"
+      "since": "0.27.0"
     },
     {
       "id": "mcp_tool.ver_widgets",
