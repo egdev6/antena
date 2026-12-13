@@ -214,3 +214,11 @@ test('id de guion no decodificable (decodeURIComponent roto) responde 400', asyn
     }
   } finally { await close(); }
 });
+
+test('the MCP server keeps the same recorded-video format id without importing the server code', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { VIDEO_SCRIPT_FORMAT } = await import('../src/teleprompter.mjs');
+  const source = await readFile(new URL('../src/mcp.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /from '\.\/teleprompter\.mjs'/);
+  assert.equal(source.match(/^export const VIDEO_SCRIPT_FORMAT = '([^']+)';$/m)?.[1], VIDEO_SCRIPT_FORMAT);
+});

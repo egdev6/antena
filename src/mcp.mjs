@@ -12,7 +12,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTION_KINDS as CUSTOM_OVERLAY_ACTION_KINDS } from './actions.mjs';
 import { MELD_COMMANDS, MELD_STREAM_EVENTS } from './programs/index.mjs';
-import { VIDEO_SCRIPT_FORMAT } from './teleprompter.mjs';
+// Kept inline: the MCP server must start from its small module set without the server code.
+// test/teleprompter-api.test.mjs checks it matches VIDEO_SCRIPT_FORMAT in src/teleprompter.mjs.
+export const VIDEO_SCRIPT_FORMAT = 'video-grabado/1';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // La versión anunciada sale de package.json (única fuente de verdad, sin duplicar el número).
