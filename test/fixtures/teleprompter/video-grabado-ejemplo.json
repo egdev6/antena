@@ -1,13 +1,14 @@
 {
   "titulo": "Ejemplo de vídeo grabado",
   "formato": "video-grabado/1",
+  "deck": "ecosistema-gentle/engram-v2",
   "bloques": [
     {
       "title": "S1 · Qué se va a comprobar",
       "text": "Vamos a seguir un guion desde el borrador hasta el teleprompter.",
       "id": "entrada",
       "tipo": "presentacion",
-      "diapositiva": "demo-validacion/portada"
+      "diapositiva": "una-ficha-ocupa-una-fila.c0"
     },
     {
       "title": "S2 · Por qué validarlo",

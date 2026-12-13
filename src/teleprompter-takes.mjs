@@ -99,9 +99,9 @@ export class TeleprompterTakes {
 
   begin() {
     const snap = this.teleprompter.snapshot();
-    const { id: scriptId, title: scriptTitle, formato } = snap.script;
+    const { id: scriptId, title: scriptTitle, formato, deck } = snap.script;
     const take = { id: randomUUID(), scriptId, scriptTitle, formato: formato === VIDEO_SCRIPT_FORMAT ? formato : null,
-      startedAt: snap.playback.serverNow, endedAt: null, marks: [] };
+      ...(deck !== undefined && { deck }), startedAt: snap.playback.serverNow, endedAt: null, marks: [] };
     // El flanco fija la hora y el guion aunque el RPC aún no haya contestado.
     // La toma provisional queda fuera del archivo y de todas las lecturas.
     this.#take = this.#draft = take;

@@ -46,19 +46,21 @@ Find script IDs in `scripts` from `GET /api/teleprompter` / `estado_teleprompter
 
 ### Recorded-video script format
 
-Pass the optional root field `"formato": "video-grabado/1"` to `crear_guion` / `editar_guion` (which take `titulo` and `bloques`) or in the JSON body of `POST /api/teleprompter/scripts` / `PUT /api/teleprompter/scripts/:id` (which take `title` and `blocks`). On edit, omitting `formato` preserves the saved format; if replacing the block list, send the complete blocks. Without the format, legacy scripts retain their shape.
+Pass the optional root field `"formato": "video-grabado/1"` to `crear_guion` / `editar_guion` (which take `titulo` and `bloques`) or in the JSON body of `POST /api/teleprompter/scripts` / `PUT /api/teleprompter/scripts/:id` (which take `title` and `blocks`). On edit, omitting `formato` or `deck` preserves its saved value; if replacing the block list, send the complete blocks. Without the format, legacy scripts retain their shape.
 
-With this format, script reads include `formato` and the saved block fields, in addition to `title` and `text`:
+In `video-grabado/1`, the root `deck` is a string matching `^[a-z0-9-]+/[a-z0-9-]+$` (e.g. `ecosistema-gentle/engram-v2`), the `deck` from Pizarra's `diapositivas.json`. It is required if any block is `presentacion`, and optional otherwise.
+
+With this format, script reads include `formato`, `deck` when present, and the saved block fields, in addition to `title` and `text`:
 
 - `id`: stable, unique within the script; must match `^[a-z0-9][a-z0-9-]{0,39}$`. Pass the ID from the source script; Antena doesn't generate or change it.
 - `tipo`: `presentacion` or `explicacion`.
-- `diapositiva`: an opaque Pizarra slide ID (nonempty string); required for `presentacion`, not allowed for `explicacion`.
+- `diapositiva`: the Pizarra export basename from `pnpm slides`, matching `^[a-z0-9]+(?:-[a-z0-9]+)*\.c(?:0|[1-9][0-9]*)$` (e.g. `una-ficha-ocupa-una-fila.c2`; `c0` is the state before any clicks). Required for `presentacion`, not allowed for `explicacion`.
 - `paneles`: optional array (including `[]`), only for `explicacion`. Each entry has `plantilla`, `clave` (a literal word or phrase in the block's `text`), and `contenido` (an opaque JSON object for Montaje, not interpreted by Antena). The template IDs are `largo/flujo`, `largo/tabla`, `largo/checklist`, `largo/codigo`, `largo/cifra`, `largo/antes-despues`, `largo/linea-tiempo`, and `largo/callout`.
 - `transicion`: `suave`, `fuerte` or `marca` (entry transition intent). Only the first block may omit it.
 
 Invalid scripts return 400 without replacing a saved script, changing the active script, or moving playback. Configuration writes and portable import preview/apply also validate complete video scripts before saving. The limits remain 50 scripts, 500 blocks per script and 1,000,000 for the combined JSON of all saved scripts (UTF-8 bytes when a video-format script is present, legacy character count otherwise). Script POST and PUT decode UTF-8 across HTTP body chunks, including a multibyte character split between chunks.
 
-Use the saved-script endpoint to get the block metadata; the playback snapshot only adds the root format and doesn't send the opaque panel data over SSE. Portable configuration backups (JSON and ZIP) omit keys matching the credential-name filter, even inside opaque `contenido` (for example `lexerTokens`). For a lossless script round-trip, use the script API or its MCP tools, not a configuration backup.
+Use the saved-script endpoint to get the block metadata; the playback snapshot adds only the root `formato` and `deck` (when present) and doesn't send the opaque panel data over SSE. Portable configuration backups (JSON and ZIP) omit keys matching the credential-name filter, even inside opaque `contenido` (for example `lexerTokens`). For a lossless script round-trip, use the script API or its MCP tools, not a configuration backup.
 
 ## Teleprompter video takes
 
@@ -66,7 +68,7 @@ In the dock, **Grabar vídeo** opens a confirmation dialog and requests a record
 
 The dock uses `POST /api/program/video-recording` with `{ "action": "start" }` or `{ "action": "stop" }`. It uses the same HTTP access and origin checks as the stream commands. The response `{ requested, recording }` reports the requested action and the recording state *before* the request, not confirmation. The start must be confirmed within 20 seconds. The route returns 409 when the program is disconnected, its state is unknown, streaming is active or starting, or the requested recording operation isn't available. It won't stop a recording started elsewhere.
 
-`GET /api/teleprompter/takes` returns `{ takes: [...] }`, newest first. Each header contains `id`, `scriptId` and `scriptTitle` at recording start (null and empty string if no script), `formato` (null for legacy scripts), `startedAt` and `endedAt` (UTC Unix milliseconds). An open or interrupted take has `endedAt: null`. Use a listed ID with `GET /api/teleprompter/takes/:id` to get `{ take: { ...header, marks: [...] } }`. A malformed ID returns 400, an unknown ID returns 404.
+`GET /api/teleprompter/takes` returns `{ takes: [...] }`, newest first. Each header contains `id`, `scriptId` and `scriptTitle` at recording start (null and empty string if no script), `formato` (null for legacy scripts), `startedAt` and `endedAt` (UTC Unix milliseconds). It includes the starting script's `deck` if present. An open or interrupted take has `endedAt: null`. Use a listed ID with `GET /api/teleprompter/takes/:id` to get `{ take: { ...header, marks: [...] } }`. A malformed ID returns 400, an unknown ID returns 404.
 
 Each mark has `{ scriptId, scriptTitle, blockId, index, title, repeat, utc_ms, elapsed_ms }`. `scriptId` and `scriptTitle` identify the script at that entry, even if it differs from the take header's starting script. Resolve a block by its script ID and block ID. The first mark is the current block at recording start, if there is one. Subsequent marks include navigation (including an explicitly selected block containing only a note) and automatic crossings, in recording order. `index` is zero-based; `repeat` means the same script and block ID have already been entered in this take. `utc_ms` is a UTC Unix timestamp and `elapsed_ms` is milliseconds from the confirmed recording start.
 

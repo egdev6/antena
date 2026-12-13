@@ -257,7 +257,7 @@ tool('restaurar_tema', 'Restaura el aspecto de serie (Color de cada plataforma) 
 tool('importar_tema', 'Sustituye el tema entero por uno exportado (JSON del tema); lo que falte vuelve al de serie.', { tema: S.obj('El objeto del tema') }, ({ tema }) => post('/api/theme/import', { theme: tema }), ['tema']);
 // teleprompter (solo lo ves tú: /widget/teleprompter)
 tool('estado_teleprompter', 'Guion activo, bloques, posición, velocidad y ajustes del teleprompter, y la lista de guiones.', {}, () => get('/api/teleprompter'));
-tool('ver_guion', 'Lee un guion guardado con sus bloques, sin activarlo. Incluye los metadatos de cada bloque si el guion es de vídeo grabado.', { id: S.str('Id del guion') },
+tool('ver_guion', 'Lee un guion guardado con sus bloques, sin activarlo. En vídeo grabado incluye los metadatos de cada bloque y el deck si se declaró.', { id: S.str('Id del guion') },
   ({ id }) => get('/api/teleprompter/scripts/' + enc(id)), ['id']);
 tool('controlar_teleprompter', 'Maneja el teleprompter: play, pause, toggle, reset (al principio), next y prev (bloque), block (ir a un bloque: arg = id o número desde 0), seek (ir a la palabra arg, contando desde 0), faster y slower (±10 palabras/min).',
   { accion: S.enum('Acción', ['play', 'pause', 'toggle', 'reset', 'next', 'prev', 'block', 'seek', 'faster', 'slower']), arg: S.str('Para block: id del bloque o su número. Para seek: palabra a la que ir') },
@@ -265,13 +265,14 @@ tool('controlar_teleprompter', 'Maneja el teleprompter: play, pause, toggle, res
 tool('configurar_teleprompter', 'Ajustes de lectura: wpm (palabras/min, 60–300), size (tamaño del texto, 14–72), mirror (espejo), line (línea de lectura), pauseAtNotes (pararse antes de cada [nota]), countdownSec (cuenta atrás al empezar, 0–10).',
   { cambios: S.obj('{"wpm":150,"mirror":true}') }, ({ cambios }) => put('/api/teleprompter/settings', cambios), ['cambios']);
 const guionFormato = S.enum('Opcional. Formato de vídeo grabado: conserva tipo, diapositiva, paneles e intención de transición por bloque.', [VIDEO_SCRIPT_FORMAT]);
-const guionBloques = S.arr('Lista completa de bloques { title, text } (máximo 500). En video-grabado/1 añade id estable y único, tipo (presentacion o explicacion), diapositiva (solo en presentacion, obligatoria), paneles { plantilla, clave, contenido } (solo en explicacion, opcionales) y transicion (suave, fuerte o marca; obligatoria salvo en el primero).');
+const guionDeck = S.str('Deck de Pizarra <serie>/<slug> (minúsculas, números y guiones), obligatorio en video-grabado/1 si hay bloques presentacion.');
+const guionBloques = S.arr('Lista completa de bloques { title, text } (máximo 500). En video-grabado/1 añade id estable y único, tipo (presentacion o explicacion), diapositiva (<id>.c<N> de Pizarra, c0 sin clics; obligatoria y solo en presentacion), paneles { plantilla, clave, contenido } (solo en explicacion, opcionales) y transicion (suave, fuerte o marca; obligatoria salvo en el primero).');
 tool('crear_guion', 'Crea un guion de teleprompter y lo deja activo. Admite guiones de vídeo grabado. En el texto, lo que va entre [corchetes] son notas para ti: salen en amarillo y no se leen; una línea en blanco separa párrafos.',
-  { titulo: S.str('Título del guion'), bloques: guionBloques, formato: guionFormato },
-  ({ titulo, bloques, formato }) => post('/api/teleprompter/scripts', { title: titulo, blocks: bloques, formato }), ['titulo']);
-tool('editar_guion', 'Sustituye el título y/o los bloques de un guion. Envía los bloques completos con sus ids estables y metadatos si son de vídeo grabado. Si omites formato, se conserva el del guion.',
-  { id: S.str('Id del guion'), titulo: S.str('Título nuevo'), bloques: guionBloques, formato: guionFormato },
-  ({ id, titulo, bloques, formato }) => put('/api/teleprompter/scripts/' + enc(id), { title: titulo, blocks: bloques, formato }), ['id']);
+  { titulo: S.str('Título del guion'), bloques: guionBloques, formato: guionFormato, deck: guionDeck },
+  ({ titulo, bloques, formato, deck }) => post('/api/teleprompter/scripts', { title: titulo, blocks: bloques, formato, deck }), ['titulo']);
+tool('editar_guion', 'Sustituye el título y/o los bloques de un guion. Envía los bloques completos con sus ids estables y metadatos si son de vídeo grabado. Si omites formato o deck, se conserva su valor.',
+  { id: S.str('Id del guion'), titulo: S.str('Título nuevo'), bloques: guionBloques, formato: guionFormato, deck: guionDeck },
+  ({ id, titulo, bloques, formato, deck }) => put('/api/teleprompter/scripts/' + enc(id), { title: titulo, blocks: bloques, formato, deck }), ['id']);
 tool('elegir_guion', 'Deja activo otro guion (vuelve al principio).', { id: S.str('Id del guion') }, ({ id }) => post('/api/teleprompter/select', { id }), ['id']);
 tool('borrar_guion', 'Borra un guion del teleprompter.', { id: S.str('Id del guion') }, ({ id }) => del('/api/teleprompter/scripts/' + encodeURIComponent(id)), ['id']);
 tool('listar_tomas_teleprompter', 'Lista las tomas de vídeo del teleprompter, de la más reciente a la más antigua, sin incluir las marcas.', {},

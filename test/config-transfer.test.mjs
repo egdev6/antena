@@ -125,6 +125,9 @@ test('S6: los escritores de configuración rechazan un guion de vídeo inválido
       [s => { delete s.blocks[0].diapositiva; }, 'blocks.0.diapositiva: se requiere un id de diapositiva'],
       [s => { s.formato = null; }, 'formato: se esperaba video-grabado/1'],
       [s => { s.blocks[1].text = { toString: 1 }; }, 'blocks.1.text: se esperaba un texto'],
+      [s => { s.blocks[0].diapositiva = 'portada.c01'; }, 'blocks.0.diapositiva: se esperaba un id de diapositiva <id>.c<N>'],
+      [s => { delete s.deck; }, 'deck: se requiere un deck para bloques presentacion'],
+      [s => { s.deck = 'serie'; }, 'deck: se esperaba un deck <serie>/<slug> (minúsculas, números o guiones)'],
     ]) {
       const bad = structuredClone(valid); mutate(bad);
       file.config.teleprompter.scripts = [bad];
@@ -145,12 +148,44 @@ test('S6: una edición por ruta interior valida el guion resultante, no solo el 
   const key = 'teleprompter.scripts.1.blocks.1.id';
   assert.deepEqual(await f.ok('POST', '/api/config/set', { path: key, value: 'segundo' }), { path: key, value: 'segundo' });
   assert.equal((await f.ok('GET', scriptPath)).script.blocks[1].id, 'segundo');
+  const deckPath = 'teleprompter.scripts.1.deck';
+  const deck = 'serie/otro-deck';
+  assert.deepEqual(await f.ok('POST', '/api/config/set', { path: deckPath, value: deck }), { path: deckPath, value: deck });
   const bytes = await readFile(f.config), before = await f.snapshot(), script = await f.ok('GET', scriptPath);
-  const { status, body } = await f.call('POST', '/api/config/set', { path: key, value: 'a' });
-  assert.deepEqual({ status, body }, { status: 400, body: { error: key + ': id de bloque repetido' } });
-  assert.deepEqual(await readFile(f.config), bytes);
+  for (const [path, value, reason] of [
+    [key, 'a', 'id de bloque repetido'],
+    ['teleprompter.scripts.1.blocks.0.diapositiva', 'portada.c01', 'se esperaba un id de diapositiva <id>.c<N>'],
+    [deckPath, 'serie', 'se esperaba un deck <serie>/<slug> (minúsculas, números o guiones)'],
+    [deckPath, undefined, 'se requiere un deck para bloques presentacion'],
+  ]) {
+    const { status, body } = await f.call('POST', '/api/config/set', { path, value });
+    assert.deepEqual({ status, body }, { status: 400, body: { error: path + ': ' + reason } });
+    assert.deepEqual(await readFile(f.config), bytes);
+    assert.deepEqual(await f.snapshot(), before);
+    assert.deepEqual(await f.ok('GET', scriptPath), script);
+  }
+  assert.equal(script.script.deck, deck);
+});
+
+test('S6: PUT de configuración e importación portátil conservan deck y diapositiva', async t => {
+  const f = await fixture(t);
+  const script = { id: 'video-regression', ...recordedScript() };
+  const scriptPath = '/api/teleprompter/scripts/' + script.id;
+  await f.ok('PUT', '/api/config', { teleprompter: { activeId: script.id, scripts: [script] } });
+  assert.deepEqual(await f.ok('GET', scriptPath), { script });
+  const file = await exp(f);
+  assert.deepEqual(file.config.teleprompter.scripts, [script]);
+  const [imported] = file.config.teleprompter.scripts;
+  imported.deck = 'serie/otro-deck';
+  imported.blocks[0].diapositiva = 'portada.c10';
+  const before = await f.snapshot();
+  const p = await preview(f, file);
+  assert.equal(p.status, 200);
   assert.deepEqual(await f.snapshot(), before);
-  assert.deepEqual(await f.ok('GET', scriptPath), script);
+  const result = await applyFingerprint(f, file, p.body.fingerprint);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await f.ok('GET', scriptPath), { script: imported });
+  assert.deepEqual((await exp(f)).config.teleprompter.scripts, [imported]);
 });
 
 test('S6: el filtro de copias portátiles omite lexerTokens; la API de guiones conserva contenido intacto', async t => {
@@ -182,7 +217,7 @@ test('S6: una importación tampoco deja un panel incompatible al conservar campo
   const file = await exp(f);
   const block = file.config.teleprompter.scripts.find(s => s.id === id).blocks[1];
   block.tipo = 'presentacion';
-  block.diapositiva = 'cambio-de-diapositiva';
+  block.diapositiva = 'cambio-de-diapositiva.c0';
   delete block.paneles;
   const bytes = await readFile(f.config), before = await f.snapshot();
   for (const submit of [preview, applyFingerprint]) {

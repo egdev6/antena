@@ -42,7 +42,12 @@ export const VIDEO_TRANSITIONS = ['suave', 'fuerte', 'marca'];
 export const VIDEO_PANEL_TEMPLATES = ['flujo', 'tabla', 'checklist', 'codigo', 'cifra', 'antes-despues', 'linea-tiempo', 'callout']
   .map(name => 'largo/' + name);
 const VIDEO_BLOCK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const VIDEO_SLIDE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*\.c(?:0|[1-9][0-9]*)$/;
+const VIDEO_DECK_ID = /^[a-z0-9-]+\/[a-z0-9-]+$/;
 const VIDEO_BLOCK_FIELDS = ['tipo', 'diapositiva', 'paneles', 'transicion'];
+const videoScriptFields = script => script?.formato === VIDEO_SCRIPT_FORMAT
+  ? { formato: script.formato, ...(script.deck !== undefined && { deck: script.deck }) }
+  : {};
 
 export function teleprompterScriptsSize(scripts) {
   const json = JSON.stringify(scripts);
@@ -86,8 +91,7 @@ export function compile(script) {
     return block;
   });
   const notes = blocks.flatMap(b => b.tokens.filter(t => t.note).map(t => t.at));
-  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes,
-    ...(script?.formato === VIDEO_SCRIPT_FORMAT && { formato: script.formato }) };
+  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes, ...videoScriptFields(script) };
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -107,6 +111,8 @@ function videoBlockError(block, i, ids) {
   if (block.tipo === 'presentacion') {
     if (typeof block.diapositiva !== 'string' || !block.diapositiva.trim())
       return issue(path + '.diapositiva', 'se requiere un id de diapositiva');
+    if (!VIDEO_SLIDE_ID.test(block.diapositiva))
+      return issue(path + '.diapositiva', 'se esperaba un id de diapositiva <id>.c<N>');
     if (Object.hasOwn(block, 'paneles')) return issue(path + '.paneles', 'solo en explicacion');
   } else {
     if (Object.hasOwn(block, 'diapositiva')) return issue(path + '.diapositiva', 'solo en presentacion');
@@ -134,7 +140,7 @@ export function videoScriptError(script) {
   const formato = script?.formato;
   if (formato === undefined) return null;
   if (formato !== VIDEO_SCRIPT_FORMAT) return issue('formato', `se esperaba ${VIDEO_SCRIPT_FORMAT}`);
-  const { blocks } = script;
+  const { blocks, deck } = script;
   if (!Array.isArray(blocks)) return issue('blocks', 'se esperaba una lista');
   if (blocks.length > TELEPROMPTER_MAX_BLOCKS) return issue('blocks', tooManyBlocks(blocks));
   const ids = new Set();
@@ -142,6 +148,10 @@ export function videoScriptError(script) {
     const error = videoBlockError(block, i, ids);
     if (error) return error;
   }
+  if (deck === undefined && blocks.some(block => block.tipo === 'presentacion'))
+    return issue('deck', 'se requiere un deck para bloques presentacion');
+  if (deck !== undefined && (typeof deck !== 'string' || !VIDEO_DECK_ID.test(deck)))
+    return issue('deck', 'se esperaba un deck <serie>/<slug> (minúsculas, números o guiones)');
   return null;
 }
 
@@ -150,12 +160,13 @@ function cleanScript(s = {}, prev = {}) {
   const supplied = Array.isArray(s.blocks) || (formato !== undefined && s.blocks !== undefined);
   const blocks = supplied ? s.blocks : prev.blocks || [];
   if (Array.isArray(blocks) && blocks.length > TELEPROMPTER_MAX_BLOCKS) throw httpErr(400, tooManyBlocks(blocks));
-  const error = videoScriptError({ formato, blocks });
+  const video = { formato, deck: s.deck === undefined ? prev.deck : s.deck };
+  const error = videoScriptError({ ...video, blocks });
   if (error) throw httpErr(400, `Guion de vídeo no válido: ${error.path}: ${error.reason}`);
   return {
     id: prev.id || String(s.id || uid('g')).slice(0, 40),
     title: String(s.title ?? prev.title ?? 'Guion sin título').slice(0, 120) || 'Guion sin título',
-    ...(formato && { formato }),
+    ...videoScriptFields(video),
     blocks: blocks.map((b, i) => ({
       id: formato ? b.id : String(b?.id || uid('b')).slice(0, 40),
       title: String(b?.title ?? `Bloque ${i + 1}`).slice(0, 120),
@@ -344,11 +355,11 @@ export class Teleprompter extends EventEmitter {
   getScript(id) {
     const s = this.cfg.scripts.find(x => x.id === id);
     if (!s) throw httpErr(404, `No existe el guion «${id}»`);
-    const formato = s.formato === VIDEO_SCRIPT_FORMAT ? s.formato : undefined;
+    const video = videoScriptFields(s);
     return {
-      id: s.id, title: s.title, ...(formato && { formato }),
+      id: s.id, title: s.title, ...video,
       blocks: (s.blocks || []).map(b => ({ id: b.id, title: b.title, text: b.text,
-        ...(formato && structuredClone(videoBlockFields(b))) })),
+        ...(video.formato && structuredClone(videoBlockFields(b))) })),
     };
   }
 

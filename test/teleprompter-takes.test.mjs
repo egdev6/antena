@@ -103,7 +103,7 @@ test('S2/S5/S7/S8/S9: una toma confirmada devuelve entradas y repeticiones por H
   f.status({ recording: true }); // not a second edge
   const { takes: [header] } = await f.get(TAKES);
   const id = header.id;
-  assert.deepEqual(header, { id, scriptId, scriptTitle: draft.title, formato: FORMATO, startedAt: START, endedAt: null });
+  assert.deepEqual(header, { id, scriptId, scriptTitle: draft.title, formato: FORMATO, deck: draft.deck, startedAt: START, endedAt: null });
   const detail = () => f.get(`${TAKES}/${id}`);
   assert.deepEqual(await detail(), { take: { ...header, marks: [mark(a, 0, false, 0)] } });
   for (const [action, arg] of [['next'], ['prev'], ['seek', 8], ['block', 'c'], ['reset']]) {
@@ -253,7 +253,7 @@ test('S9: un flanco temprano espera el ACK antes de publicar o persistir la toma
       assert.equal(persisted, true);
       assert.equal(list.takes.length, 1);
       const [header] = list.takes;
-      assert.deepEqual(header, { id: header.id, scriptId, scriptTitle: draft.title, formato: FORMATO, startedAt: START, endedAt: null });
+      assert.deepEqual(header, { id: header.id, scriptId, scriptTitle: draft.title, formato: FORMATO, deck: draft.deck, startedAt: START, endedAt: null });
       const { take } = await f.get(`${TAKES}/${header.id}`);
       assert.deepEqual(take.marks.map(m => [m.blockId, m.utc_ms, m.elapsed_ms]), [['a', START, 0], ['b', START + 33, 33]]);
     }

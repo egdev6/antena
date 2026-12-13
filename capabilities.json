@@ -867,7 +867,7 @@
     {
       "id": "api.teleprompter",
       "kind": "api",
-      "purpose": "Administra y lee guiones por bloques, con metadatos de vídeo grabado opcionales, y controla la reproducción sincronizada del teleprompter privado.",
+      "purpose": "Administra y lee guiones por bloques y controla la reproducción sincronizada del teleprompter privado. En video-grabado/1, presentacion exige diapositiva <id>.c<N> y deck <serie>/<slug> en la raíz.",
       "limits": {
         "routes": [
           "GET /api/teleprompter",
@@ -1709,9 +1709,10 @@
     {
       "id": "mcp_tool.crear_guion",
       "kind": "mcp_tool",
-      "purpose": "Crea y activa un guion de teleprompter, con el formato y los metadatos de vídeo grabado opcionales.",
+      "purpose": "Crea y activa un guion de teleprompter, con formato de vídeo grabado opcional. En ese formato, deck es obligatorio si hay bloques presentacion.",
       "props": [
         "bloques",
+        "deck",
         "formato",
         "titulo"
       ],
@@ -2116,9 +2117,10 @@
     {
       "id": "mcp_tool.editar_guion",
       "kind": "mcp_tool",
-      "purpose": "Sustituye el título y/o los bloques completos de un guion; admite los ids y metadatos de cada bloque de vídeo grabado y conserva el formato si se omite.",
+      "purpose": "Sustituye el título y/o los bloques completos de un guion; admite los ids y metadatos de vídeo grabado y conserva formato y deck si se omiten.",
       "props": [
         "bloques",
+        "deck",
         "formato",
         "id",
         "titulo"
@@ -4149,7 +4151,7 @@
     {
       "id": "mcp_tool.ver_guion",
       "kind": "mcp_tool",
-      "purpose": "Lee un guion guardado con sus bloques y sus metadatos de vídeo grabado, cuando los hay, sin activarlo.",
+      "purpose": "Lee un guion guardado con sus bloques y sus metadatos de vídeo grabado (incluido deck si se declaró), sin activarlo.",
       "props": [
         "id"
       ],

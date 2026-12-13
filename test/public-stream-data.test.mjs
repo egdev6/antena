@@ -199,7 +199,7 @@ test('MCP can read a saved teleprompter script by id without making it active', 
 test('S3/S4: MCP crea, edita y lee los guiones de vídeo con los campos intactos, y conserva la llamada antigua', async t => {
   const { json, base } = await fixture(t);
   const draft = recordedScript();
-  const [created] = await mcp(base, [call('crear_guion', { titulo: draft.title, bloques: draft.blocks, formato: FORMATO })]);
+  const [created] = await mcp(base, [call('crear_guion', { titulo: draft.title, bloques: draft.blocks, formato: FORMATO, deck: draft.deck })]);
   const { activeId: id } = JSON.parse(created.content[0].text);
   const url = '/api/teleprompter/scripts/' + id;
   const expected = { id, ...draft };
@@ -216,7 +216,7 @@ test('S3/S4: MCP crea, edita y lee los guiones de vídeo con los campos intactos
   const [other] = await mcp(base, [call('crear_guion', ejemplo)]);
   assert.ok(!other.isError);
   const convertedId = JSON.parse(other.content[0].text).activeId;
-  const fromCriterio = { script: { id: convertedId, title: ejemplo.titulo, formato: ejemplo.formato,
+  const fromCriterio = { script: { id: convertedId, title: ejemplo.titulo, formato: ejemplo.formato, deck: ejemplo.deck,
     blocks: ejemplo.bloques.map(({ id, title, text, ...meta }) => ({ id, title, text, ...meta })) } };
   assert.deepEqual(await json('/api/teleprompter/scripts/' + convertedId), fromCriterio);
   assert.deepEqual(await mcp(base, [call('ver_guion', { id: convertedId })]), [toolResult(fromCriterio)]);

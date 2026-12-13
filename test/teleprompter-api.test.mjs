@@ -128,15 +128,18 @@ test('S3/S4: escritura y lectura HTTP conservan el formato, con un carácter UTF
   const { base, call, close } = await start();
   try {
     const draft = recordedScript();
-    const [status, response] = await splitUtf8(base, 'POST', '/api/teleprompter/scripts', draft, '例');
+    const [status, response] = await splitUtf8(base, 'POST', '/api/teleprompter/scripts', draft, '漢');
     assert.equal(status, 200);
     const id = response.activeId;
     const url = '/api/teleprompter/scripts/' + id;
     const expected = { id, ...draft };
     assert.deepEqual(await call('GET', url), { script: expected });
     assert.equal(response.script.formato, FORMATO);
-    await call('PUT', url, { title: 'Editado' });
+    assert.equal(response.script.deck, draft.deck);
+    const edited = await call('PUT', url, { title: 'Editado' });
+    assert.equal(edited.script.deck, draft.deck);
     assert.deepEqual(await call('GET', url), { script: { ...expected, title: 'Editado' } });
+    assert.equal((await call('GET', '/api/teleprompter')).script.deck, draft.deck);
 
     // El guion antiguo conserva exactamente su forma, incluidos orden de claves y texto.
     const legacy = { title: 'Directo heredado', blocks: [{ id: 'Mi ID', title: 'Inicio', text: 'hola [nota]' }] };
@@ -161,18 +164,34 @@ test('S6: PUT conserva un acento partido entre trozos en un guion de vídeo gran
   assert.deepEqual(await call('GET', url), { script: { id, ...draft } });
 });
 
+test('S6: deck es opcional en un guion de vídeo sin bloques de presentación', async t => {
+  const { call, close } = await start();
+  t.after(close);
+  const { deck, ...draft } = recordedScript();
+  draft.blocks.shift();
+  const { activeId: id, script } = await call('POST', '/api/teleprompter/scripts', draft);
+  const url = '/api/teleprompter/scripts/' + id;
+  assert.equal(Object.hasOwn(script, 'deck'), false);
+  assert.deepEqual(await call('GET', url), { script: { id, ...draft } });
+  assert.equal((await call('PUT', url, { deck })).script.deck, deck);
+  assert.deepEqual(await call('GET', url), { script: { id, ...draft, deck } });
+});
+
 const prefix = 'Guion de vídeo no válido: ';
 test('S6: los rechazos HTTP de creación y edición no alteran los guiones, el activo ni el avance', async t => {
-  const { base, call, close } = await start();
+  const { app, base, call, close } = await start();
   t.after(close);
   // El guion original es deliberadamente distinto de cualquiera de las solicitudes inválidas.
   const legacy = { title: 'Original', blocks: [{ id: 'original', title: 'Original', text: 'palabra' }] };
   const id = (await call('POST', '/api/teleprompter/scripts', legacy)).activeId;
+  await app.store.chain;
   const url = '/api/teleprompter/scripts/' + id;
   const readState = async () => {
     const { playback: { serverNow, ...playback }, ...snapshot } = await call('GET', '/api/teleprompter');
-    return [await call('GET', url), await call('GET', '/api/config?path=teleprompter.scripts'), snapshot, playback];
+    return [await call('GET', url), await call('GET', '/api/config?path=teleprompter.scripts'), snapshot, playback,
+      (await call('GET', '/api/status')).persistence];
   };
+  const badDeck = 'deck: se esperaba un deck <serie>/<slug> (minúsculas, números o guiones)';
   const cases = [
     ['formato desconocido', d => { d.formato = 'video-grabado/2'; }, 'formato: se esperaba video-grabado/1'],
     ['formato null', d => { d.formato = null; }, 'formato: se esperaba video-grabado/1'],
@@ -192,6 +211,12 @@ test('S6: los rechazos HTTP de creación y edición no alteran los guiones, el a
     ['contenido no es objeto', d => { d.blocks[1].paneles[0].contenido = []; }, 'blocks.1.paneles.0.contenido: se esperaba un objeto'],
     ['transición ausente', d => { delete d.blocks[1].transicion; }, 'blocks.1.transicion: se esperaba suave, fuerte o marca'],
     ['transición inválida', d => { d.blocks[0].transicion = 'de marca'; }, 'blocks.0.transicion: se esperaba suave, fuerte o marca'],
+    ...['demo/portada', 'Una-ficha.c2', 'una--ficha.c0', 'portada.c01', 'portada.c-1', 'portada.c2\n'].map(value =>
+      [`diapositiva inválida: ${JSON.stringify(value)}`, d => { d.blocks[0].diapositiva = value; }, 'blocks.0.diapositiva: se esperaba un id de diapositiva <id>.c<N>']),
+    ['falta deck con presentación', d => { delete d.deck; }, 'deck: se requiere un deck para bloques presentacion'],
+    ...['serie', 'serie/ruta/deck', 'Serie/deck', 'serie/', 'serie/deck\n', null, 12].map(value =>
+      [`deck inválido: ${JSON.stringify(value)}`, d => { d.deck = value; }, badDeck]),
+    ['deck inválido sin presentación', d => { d.blocks.shift(); d.deck = 'sin-slash'; }, badDeck],
   ];
   for (const [label, change, error] of cases) await t.test(label, async () => {
     const before = await readState();
