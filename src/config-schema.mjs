@@ -413,7 +413,7 @@ function checkNode(node, value, path, errors) {
     return;
   }
   if (node?.kind === 'scheduleurl' && value !== undefined) {
-    if (!validScheduleCalendarUrl(value)) errors.push({ path, message: SCHEDULE_CALENDAR_URL_ERROR });
+    if (value !== '' && !validScheduleCalendarUrl(value)) errors.push({ path, message: SCHEDULE_CALENDAR_URL_ERROR });
     return;
   }
   if (node?.kind === 'cursorfolder' && value !== undefined) {

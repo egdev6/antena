@@ -157,10 +157,11 @@ export function Conexiones({ parts }: { parts: string[] }) {
 function ScheduleConnection() {
   const config = useLive(s => s.config.scheduleCalendar);
   const status = useLive(s => s.status.scheduleCalendar);
-  const [url, setUrl] = useState(config?.url || 'http://localhost:4400');
+  const [url, setUrl] = useState(config?.url ?? '');
   const token = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false), [result, setResult] = useState('');
-  useEffect(() => { setUrl(config?.url || 'http://localhost:4400'); }, [config?.url]);
+  const configured = !!config?.url && !!config.tokenSet;
+  useEffect(() => { setUrl(config?.url ?? ''); }, [config?.url]);
   const update = async (patch: Record<string, unknown>) => {
     const saved = await put<{ config: Config }>('/api/config', { scheduleCalendar: patch });
     live.update(s => ({ config: { ...s.config, scheduleCalendar: saved.config.scheduleCalendar } }));
@@ -171,7 +172,7 @@ function ScheduleConnection() {
   })();
   return <article className="panel" id="schedule-calendar">
     <header><h2>Programación del directo</h2></header>
-    <p className="hint">Al empezar, consulta el calendario local para usar el vídeo programado y actualizar el título y la categoría de Twitch. Si no está disponible, busca el directo como siempre.</p>
+    <p className="hint">Guarda la URL y la credencial del calendario local para usar el vídeo programado y actualizar el título y la categoría de Twitch al empezar. Si no está disponible, busca el directo como siempre.</p>
     <label>URL del calendario<input value={url} onChange={e => setUrl(e.target.value)} spellCheck={false} /></label>
     <label>Credencial de lectura<input ref={token} type="password" autoComplete="new-password" spellCheck={false}
       placeholder={config?.tokenSet ? '••••••••' : 'Credencial'} /></label>
@@ -179,11 +180,11 @@ function ScheduleConnection() {
     <div className="row">
       <button type="button" className="eg-btn eg-btn--secondary" disabled={busy} onClick={() => action(async () => {
         const value = token.current?.value || '';
-        await update({ url, ...(value ? { token: value } : {}) });
+        await update({ url, ...(url === '' ? { enabled: false } : {}), ...(value ? { token: value } : {}) });
         if (token.current) token.current.value = '';
         setResult('Ajustes guardados.');
       })}>Guardar</button>
-      <button type="button" className="eg-btn eg-btn--ghost" disabled={busy || !config?.tokenSet} onClick={() => action(async () => {
+      <button type="button" className="eg-btn eg-btn--ghost" disabled={busy || !configured} onClick={() => action(async () => {
         const response = await post<{ state: string; event?: { title: string | null; scheduledStart: string | null } }>('/api/schedule-calendar/test');
         if (response.event) {
           const date = response.event.scheduledStart ? new Date(response.event.scheduledStart).toLocaleString() : 'hora sin confirmar';
@@ -191,10 +192,10 @@ function ScheduleConnection() {
         } else setResult(response.state === 'sin evento programado' ? 'Sin evento programado ahora' : response.state);
       })}>Probar</button>
     </div>
-    <Switch checked={!!config?.enabled} disabled={busy || !config?.tokenSet}
+    <Switch checked={!!config?.enabled} disabled={busy || (!config?.enabled && !configured)}
       onChange={enabled => { void action(() => update({ enabled })); }}>Usar el evento programado al empezar el directo</Switch>
     {result && <p role="status" className="hint">{result}</p>}
-    <p className="hint" aria-live="polite">Último estado: {status?.state || 'sin consultar'}</p>
+    <p className={config?.enabled && !config.url ? 'lv-cnote is-warn' : 'hint'} aria-live="polite">Último estado: {status?.state || 'sin consultar'}</p>
   </article>;
 }
 function DiscordConnection() {
