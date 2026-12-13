@@ -193,7 +193,8 @@ export class Store extends EventEmitter {
     }
     // El mismo backup transaccional que usa la importación conserva los bytes y el modo.
     // Solo el cambio de datos, no añadir la versión en memoria, exige escribir al cargar.
-    if (migration.changed || migrateCalendarUrl) await this.replaceConfigWithBackup(this.config, this.config, { all: true });
+    if (migration.changed) await this.replaceConfigWithBackup(this.config, this.config, { all: true });
+    else if (migrateCalendarUrl) await this.replaceConfigWithBackup(this.config, this.config, { all: true });
     if (migrateCalendarUrl) {
       try { log('[programación] Se migró la URL del calendario de versiones anteriores.'); } catch { /* diagnostic only */ }
     }
