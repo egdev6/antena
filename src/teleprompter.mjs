@@ -37,13 +37,15 @@ export const TELEPROMPTER_SCRIPTS_MAX_BYTES = 1_000_000;
 // Si se supera, crear/editar devuelven 400: nunca se recorta en silencio.
 export const TELEPROMPTER_MAX_BLOCKS = 500;
 export const VIDEO_SCRIPT_FORMAT = 'video-grabado/1';
-export const VIDEO_BLOCK_TYPES = ['presentacion', 'explicacion'];
+export const VIDEO_BLOCK_TYPES = ['presentacion', 'explicacion', 'demo'];
 export const VIDEO_TRANSITIONS = ['suave', 'fuerte', 'marca'];
 export const VIDEO_PANEL_TEMPLATES = ['flujo', 'tabla', 'checklist', 'codigo', 'cifra', 'antes-despues', 'linea-tiempo', 'callout']
   .map(name => 'largo/' + name);
 const VIDEO_BLOCK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const VIDEO_SLIDE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*\.c(?:0|[1-9][0-9]*)$/;
 const VIDEO_DECK_ID = /^[a-z0-9-]+\/[a-z0-9-]+$/;
+const VIDEO_CLIP_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const VIDEO_CHAPTER_TITLE = /^.{1,48}$/su;
 const VIDEO_BLOCK_FIELDS = ['tipo', 'diapositiva', 'paneles', 'transicion'];
 const videoScriptFields = script => script?.formato === VIDEO_SCRIPT_FORMAT
   ? { formato: script.formato, ...(script.deck !== undefined && { deck: script.deck }) }
@@ -84,22 +86,27 @@ export function tokenize(text = '', start = 0) {
 /** Guion listo para pintar: bloques troceados con su índice de inicio y total de palabras. */
 export function compile(script) {
   let at = 0;
+  const video = videoScriptFields(script);
   const blocks = (script?.blocks || []).map(b => {
     const { tokens, end } = tokenize(b.text, at);
-    const block = { id: b.id, title: b.title || '', text: b.text ?? '', start: at, words: end - at, tokens };
+    const block = { id: b.id, title: b.title || '', text: b.text ?? '', start: at, words: end - at, tokens,
+      ...(video.formato && videoBlockFields(b, { playback: true })) };
     at = end;
     return block;
   });
   const notes = blocks.flatMap(b => b.tokens.filter(t => t.note).map(t => t.at));
-  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes, ...videoScriptFields(script) };
+  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes, ...video };
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const issue = (path, reason) => ({ path, reason });
 const blockText = block => String(block?.text ?? '').slice(0, 20000);
 const tooManyBlocks = blocks => `El guion tiene ${blocks.length} bloques: el máximo es ${TELEPROMPTER_MAX_BLOCKS}`;
-const videoBlockFields = block => Object.fromEntries(VIDEO_BLOCK_FIELDS
-  .filter(key => Object.hasOwn(block, key)).map(key => [key, block[key]]));
+const videoBlockFields = (block, { playback = false } = {}) => {
+  // El snapshot no envía paneles opacos por SSE ni añade los metadatos anteriores.
+  const fields = [...(playback ? [] : VIDEO_BLOCK_FIELDS), ...(block.tipo === 'demo' ? ['pantalla', 'inicio_s'] : []), 'capitulo'];
+  return structuredClone(Object.fromEntries(fields.filter(key => Object.hasOwn(block, key)).map(key => [key, block[key]])));
+};
 
 function videoBlockError(block, i, ids) {
   const path = `blocks.${i}`;
@@ -107,15 +114,21 @@ function videoBlockError(block, i, ids) {
     return issue(path + '.id', 'se esperaba un id estable (1–40 caracteres: minúsculas, números o guiones)');
   if (ids.has(block.id)) return issue(path + '.id', 'id de bloque repetido');
   ids.add(block.id);
-  if (!VIDEO_BLOCK_TYPES.includes(block.tipo)) return issue(path + '.tipo', 'se esperaba presentacion o explicacion');
+  if (!VIDEO_BLOCK_TYPES.includes(block.tipo)) return issue(path + '.tipo', 'se esperaba presentacion, explicacion o demo');
   if (block.tipo === 'presentacion') {
     if (typeof block.diapositiva !== 'string' || !block.diapositiva.trim())
       return issue(path + '.diapositiva', 'se requiere un id de diapositiva');
     if (!VIDEO_SLIDE_ID.test(block.diapositiva))
       return issue(path + '.diapositiva', 'se esperaba un id de diapositiva <id>.c<N>');
-    if (Object.hasOwn(block, 'paneles')) return issue(path + '.paneles', 'solo en explicacion');
+    if (Object.hasOwn(block, 'paneles')) return issue(path + '.paneles', 'solo en explicacion'); // mensaje histórico de presentacion
   } else {
     if (Object.hasOwn(block, 'diapositiva')) return issue(path + '.diapositiva', 'solo en presentacion');
+    if (block.tipo === 'demo') {
+      if (typeof block.pantalla !== 'string' || !VIDEO_CLIP_ID.test(block.pantalla))
+        return issue(path + '.pantalla', 'se esperaba un id de clip en kebab-case (minúsculas, números y guiones)');
+      if (Object.hasOwn(block, 'inicio_s') && (!Number.isFinite(block.inicio_s) || block.inicio_s < 0))
+        return issue(path + '.inicio_s', 'se esperaba un número finito mayor o igual que 0');
+    }
     if (Object.hasOwn(block, 'paneles')) {
       if (!Array.isArray(block.paneles)) return issue(path + '.paneles', 'se esperaba una lista');
       const text = blockText(block);
@@ -135,6 +148,20 @@ function videoBlockError(block, i, ids) {
   return null;
 }
 
+function videoChapterError(chapter, path) {
+  if (!object(chapter)) return issue(path, 'se esperaba un objeto');
+  const { numero, total, titulo } = chapter;
+  if (!Number.isInteger(numero) || numero < 1 || numero > 99)
+    return issue(path + '.numero', 'se esperaba un entero entre 1 y 99');
+  if (!Number.isInteger(total) || total < 2 || total > 12)
+    return issue(path + '.total', 'se esperaba un entero entre 2 y 12');
+  if (numero > total) return issue(path + '.numero', 'no puede superar el total de capítulos');
+  const trimmed = typeof titulo === 'string' && titulo.trim();
+  if (!trimmed || !VIDEO_CHAPTER_TITLE.test(titulo) || trimmed.split(/\s+/).length > 6)
+    return issue(path + '.titulo', 'se esperaba un título no vacío de hasta 48 caracteres y 6 palabras');
+  return null;
+}
+
 // El CRUD y la configuración genérica validan el mismo guion completo antes de guardar.
 export function videoScriptError(script) {
   const formato = script?.formato;
@@ -144,10 +171,24 @@ export function videoScriptError(script) {
   if (!Array.isArray(blocks)) return issue('blocks', 'se esperaba una lista');
   if (blocks.length > TELEPROMPTER_MAX_BLOCKS) return issue('blocks', tooManyBlocks(blocks));
   const ids = new Set();
+  let chapterCount = 0, chapterTotal;
   for (const [i, block] of blocks.entries()) {
     const error = videoBlockError(block, i, ids);
     if (error) return error;
+    if (!Object.hasOwn(block, 'capitulo')) continue;
+    const path = `blocks.${i}.capitulo`;
+    const chapterError = videoChapterError(block.capitulo, path);
+    if (chapterError) return chapterError;
+    const { numero, total } = block.capitulo;
+    if (numero !== chapterCount + 1)
+      return issue(path + '.numero', `se esperaba el capítulo ${chapterCount + 1}`);
+    chapterTotal ??= total;
+    if (total !== chapterTotal)
+      return issue(path + '.total', `debe coincidir con el total de capítulos (${chapterTotal})`);
+    chapterCount++;
   }
+  if (chapterTotal !== undefined && chapterCount !== chapterTotal)
+    return issue('blocks', `se esperaban ${chapterTotal} capítulos, se ${chapterCount === 1 ? 'encontró' : 'encontraron'} ${chapterCount}`);
   if (deck === undefined && blocks.some(block => block.tipo === 'presentacion'))
     return issue('deck', 'se requiere un deck para bloques presentacion');
   if (deck !== undefined && (typeof deck !== 'string' || !VIDEO_DECK_ID.test(deck)))
@@ -171,7 +212,7 @@ function cleanScript(s = {}, prev = {}) {
       id: formato ? b.id : String(b?.id || uid('b')).slice(0, 40),
       title: String(b?.title ?? `Bloque ${i + 1}`).slice(0, 120),
       text: blockText(b),
-      ...(formato && structuredClone(videoBlockFields(b))),
+      ...(formato && videoBlockFields(b)),
     })),
   };
 }
@@ -359,7 +400,7 @@ export class Teleprompter extends EventEmitter {
     return {
       id: s.id, title: s.title, ...video,
       blocks: (s.blocks || []).map(b => ({ id: b.id, title: b.title, text: b.text,
-        ...(video.formato && structuredClone(videoBlockFields(b))) })),
+        ...(video.formato && videoBlockFields(b)) })),
     };
   }
 

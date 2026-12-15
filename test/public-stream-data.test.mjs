@@ -6,7 +6,7 @@ import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
-import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
+import { FORMATO, recordedScript, chapterScript } from './helpers/recorded-script.mjs';
 import { call, mcp, toolResult, toolError } from './helpers/public-stream-mcp.mjs';
 
 const TIMELINE = '/api/timeline/v1';
@@ -231,6 +231,20 @@ test('S3/S4: MCP crea, edita y lee los guiones de vídeo con los campos intactos
   assert.ok(!renamed.isError);
   assert.deepEqual(await mcp(base, [call('ver_guion', { id: oldId })]),
     [toolResult({ script: { id: oldId, ...legacy, title: 'Renombrado' } })]);
+});
+
+test('S6/L14–L15: MCP crea, edita y devuelve demo y capítulos sin transformar los campos', async t => {
+  const { base } = await fixture(t);
+  const draft = chapterScript();
+  const [created] = await mcp(base, [call('crear_guion', { titulo: draft.title, bloques: draft.blocks, formato: FORMATO })]);
+  assert.ok(!created.isError, created.content[0].text);
+  const { activeId: id } = JSON.parse(created.content[0].text);
+  const check = () => mcp(base, [call('ver_guion', { id })]);
+  assert.deepEqual(await check(), [toolResult({ script: { id, ...draft } })]);
+  draft.blocks[2].inicio_s = 1.25;
+  const [edited] = await mcp(base, [call('editar_guion', { id, bloques: draft.blocks })]);
+  assert.ok(!edited.isError, edited.content[0].text);
+  assert.deepEqual(await check(), [toolResult({ script: { id, ...draft } })]);
 });
 
 test('S1: editar_guion permite editar solo el título, solo los bloques o los dos', async () => {

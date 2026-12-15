@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
 import { fakeObs } from './helpers/fake-obs.mjs';
-import { recordedScript } from './helpers/recorded-script.mjs';
+import { recordedScript, chapterScript } from './helpers/recorded-script.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const listen = server => new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -120,6 +120,14 @@ test('S6: los escritores de configuración rechazan un guion de vídeo inválido
     const f = await fixture(t);
     const file = await exp(f);
     const valid = { id: 'video-regression', ...recordedScript() };
+    const reject = async (bad, error) => {
+      file.config.teleprompter.scripts = [bad];
+      const bytes = await readFile(f.config), before = await f.snapshot();
+      const { status, body } = await submit(f, file);
+      assert.deepEqual({ status, body }, { status: 400, body: { error: 'teleprompter.scripts.0.' + error } });
+      assert.deepEqual(await readFile(f.config), bytes);
+      assert.deepEqual(await f.snapshot(), before);
+    };
     for (const [mutate, error] of [
       [s => { s.blocks[1].id = s.blocks[0].id; }, 'blocks.1.id: id de bloque repetido'],
       [s => { delete s.blocks[0].diapositiva; }, 'blocks.0.diapositiva: se requiere un id de diapositiva'],
@@ -130,14 +138,18 @@ test('S6: los escritores de configuración rechazan un guion de vídeo inválido
       [s => { s.deck = 'serie'; }, 'deck: se esperaba un deck <serie>/<slug> (minúsculas, números o guiones)'],
     ]) {
       const bad = structuredClone(valid); mutate(bad);
-      file.config.teleprompter.scripts = [bad];
-      const bytes = await readFile(f.config), before = await f.snapshot();
-      const { status, body } = await submit(f, file);
-      assert.equal(status, 400, error);
-      assert.deepEqual(body, { error: 'teleprompter.scripts.0.' + error });
-      assert.deepEqual(await readFile(f.config), bytes);
-      assert.deepEqual(await f.snapshot(), before);
+      await reject(bad, error);
     }
+    await t.test('demo sin pantalla', async () => {
+      const bad = { id: valid.id, ...chapterScript() };
+      delete bad.blocks[2].pantalla;
+      await reject(bad, 'blocks.2.pantalla: se esperaba un id de clip en kebab-case (minúsculas, números y guiones)');
+    });
+    await t.test('capítulos que no empiezan en 1', async () => {
+      const bad = structuredClone(valid);
+      bad.blocks[1].capitulo = { numero: 2, total: 2, titulo: 'Primer marcador' };
+      await reject(bad, 'blocks.1.capitulo.numero: se esperaba el capítulo 1');
+    });
   });
 });
 
@@ -165,6 +177,14 @@ test('S6: una edición por ruta interior valida el guion resultante, no solo el 
     assert.deepEqual(await f.ok('GET', scriptPath), script);
   }
   assert.equal(script.script.deck, deck);
+  await t.test('el primer marcador por ruta interior no puede ser el capítulo 2', async () => {
+    const path = 'teleprompter.scripts.1.blocks.1.capitulo';
+    const value = { numero: 2, total: 2, titulo: 'Marcador incorrecto' };
+    const { status, body } = await f.call('POST', '/api/config/set', { path, value });
+    assert.deepEqual({ status, body }, { status: 400, body: { error: path + '.numero: se esperaba el capítulo 1' } });
+    assert.deepEqual(await f.snapshot(), before);
+    assert.deepEqual(await f.ok('GET', scriptPath), script);
+  });
 });
 
 test('S6: PUT de configuración e importación portátil conservan deck y diapositiva', async t => {
@@ -178,6 +198,51 @@ test('S6: PUT de configuración e importación portátil conservan deck y diapos
   const [imported] = file.config.teleprompter.scripts;
   imported.deck = 'serie/otro-deck';
   imported.blocks[0].diapositiva = 'portada.c10';
+  const before = await f.snapshot();
+  const p = await preview(f, file);
+  assert.equal(p.status, 200);
+  assert.deepEqual(await f.snapshot(), before);
+  const result = await applyFingerprint(f, file, p.body.fingerprint);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await f.ok('GET', scriptPath), { script: imported });
+  assert.deepEqual((await exp(f)).config.teleprompter.scripts, [imported]);
+});
+
+test('S6/L14–L15: demo y capítulos pasan por configuración, rutas interiores y copia portátil', async t => {
+  const f = await fixture(t);
+  const script = { id: 'video-con-capitulos', ...chapterScript() };
+  const scriptPath = '/api/teleprompter/scripts/' + script.id;
+  const scriptsPath = 'teleprompter.scripts';
+  const demo = scriptsPath + '.0.blocks.2';
+  await f.ok('PUT', '/api/config', { teleprompter: { activeId: script.id, scripts: [script] } });
+  assert.deepEqual(await f.ok('GET', scriptPath), { script });
+
+  const set = (path, value) => f.call('POST', '/api/config/set', { path, value });
+  const antes = await f.snapshot();
+  for (const [field, value, reason] of [
+    ['pantalla', undefined, 'se esperaba un id de clip en kebab-case (minúsculas, números y guiones)'],
+    ['inicio_s', -1, 'se esperaba un número finito mayor o igual que 0'],
+    ['capitulo.numero', 2, 'se esperaba el capítulo 1'],
+  ]) {
+    const path = demo + '.' + field;
+    const { status, body } = await set(path, value);
+    assert.deepEqual({ status, body }, { status: 400, body: { error: path + ': ' + reason } });
+    assert.deepEqual(await f.snapshot(), antes);
+    assert.deepEqual(await f.ok('GET', scriptPath), { script });
+  }
+
+  script.blocks[2].capitulo.titulo = '  Título\tintacto  ';
+  const path = demo + '.capitulo.titulo', value = script.blocks[2].capitulo.titulo;
+  const changed = await set(path, value);
+  assert.deepEqual({ status: changed.status, body: changed.body }, { status: 200, body: { path, value } });
+  assert.deepEqual(await f.ok('GET', scriptPath), { script });
+  assert.deepEqual(await f.ok('POST', '/api/config/set', { path: scriptsPath, value: [script] }), { path: scriptsPath, value: [script] });
+
+  const file = await exp(f);
+  assert.deepEqual(file.config.teleprompter.scripts, [script]);
+  const [imported] = file.config.teleprompter.scripts;
+  imported.blocks[2].pantalla = 'otro-clip';
+  imported.blocks[2].inicio_s = 1.25;
   const before = await f.snapshot();
   const p = await preview(f, file);
   assert.equal(p.status, 200);

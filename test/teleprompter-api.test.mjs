@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
-import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
+import { FORMATO, recordedScript, chapterScript } from './helpers/recorded-script.mjs';
 
 async function start() {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-tp-'));
@@ -139,7 +139,9 @@ test('S3/S4: escritura y lectura HTTP conservan el formato, con un carácter UTF
     const edited = await call('PUT', url, { title: 'Editado' });
     assert.equal(edited.script.deck, draft.deck);
     assert.deepEqual(await call('GET', url), { script: { ...expected, title: 'Editado' } });
-    assert.equal((await call('GET', '/api/teleprompter')).script.deck, draft.deck);
+    const { script: playback } = await call('GET', '/api/teleprompter');
+    assert.equal(playback.deck, draft.deck);
+    for (const block of playback.blocks) assert.deepEqual(Object.keys(block), ['id', 'title', 'text', 'start', 'words', 'tokens']);
 
     // El guion antiguo conserva exactamente su forma, incluidos orden de claves y texto.
     const legacy = { title: 'Directo heredado', blocks: [{ id: 'Mi ID', title: 'Inicio', text: 'hola [nota]' }] };
@@ -177,6 +179,50 @@ test('S6: deck es opcional en un guion de vídeo sin bloques de presentación', 
   assert.deepEqual(await call('GET', url), { script: { id, ...draft, deck } });
 });
 
+test('S6/L14: un demo inicial puede omitir inicio_s, paneles, transicion y deck', async t => {
+  const { call, close } = await start();
+  t.after(close);
+  const draft = { title: 'Demo inicial', formato: FORMATO, blocks: [
+    { id: 'demo', title: 'Captura', text: 'Vamos a verlo.', tipo: 'demo', pantalla: 'clip' },
+  ] };
+  const { activeId: id } = await call('POST', '/api/teleprompter/scripts', draft);
+  assert.deepEqual(await call('GET', '/api/teleprompter/scripts/' + id), { script: { id, ...draft } });
+});
+
+test('S6/L14–L15: acepta dos bloques de apertura sin capítulo y conserva demo y capítulos en CRUD y snapshot', async t => {
+  const { call, close } = await start();
+  t.after(close);
+  const draft = chapterScript();
+  const { activeId: id } = await call('POST', '/api/teleprompter/scripts', draft);
+  const url = '/api/teleprompter/scripts/' + id;
+  const read = async () => {
+    assert.deepEqual(await call('GET', url), { script: { id, ...draft } });
+    const { script: { blocks } } = await call('GET', '/api/teleprompter');
+    const [, , demo, closing] = draft.blocks;
+    assert.deepEqual(blocks.map(({ id, title, text, start, words, tokens, ...metadata }) => metadata), [
+      {}, {}, { pantalla: demo.pantalla, inicio_s: demo.inicio_s, capitulo: demo.capitulo }, { capitulo: closing.capitulo },
+    ], 'el snapshot incluye los campos nuevos, no los paneles opacos');
+  };
+  await read();
+  draft.blocks[2].inicio_s = 1.25;
+  draft.blocks[2].paneles = [];
+  assert.equal((await call('PUT', url, { blocks: draft.blocks })).activeId, id);
+  await read();
+});
+
+test('S6/L14: admite un capítulo en presentacion y el total de 12 capítulos', async t => {
+  const { call, close } = await start();
+  t.after(close);
+  const draft = recordedScript();
+  const [presentacion, explicacion] = draft.blocks;
+  draft.blocks = Array.from({ length: 12 }, (_, i) => ({
+    ...(i === 0 ? presentacion : explicacion), id: 'capitulo-' + (i + 1),
+    capitulo: { numero: i + 1, total: 12, titulo: `Capítulo ${i + 1}` },
+  }));
+  const { activeId: id } = await call('POST', '/api/teleprompter/scripts', draft);
+  assert.deepEqual(await call('GET', '/api/teleprompter/scripts/' + id), { script: { id, ...draft } });
+});
+
 const prefix = 'Guion de vídeo no válido: ';
 test('S6: los rechazos HTTP de creación y edición no alteran los guiones, el activo ni el avance', async t => {
   const { app, base, call, close } = await start();
@@ -200,7 +246,7 @@ test('S6: los rechazos HTTP de creación y edición no alteran los guiones, el a
     ['id inválido', d => { d.blocks[0].id = 'A\n'; }, 'blocks.0.id: se esperaba un id estable (1–40 caracteres: minúsculas, números o guiones)'],
     ['id largo', d => { d.blocks[0].id = 'a'.repeat(41); }, 'blocks.0.id: se esperaba un id estable (1–40 caracteres: minúsculas, números o guiones)'],
     ['id repetido', d => { d.blocks[1].id = d.blocks[0].id; }, 'blocks.1.id: id de bloque repetido'],
-    ['tipo inválido', d => { d.blocks[0].tipo = 'presentación'; }, 'blocks.0.tipo: se esperaba presentacion o explicacion'],
+    ['tipo inválido', d => { d.blocks[0].tipo = 'presentación'; }, 'blocks.0.tipo: se esperaba presentacion, explicacion o demo'],
     ['diapositiva ausente', d => { delete d.blocks[0].diapositiva; }, 'blocks.0.diapositiva: se requiere un id de diapositiva'],
     ['diapositiva sin id', d => { d.blocks[0].diapositiva = ' '; }, 'blocks.0.diapositiva: se requiere un id de diapositiva'],
     ['diapositiva incompatible', d => { d.blocks[1].diapositiva = 'slide'; }, 'blocks.1.diapositiva: solo en presentacion'],
@@ -218,9 +264,56 @@ test('S6: los rechazos HTTP de creación y edición no alteran los guiones, el a
       [`deck inválido: ${JSON.stringify(value)}`, d => { d.deck = value; }, badDeck]),
     ['deck inválido sin presentación', d => { d.blocks.shift(); d.deck = 'sin-slash'; }, badDeck],
   ];
-  for (const [label, change, error] of cases) await t.test(label, async () => {
+  const badClip = 'pantalla: se esperaba un id de clip en kebab-case (minúsculas, números y guiones)';
+  const badStart = 'inicio_s: se esperaba un número finito mayor o igual que 0';
+  const demoCases = [
+    ['falta pantalla', b => { delete b.pantalla; }, badClip],
+    ...['', 'Captura', '-clip', 'clip-', 'clip--01', 'clip/01', 'clip_01', 'clip\n', 1].map(value =>
+      [`pantalla inválida: ${JSON.stringify(value)}`, b => { b.pantalla = value; }, badClip]),
+    ...[-0.25, '1.25', null, JSON.rawJSON('1e309')].map(value =>
+      [`inicio_s inválido: ${JSON.stringify(value)}`, b => { b.inicio_s = value; }, badStart]),
+    ['demo con diapositiva', b => { b.diapositiva = 'portada.c0'; }, 'diapositiva: solo en presentacion'],
+    ['demo sin transición obligatoria', b => { delete b.transicion; }, 'transicion: se esperaba suave, fuerte o marca'],
+    ['transición incorrecta en demo', b => { b.transicion = 'de marca'; }, 'transicion: se esperaba suave, fuerte o marca'],
+    ['paneles de demo no es lista', b => { b.paneles = {}; }, 'paneles: se esperaba una lista'],
+    ['panel de demo no es objeto', b => { b.paneles[0] = []; }, 'paneles.0: se esperaba un objeto'],
+    ['plantilla incorrecta en demo', b => { b.paneles[0].plantilla = 'flujo'; }, 'paneles.0.plantilla: se esperaba un id de plantilla de Montaje'],
+    ['clave no literal en demo', b => { b.paneles[0].clave = 'Palabra clave'; }, 'paneles.0.clave: se esperaba una palabra o frase literal del texto'],
+    ['contenido no es objeto en demo', b => { b.paneles[0].contenido = []; }, 'paneles.0.contenido: se esperaba un objeto'],
+  ];
+  for (const [label, change, error] of demoCases)
+    cases.push([label, d => change(d.blocks[2]), 'blocks.2.' + error, chapterScript]);
+
+  const chaptersOnly = () => {
+    const draft = chapterScript();
+    const { pantalla, inicio_s, ...explanation } = draft.blocks[2];
+    draft.blocks[2] = { ...explanation, tipo: 'explicacion' };
+    return draft;
+  };
+  const chapterCases = [
+    ...[null, []].map(value => [`capitulo no es objeto: ${JSON.stringify(value)}`, b => { b.capitulo = value; }, 'capitulo: se esperaba un objeto']),
+    ...[undefined, 0, 100, 1.5, '1'].map(value => [`numero inválido: ${JSON.stringify(value)}`, b => { b.capitulo.numero = value; },
+      'capitulo.numero: se esperaba un entero entre 1 y 99']),
+    ...[undefined, 1, 13, 2.5, '2'].map(value => [`total inválido: ${JSON.stringify(value)}`, b => { b.capitulo.total = value; },
+      'capitulo.total: se esperaba un entero entre 2 y 12']),
+    ['numero mayor que total', b => { b.capitulo.numero = 3; }, 'capitulo.numero: no puede superar el total de capítulos'],
+    ...[undefined, 42, '', ' \t\n', 'a'.repeat(49), 'uno dos tres cuatro cinco seis siete'].map(value =>
+      [`titulo inválido: ${JSON.stringify(value)}`, b => { b.capitulo.titulo = value; },
+        'capitulo.titulo: se esperaba un título no vacío de hasta 48 caracteres y 6 palabras']),
+  ];
+  for (const [label, change, error] of chapterCases)
+    cases.push([label, d => change(d.blocks[2]), 'blocks.2.' + error, chaptersOnly]);
+  cases.push(
+    ['el primer marcador no es 1', d => { d.blocks[2].capitulo.numero = 2; }, 'blocks.2.capitulo.numero: se esperaba el capítulo 1', chaptersOnly],
+    ['hay un salto de capítulo', d => { d.blocks[2].capitulo.total = 3; d.blocks[3].capitulo.total = 3; d.blocks[3].capitulo.numero = 3; },
+      'blocks.3.capitulo.numero: se esperaba el capítulo 2', chaptersOnly],
+    ['hay un capítulo repetido', d => { d.blocks[3].capitulo.numero = 1; }, 'blocks.3.capitulo.numero: se esperaba el capítulo 2', chaptersOnly],
+    ['cambia el total de capítulos', d => { d.blocks[3].capitulo.total = 3; }, 'blocks.3.capitulo.total: debe coincidir con el total de capítulos (2)', chaptersOnly],
+    ['falta un marcador de capítulo', d => { delete d.blocks[3].capitulo; }, 'blocks: se esperaban 2 capítulos, se encontró 1', chaptersOnly],
+  );
+  for (const [label, change, error, makeDraft = recordedScript] of cases) await t.test(label, async () => {
     const before = await readState();
-    const draft = recordedScript();
+    const draft = makeDraft();
     change(draft);
     for (const [method, target] of [['POST', '/api/teleprompter/scripts'], ['PUT', url]]) {
       const rejected = await fetch(base + target, { method, body: JSON.stringify(draft), signal: AbortSignal.timeout(5000) });
