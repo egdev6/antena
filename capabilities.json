@@ -1,8 +1,8 @@
 {
   "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
-  "version": "0.27.0",
-  "commit": "0968d86d517612933dd33036328e22f348d629ff",
+  "version": "0.28.0",
+  "commit": "1d8090bb4c5a41ba1cce5b387f49867420c7ed2b",
   "capabilities": [
     {
       "id": "api.actions",
@@ -1726,7 +1726,7 @@
           ]
         }
       },
-      "since": "0.27.0"
+      "since": "0.28.0"
     },
     {
       "id": "mcp_tool.crear_marca",
@@ -2135,7 +2135,7 @@
           ]
         }
       },
-      "since": "0.27.0"
+      "since": "0.28.0"
     },
     {
       "id": "mcp_tool.editar_mensaje",
@@ -4161,7 +4161,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.27.0"
+      "since": "0.28.0"
     },
     {
       "id": "mcp_tool.ver_overlay",
