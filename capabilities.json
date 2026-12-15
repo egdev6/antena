@@ -1709,7 +1709,7 @@
     {
       "id": "mcp_tool.crear_guion",
       "kind": "mcp_tool",
-      "purpose": "Crea y activa un guion de teleprompter, con formato de vídeo grabado opcional. En ese formato, deck es obligatorio si hay bloques presentacion.",
+      "purpose": "Crea y activa un guion de teleprompter, con formato de vídeo grabado opcional. En ese formato, deck es obligatorio si hay bloques presentacion; demo requiere pantalla y admite inicio_s y paneles. Cualquier bloque puede marcar el inicio de un capitulo.",
       "props": [
         "bloques",
         "deck",
@@ -2117,7 +2117,7 @@
     {
       "id": "mcp_tool.editar_guion",
       "kind": "mcp_tool",
-      "purpose": "Sustituye el título y/o los bloques completos de un guion; admite los ids y metadatos de vídeo grabado y conserva formato y deck si se omiten.",
+      "purpose": "Sustituye el título y/o los bloques completos de un guion; admite los ids y metadatos de vídeo grabado, incluidos pantalla e inicio_s en demo y capitulo en cualquier bloque, y conserva formato y deck si se omiten.",
       "props": [
         "bloques",
         "deck",
@@ -4151,7 +4151,7 @@
     {
       "id": "mcp_tool.ver_guion",
       "kind": "mcp_tool",
-      "purpose": "Lee un guion guardado con sus bloques y sus metadatos de vídeo grabado (incluido deck si se declaró), sin activarlo.",
+      "purpose": "Lee un guion guardado con sus bloques y sus metadatos de vídeo grabado (incluidos pantalla e inicio_s en demo, capitulo y deck si se declararon), sin activarlo.",
       "props": [
         "id"
       ],

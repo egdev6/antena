@@ -53,14 +53,17 @@ In `video-grabado/1`, the root `deck` is a string matching `^[a-z0-9-]+/[a-z0-9-
 With this format, script reads include `formato`, `deck` when present, and the saved block fields, in addition to `title` and `text`:
 
 - `id`: stable, unique within the script; must match `^[a-z0-9][a-z0-9-]{0,39}$`. Pass the ID from the source script; Antena doesn't generate or change it.
-- `tipo`: `presentacion` or `explicacion`.
-- `diapositiva`: the Pizarra export basename from `pnpm slides`, matching `^[a-z0-9]+(?:-[a-z0-9]+)*\.c(?:0|[1-9][0-9]*)$` (e.g. `una-ficha-ocupa-una-fila.c2`; `c0` is the state before any clicks). Required for `presentacion`, not allowed for `explicacion`.
-- `paneles`: optional array (including `[]`), only for `explicacion`. Each entry has `plantilla`, `clave` (a literal word or phrase in the block's `text`), and `contenido` (an opaque JSON object for Montaje, not interpreted by Antena). The template IDs are `largo/flujo`, `largo/tabla`, `largo/checklist`, `largo/codigo`, `largo/cifra`, `largo/antes-despues`, `largo/linea-tiempo`, and `largo/callout`.
+- `tipo`: `presentacion`, `explicacion` or `demo`.
+- `diapositiva`: the Pizarra export basename from `pnpm slides`, matching `^[a-z0-9]+(?:-[a-z0-9]+)*\.c(?:0|[1-9][0-9]*)$` (e.g. `una-ficha-ocupa-una-fila.c2`; `c0` is the state before any clicks). Required for `presentacion` and forbidden for the other types.
+- `pantalla`: required for `demo`, a screen-recording clip ID matching `^[a-z0-9]+(?:-[a-z0-9]+)*$` (e.g. `captura-01`). Antena validates the ID's shape; Montaje resolves the clip through `pantallas.json`.
+- `inicio_s`: optional for `demo`, a finite number of seconds greater than or equal to zero.
+- `paneles`: optional array (including `[]`), only for `explicacion` and `demo`. Each entry has `plantilla`, `clave` (a literal word or phrase in the block's `text`), and `contenido` (an opaque JSON object for Montaje, not interpreted by Antena). The template IDs are `largo/flujo`, `largo/tabla`, `largo/checklist`, `largo/codigo`, `largo/cifra`, `largo/antes-despues`, `largo/linea-tiempo`, and `largo/callout`.
 - `transicion`: `suave`, `fuerte` or `marca` (entry transition intent). Only the first block may omit it.
+- `capitulo`: optional for any block type. Mark only the first block of each chapter with `{ numero, total, titulo }`. `numero` is an integer from 1 to 99 and cannot exceed `total`, an integer from 2 to 12. `titulo` cannot be blank and has at most 48 characters and six whitespace-separated words (counted after trimming, without changing the saved title). Unmarked opening blocks are allowed. The first marker must be chapter 1, and all markers must run consecutively through the same declared `total`, with no gaps or repeats.
 
 Invalid scripts return 400 without replacing a saved script, changing the active script, or moving playback. Configuration writes and portable import preview/apply also validate complete video scripts before saving. The limits remain 50 scripts, 500 blocks per script and 1,000,000 for the combined JSON of all saved scripts (UTF-8 bytes when a video-format script is present, legacy character count otherwise). Script POST and PUT decode UTF-8 across HTTP body chunks, including a multibyte character split between chunks.
 
-Use the saved-script endpoint to get the block metadata; the playback snapshot adds only the root `formato` and `deck` (when present) and doesn't send the opaque panel data over SSE. Portable configuration backups (JSON and ZIP) omit keys matching the credential-name filter, even inside opaque `contenido` (for example `lexerTokens`). For a lossless script round-trip, use the script API or its MCP tools, not a configuration backup.
+Use the saved-script endpoint for full block metadata. The playback snapshot includes the root `formato` and `deck` and the block fields `pantalla`, `inicio_s` and `capitulo` when present. It still doesn't send opaque panel data over SSE. Portable configuration backups (JSON and ZIP) omit keys matching the credential-name filter, even inside opaque `contenido` (for example `lexerTokens`). For a lossless script round-trip, use the script API or its MCP tools, not a configuration backup.
 
 ## Teleprompter video takes
 

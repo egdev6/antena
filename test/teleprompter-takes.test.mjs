@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { call, mcp, toolResult, toolError } from './helpers/public-stream-mcp.mjs';
-import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
+import { FORMATO, recordedScript, chapterScript } from './helpers/recorded-script.mjs';
 
 const START = 1_750_000_000_000;
 const TAKES = '/api/teleprompter/takes';
@@ -151,6 +151,25 @@ test('S2/S5/S7/S8/S9: una toma confirmada devuelve entradas y repeticiones por H
   for (const malformed of ['%zz', '%2F' + id, 'invalid']) assert.deepEqual(await f.get(`${TAKES}/${malformed}`, 400), BAD_ID);
   assert.deepEqual(await f.get(`${TAKES}/${MISSING}`, 404), NO_TAKE);
   assert.deepEqual(await f.get(TAKES), list);
+});
+
+test('S6/L14: la toma marca las entradas y repeticiones de un demo por id de bloque', async t => {
+  const f = await fixture(t);
+  const draft = chapterScript();
+  const { activeId: scriptId } = await f.request('POST', '/api/teleprompter/scripts', draft);
+  const [hook, , demo] = draft.blocks;
+  f.status(AVAILABLE);
+  assert.deepEqual(await f.video('start'), started);
+  f.status({ recording: true });
+  const { takes: [header] } = await f.get(TAKES);
+  f.clock.advance(25);
+  await f.control('block', demo.id);
+  f.clock.advance(25);
+  await f.control('block', demo.id);
+  const mark = marksFor(scriptId, draft.title);
+  assert.deepEqual(await f.get(`${TAKES}/${header.id}`), {
+    take: { ...header, marks: [mark(hook, 0, false, 0), mark(demo, 2, false, 25), mark(demo, 2, true, 50)] },
+  });
 });
 
 test('S8: el temporizador no salta notas ni pierde cruces si despierta después de dos fronteras', async t => {

@@ -10,3 +10,14 @@ export const recordedScript = () => ({
     { id: 'c', title: 'Cierre', text: 'fin aquí ahora', tipo: 'explicacion', paneles: [], transicion: 'marca' },
   ],
 });
+
+export const chapterScript = () => {
+  const { title, formato, blocks: [, explanation, closing] } = recordedScript();
+  return { title, formato, blocks: [
+    { id: 'hook', title: 'Gancho', text: 'Vamos a verlo.', tipo: 'explicacion' },
+    { id: 'intro', title: 'Introducción', text: 'Una breve introducción.', tipo: 'explicacion', transicion: 'suave' },
+    { ...explanation, tipo: 'demo', pantalla: 'captura-01', inicio_s: 0,
+      capitulo: { numero: 1, total: 2, titulo: '  Uno\tdos  tres\ncuatro cinco seis  ' } },
+    { ...closing, capitulo: { numero: 2, total: 2, titulo: 'á'.repeat(48) } },
+  ] };
+};
