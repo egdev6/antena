@@ -72,6 +72,7 @@
     "test/meld-scenes.test.mjs",
     "test/meld-stream-control.test.mjs",
     "test/meld-terminal-close.test.mjs",
+    "test/meter-throttle.test.mjs",
     "test/obs-config.test.mjs",
     "test/obs-filters.test.mjs",
     "test/obs-meters.test.mjs",
