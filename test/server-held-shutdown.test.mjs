@@ -73,7 +73,6 @@ async function runScenario(t, scenario, forceTerminate = false) {
   const h = await launchChildOnFreePort({
     launch: port => crearHijo(t, root, scenario, port),
     ready: h => h.ready(),
-    output: h => h.stdout + h.stderr, // aquí son cadenas, no funciones
   });
   return await ejecutarEscenario(h, scenario, forceTerminate);
 }
