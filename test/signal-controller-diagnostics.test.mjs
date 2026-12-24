@@ -81,6 +81,25 @@ test('complete-publish admite únicamente operaciones, categorías y códigos ac
   }
 });
 
+test('request-read muestra sólo un código Win32 permitido del launch y la fase esperados', () => {
+  const failure = requestReadNativeCode => ({ ...report('request-read'), requestReadNativeCode });
+  for (const nativeCode of nativeCodes) {
+    const error = signalChild.controllerFailure({ ...failure(nativeCode), path: 'PRIVATE_CANARY' }, launchId);
+    assert.equal(error.message, `Native signal controller failed (phase: request-read); read: win32/${nativeCode}`);
+    assert.equal(error.code, 'ERR_SIGNAL_CONTROLLER');
+    assert.deepEqual(Object.keys(error), ['code']);
+    assert.equal(error.cause, undefined);
+  }
+  for (const value of [undefined, null, 0, 34, 32.5, 0x80070020, '32', 'PRIVATE_CANARY', { code: 32 }]) {
+    const error = signalChild.controllerFailure(failure(value), launchId);
+    assert.equal(error.message, 'Native signal controller failed (phase: request-read)');
+  }
+  assert.equal(signalChild.controllerFailure({ ...failure(32), phase: 'request-validate' }, launchId).message,
+    'Native signal controller failed (phase: request-validate)');
+  assert.equal(signalChild.controllerFailure(failure(32), 'otro-launch').message,
+    'Native signal controller failed (phase: unknown)');
+});
+
 test('diagnóstico incompleto, incompatible o con campos ajenos conserva exactamente el mensaje previo', () => {
   const valid = { operation: 'replace', kind: 'win32', nativeCode: 32 };
   const invalid = [null, undefined, false, 7, 'PRIVATE_CANARY', [], [valid], {},
@@ -139,10 +158,23 @@ test('C# limita códigos y categorías sin reenviar HRESULT completo ni texto de
     assert.ok(write.includes(`exception is ${type}`));
     assert.ok(write.includes(`"${kind}"`));
   }
-  assert.match(write, /\(hresult & 0xFFFF0000u\) == 0x80070000u/);
-  assert.match(write, /AllowedNativeCode\(\(int\)\(hresult & 0xFFFFu\)\)/);
-  assert.match(write, /kind != "unknown"/);
-  assert.doesNotMatch(write, /Message|ToString|GetLastWin32Error|Data|StackTrace/);
+  assert.match(write, /kind != "unknown" \? AllowedHResultCode\(exception\) : null/);
+  const hresult = csMethod('AllowedHResultCode');
+  assert.match(hresult, /\(hresult & 0xFFFF0000u\) == 0x80070000u/);
+  assert.match(hresult, /AllowedNativeCode\(\(int\)\(hresult & 0xFFFFu\)\)/);
+  for (const method of [write, hresult]) assert.doesNotMatch(method, /Message|ToString|GetLastWin32Error|Data|StackTrace/);
+});
+
+test('PowerShell lee peticiones y cancelaciones con UTF-8 y compartición de escritura y borrado', () => {
+  const source = psSource();
+  const read = source.match(/    function Read-ControlFile\([^]*?\n    \}/)?.[0];
+  assert.ok(read);
+  assert.match(read, /\[IO\.File\]::Open\(\$file, 'Open', 'Read', \[IO\.FileShare\]'ReadWrite, Delete'\)/);
+  assert.match(read, /\[IO\.StreamReader\]::new\(\$stream, \[Text\.Encoding\]::UTF8\)/);
+  assert.match(read, /return \$reader\.ReadToEnd\(\)/);
+  assert.match(read, /finally \{\s*if \(\$null -ne \$reader\) \{ \$reader\.Dispose\(\) \}\s*else \{ \$stream\.Dispose\(\) \}/);
+  assert.match(source, /\$cancel = Read-ControlFile \$file \| ConvertFrom-Json/);
+  assert.match(source, /\$request = Read-ControlFile \$requestPath \| ConvertFrom-Json/);
 });
 
 test('PowerShell captura el snapshot antes de publicar y deja intacto el payload FILETIME nativo', () => {
@@ -154,7 +186,9 @@ test('PowerShell captura el snapshot antes de publicar y deja intacto el payload
   assert.match(runtimeCatch, /if \(\$phase -eq 'complete-publish' -and \$null -ne \$publishFailure\) \{\s*\$errorReport.publishFailure = @\{ operation = \$publishFailure.Operation; kind = \$publishFailure.Kind;\s*nativeCode = \$publishFailure.NativeCode \}\s*\}/);
   assert.ok(runtimeCatch.indexOf('$publishFailure =') < runtimeCatch.indexOf("Publish 'error.json'"));
   assert.doesNotMatch(runtimeCatch, /\$_|\$Error\b|Exception|Message|HResult|GetLastWin32Error/i);
-  assert.deepEqual([...runtimeCatch.matchAll(/\$errorReport\.([a-zA-Z]+) =/g)].map(match => match[1]), ['publishFailure']);
+  assert.match(runtimeCatch, /if \(\$phase -eq 'request-read' -and \$null -ne \$requestReadNativeCode\) \{\s*\$errorReport\.requestReadNativeCode = \$requestReadNativeCode\s*\}/);
+  assert.deepEqual([...runtimeCatch.matchAll(/\$errorReport\.([a-zA-Z]+) =/g)].map(match => match[1]),
+    ['publishFailure', 'requestReadNativeCode']);
 });
 
 test('reporte PowerShell sólo serializa identidad, código fijo y fase literal acotada', () => {
@@ -168,6 +202,11 @@ test('reporte PowerShell sólo serializa identidad, código fijo y fase literal 
   }
   const saved = [...source.matchAll(/^\s*\$requestFailurePhase = (.+)$/gm)].map(match => match[1].trim());
   assert.deepEqual(saved, ['$phase']);
+  const rejection = source.match(/\$requestFailurePhase = \$phase[^]*?Publish \('ack-\{0:D10\}\.json' -f \$sequence\) \$ack/)?.[0];
+  assert.ok(rejection);
+  assert.match(rejection, /\$ack\.phase = \$requestFailurePhase/);
+  assert.match(rejection, /if \(\$requestFailurePhase -eq 'request-read'\) \{[^]*?\$requestReadNativeCode = \[SignalHost\]::AllowedHResultCode\(\$_\.Exception\.GetBaseException\(\)\)/);
+  assert.match(rejection, /if \(\$null -ne \$requestReadNativeCode\) \{ \$ack\.requestReadNativeCode = \$requestReadNativeCode \}/);
   const payload = source.match(/\$errorReport = @\{([^\n]+)\}/)?.[1];
   assert.ok(payload);
   assert.equal(payload.trim(), "launchId = [string]$config.launchId; code = 'NATIVE_CONTROLLER_FAILURE'; phase = $phase");
