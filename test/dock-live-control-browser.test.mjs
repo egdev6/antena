@@ -4,13 +4,13 @@
 // test/helpers/fake-meld.mjs: escenas, pistas y gainUpdated salen de ahí.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
 import { closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, buttonByText, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const LONG_VERTICAL = 'Invitado con la pantalla compartida y el chat encima de la cámara [Vertical]';
 
@@ -35,7 +35,7 @@ async function start(t) {
   if (!bin) return null;
   const meld = fakeMeld(meldItems());
   await new Promise(r => meld.server.listen(0, '127.0.0.1', r));
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'dock-live-'));
+  const dataDir = await tempDir('dock-live-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;

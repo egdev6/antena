@@ -3,16 +3,16 @@
 // Fixtures sintéticos en directorios temporales: nunca toca data/ real.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, writeFile, rm, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { convertLegacyGoals, splitEventsOffsets, platformValue, EVENTS_SPLIT } from '../src/goals.mjs';
 import { Store } from '../src/store.mjs';
 import { Session } from '../src/session.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const tmp = async files => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'goals-128-'));
+  const dir = await tempDir('goals-128-');
   for (const [name, body] of Object.entries(files)) await writeFile(path.join(dir, name), JSON.stringify(body, null, 2));
   return dir;
 };
@@ -168,7 +168,7 @@ test('sesión persistida con marker y clave @ corrupta: Session.load rechaza y n
 });
 
 test('primary corrupto + backup válido con offset legacy: recuperación y reparto en el mismo arranque', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'goals-128-recovery-'));
+  const dir = await tempDir('goals-128-recovery-');
   const backup = { id: '2026-01-01T00-00-00-000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', startedAt: '2026-01-01T00:00:00.000Z', events: [], notes: [], goalOffsets: { events: 8 } };
   await writeFile(path.join(dir, 'session-current.backup.json'), JSON.stringify(backup));
   await writeFile(path.join(dir, 'session-current.json'), '{ esto no es json');
@@ -249,8 +249,8 @@ test('el valor de un goal de sesión usa offsets con plataforma: goalValue(metri
       { id: '2', type: 'superchat', vars: { amount: 3 } },
     ] },
   });
+  const s = await new Session(dir).load();
   try {
-    const s = await new Session(dir).load();
     assert.equal(s.goalValue('follows', 'twitch'), 6);            // 1 real + 5 legacy fallback (métrica single-platform)
     assert.equal(s.goalValue('follows', 'youtube'), 5);
     assert.equal(s.goalValue('superchats', 'youtube'), 3);
@@ -260,7 +260,11 @@ test('el valor de un goal de sesión usa offsets con plataforma: goalValue(metri
     assert.equal(s.goalValue('events', 'youtube'), 1);            // twitch no contamina youtube
     s.setGoalValue('events', 9, 'youtube');
     assert.equal(s.goalValue('events', 'youtube'), 9);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally {
+    // Flush the debounced offset writes before removing their destination.
+    await s.flush();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // ---------- esquema y API ----------

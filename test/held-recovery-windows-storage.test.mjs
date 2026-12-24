@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHeldRecovery } from '../src/held-recovery.mjs';
 import { windowsHeldEnvironment } from '../src/held-recovery-windows.mjs';
 import { buildCustomAlert } from '../src/alerts.mjs';
 import { ELEVATED_SKIP, windowsElevated } from './helpers/windows-elevation.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const ids = [1, 2, 3].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
 const now = () => '2026-10-17T12:00:00.000Z';
 const alert = () => buildCustomAlert({ text: '{message}', actions: [{ kind: 'command', command: 'PRIVATE-COMMAND' }] }, { message: 'PRIVATE-TEXT' }, {});
 // Real filesystem operations, injected ACL capability only: NOT a native privacy test.
 async function setup() {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'held-connect-'));
+  const dir = await tempDir('held-connect-');
   const calls = [];
   const local = p => process.platform === 'win32' ? p : p.replaceAll('\\', '/');
   const io = { ...fs };
@@ -199,7 +199,7 @@ test('el lector acotado de metadatos de Windows rechaza fallos de esquema, corru
 test('almacenamiento NTFS real y aislado de Windows: helper por defecto, alerta privada completa, DACL, no-replace y evidencia bloqueada',
   { skip: process.platform !== 'win32' ? 'Requires real Windows/NTFS/PowerShell ACLs; NOT validated on Linux'
     : windowsElevated() ? ELEVATED_SKIP : false }, async () => {
-    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'heldconnect26-'));
+    const scratch = await tempDir('heldconnect26-');
     const systemRoot = 'C:\\Windows'; // Explicit standard-installation harness trust, no ambient environment copy.
     const env = windowsHeldEnvironment({ systemRoot, tempDir: scratch });
     const exe = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

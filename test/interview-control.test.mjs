@@ -3,10 +3,9 @@
 // timeline mark per shown question and the warnings without an active interview.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const PACK = {
   version: 1, id: 'directo', title: 'Entrevista en directo', guest: { name: 'Ana' },
@@ -24,8 +23,7 @@ const PACK = {
 const NOTES = /NOTA-PRIVADA/;
 
 async function start(t) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-interview-control-'));
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const dataDir = await tempDir('antena-interview-control-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -33,7 +31,7 @@ async function start(t) {
     const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => null) };
   };
-  t.after(() => new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }));
+  t.after(async () => { await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); });
   return { app, base, api };
 }
 

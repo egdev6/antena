@@ -3,15 +3,15 @@
 // Sirve para diagnosticar eventos que la plataforma envía y Antena descarta.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { RawEventLog } from '../src/raw-events.mjs';
 import { YouTube } from '../src/youtube.mjs';
 import { Twitch } from '../src/twitch.mjs';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
-const tmp = () => mkdtemp(path.join(tmpdir(), 'antena-raw-'));
+const tmp = () => tempDir('antena-raw-');
 const lines = async file => (await readFile(file, 'utf8')).trim().split('\n').map(l => JSON.parse(l));
 
 test('RawEventLog añade una línea JSON por evento con plataforma, tipo, handled y payload', async t => {

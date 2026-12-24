@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 async function start(opts = {}) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-desk-'));
+  const dataDir = await tempDir('egdev-desk-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {}, ...opts });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -15,7 +15,7 @@ async function start(opts = {}) {
     const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), { status: r.status }); return d;
   };
-  return { app, base, call, close: () => new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); }) };
+  return { app, base, call, close: async () => { await new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); } };
 }
 
 test('fuentes de Meld: cada capa con URL y tamaño, un objetivo por cada objetivo configurado', async () => {

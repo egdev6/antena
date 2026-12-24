@@ -4,10 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 function sink() {
   const res = new EventEmitter();
@@ -19,7 +18,7 @@ function sink() {
 }
 
 async function fixture(t) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'antena-panel-config-sync-'));
+  const dir = await tempDir('antena-panel-config-sync-');
   const app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), log: () => {} });
   t.after(() => app.closeHttp());
   const panel = sink(), widget = sink();

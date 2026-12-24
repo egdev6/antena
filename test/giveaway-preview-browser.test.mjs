@@ -2,22 +2,22 @@
 // settings (title, prize), and switches to the real widget once the giveaway opens.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, skipIfNoBrowserOrUi, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 async function start(t) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-giveaway-68-'));
+  const dataDir = await tempDir('egdev-giveaway-68-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const api = (method, url, body) => fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
     .then(async r => { if (!r.ok) throw new Error(`${method} ${url}: ${r.status}`); return r.json(); });
-  return { base, api, close: () => new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }) };
+  return { base, api, close: async () => { await new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); } };
 }
 
 test('giveaway widget demo uses the saved title and prize and creates no entries', { timeout: 90000 }, async t => {

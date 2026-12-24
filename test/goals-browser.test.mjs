@@ -11,6 +11,7 @@ import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, waitDom, buttonByText } from './helpers/react-browser.mjs';
 import { goalsBrowserUi, seedTwitchTotals } from './helpers/goals-browser-app.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const SHOTS = await mkdtemp(path.join(process.env.ANTENA_GOAL_SCREENSHOTS_ROOT || tmpdir(), 'egdev-128-shots-'));
@@ -28,7 +29,12 @@ async function start(t) {
   await seedTwitchTotals(app);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  return { bin: ui.bin, app, base, close: async () => { app.timers.stop(); await app.channelTotals.flush(); app.server.closeAllConnections(); app.server.close(); } };
+  const close = async () => {
+    app.timers.stop();
+    // The test's after hook removes dataDir; all app writers must be done first.
+    await closeAll(() => app.channelTotals.flush(), () => app.closeHttp(), () => settleApp(app));
+  };
+  return { bin: ui.bin, app, base, close };
 }
 
 const dom = (chrome, expr) => evaluateChrome(chrome.cdp, expr, { timeoutMs: 12000 });

@@ -3,12 +3,12 @@
 // que se copia) y la vista previa va siempre en la columna derecha.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const dom = (chrome, expr) => evaluateChrome(chrome.cdp, expr, { timeoutMs: 12000 });
 const api = (base, method, url, body) => fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async r => { if (!r.ok) throw new Error(`${method} ${url}: ${r.status}`); return r.json(); });
@@ -42,7 +42,7 @@ const PROBE = `(() => {
 test('O3.3 páginas de widgets: fuente de navegador primero a la izquierda y vista previa a la derecha', { timeout: 180000 }, async t => {
   const bin = await skipIfNoBrowserOrUi(t);
   if (!bin) return;
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-o33-'));
+  const dataDir = await tempDir('egdev-o33-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -114,6 +114,6 @@ test('O3.3 páginas de widgets: fuente de navegador primero a la izquierda y vis
     await dom(chrome, `location.hash = ${JSON.stringify('#/widgets/objetivos/' + encodeURIComponent(goal.id))}`);
     await waitDom(chrome.cdp, `!!document.querySelector('[data-tour="goals-editor"] .widget-layout')`, { timeoutMs: 12000 });
   } finally {
-    await closeAll(() => chrome && closeChrome(chrome), () => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(); });
+    await closeAll(() => chrome && closeChrome(chrome), async () => { app.timers.stop(); app.server.closeAllConnections(); await new Promise(r => app.server.close(r)); await settleApp(app); });
   }
 });

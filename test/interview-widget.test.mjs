@@ -2,10 +2,10 @@
 // item reaches widgets over SSE (`interview`) on connect, select, edit and delete, without notes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp, WIDGETS } from '../src/server.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const PACK = {
   version: 1, id: 'demo-entrevista', title: 'Entrevista de prueba', guest: { name: 'Ana' },
@@ -17,7 +17,7 @@ const PACK = {
 };
 
 async function start(t) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-interview-widget-'));
+  const dataDir = await tempDir('antena-interview-widget-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -26,7 +26,7 @@ async function start(t) {
     const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => null) };
   };
-  return { app, base, api, close: () => new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }) };
+  return { app, base, api, close: async () => { await new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); } };
 }
 
 /** Opens the SSE stream of a widget client and keeps every `interview` event it receives. */

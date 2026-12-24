@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const SERVER_URL = new URL('../src/server.mjs', import.meta.url).href;
 const STORE_URL = new URL('../src/store.mjs', import.meta.url).href;
@@ -208,8 +208,8 @@ console.log('LISTENER-OWNERSHIP:OK:' + mode);
 `;
 
 async function runChild(mode) {
-  // Retain synthetic files for inspection, confined to the explicitly allowed scratch prefix.
-  const root = await mkdtemp(path.join(tmpdir(), 'rj26-'));
+  // Synthetic files only, confined to this scratch; removed when the file ends (#237).
+  const root = await tempDir('rj26-');
   const home = path.join(root, 'home');
   const temp = path.join(root, 'tmp');
   await mkdir(home, { mode: 0o700 });

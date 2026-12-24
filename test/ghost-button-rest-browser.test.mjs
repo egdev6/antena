@@ -1,12 +1,12 @@
 // #148: ghost controls remain identifiable without hover, across panel views and states.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const button = text => `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 const ghost = button('Vaciar');
@@ -39,12 +39,12 @@ function assertHairline(shadow) {
 test('S4: panel ghost buttons have an identifiable resting state without losing interaction states', { timeout: 120000 }, async t => {
   const bin = await skipIfNoBrowserOrUi(t);
   if (!bin) return;
-  const dir = await mkdtemp(path.join(tmpdir(), 'antena-ghost-rest-'));
+  const dir = await tempDir('antena-ghost-rest-');
   let app, chrome;
   t.after(async () => {
     try { if (chrome) await closeChrome(chrome); }
     finally {
-      try { if (app) { app.timers.stop(); await app.closeHttp(); } }
+      try { if (app) { app.timers.stop(); await app.closeHttp(); await settleApp(app); } }
       finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
     }
   });

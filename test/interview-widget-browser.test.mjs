@@ -3,12 +3,12 @@
 // nothing approved is active and the Widgets › Entrevista demo preview.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const LONG_Q = ('Cuando miras atrás, a esos primeros meses sin audiencia, sin dinero y con muchísimas dudas sobre si merecía la pena seguir, ¿qué decisión concreta lo cambió todo? ').repeat(3).slice(0, 500).trim();
 const LONG_POST = 'Hoy hace un año publiqué mi primer proyecto abierto. Tuvo tres estrellas, dos de ellas de mi familia. Lo cuento porque a veces olvidamos que todo lo que ahora parece sólido empezó siendo una cosa pequeña, torpe y bastante fea. '.repeat(3).trim();
@@ -35,7 +35,7 @@ const PACK = {
 async function start(t) {
   const bin = await findChrome();
   if (!bin) { t.skip('sin Chrome local; define CHROME_PATH para ejecutar las pruebas de navegador'); return null; }
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-interview-browser-'));
+  const dataDir = await tempDir('antena-interview-browser-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const mediaDir = path.join(dataDir, 'media');
   await mkdir(mediaDir, { recursive: true });

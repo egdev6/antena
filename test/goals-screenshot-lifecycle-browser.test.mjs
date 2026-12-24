@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findChrome } from './helpers/react-browser.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const fixture = fileURLToPath(new URL('./goals-browser.test.mjs', import.meta.url));
 
@@ -33,7 +34,7 @@ const screenshots = async root => (await readdir(root)).filter(name => name.star
 test('goal screenshots use a fresh directory that is removed after a passing browser test', { timeout: 120000 }, async t => {
   const bin = await findChrome();
   if (!bin) return t.skip('Chrome is not available');
-  const root = await mkdtemp(path.join(tmpdir(), 'antena-goal-shots-success-'));
+  const root = await tempDir('antena-goal-shots-success-');
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const result = await probe(root, bin);
   assert.equal(result.signal, null, result.output);
@@ -48,7 +49,7 @@ test('goal screenshots are removed with an isolated nested screenshot path', { t
   // Nest only the screenshot root. Chrome keeps the inherited temporary root: its
   // Crashpad/singleton Unix sockets live there and fail (SIGTRAP, ENOENT) once the
   // path exceeds the ~107-byte socket limit, which deep sandbox paths can reach.
-  const parent = await mkdtemp(path.join(tmpdir(), 'antena-recording-baseline-corrected-'));
+  const parent = await tempDir('antena-recording-baseline-corrected-');
   t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const root = await mkdtemp(path.join(parent, 'antena-goal-shots-success-'));
   const result = await probe(root, bin);
@@ -59,7 +60,7 @@ test('goal screenshots are removed with an isolated nested screenshot path', { t
 });
 
 test('goal screenshots are retained and reported when a browser test fails', { timeout: 120000 }, async t => {
-  const root = await mkdtemp(path.join(tmpdir(), 'antena-goal-shots-failure-'));
+  const root = await tempDir('antena-goal-shots-failure-');
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   // Node rejects Chrome's command-line flags, deterministically failing browser startup.
   const result = await probe(root, process.execPath);

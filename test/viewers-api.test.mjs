@@ -3,16 +3,15 @@
 // de POST /api/viewers/check y récord a mano con validación de plataforma.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { sanitizeConfig } from '../src/config-schema.mjs';
 import { ViewerWatch, DEFAULT_VIEWERS } from '../src/viewers.mjs';
 import { DEFAULT_CONFIG } from '../src/store.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-viewers-'));
+  const dataDir = await tempDir('egdev-viewers-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -20,7 +19,7 @@ async function start() {
     const r = await fetch(base + p, { method, body: body === undefined ? undefined : JSON.stringify(body) });
     const d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), { status: r.status }); return d;
   };
-  return { app, base, call, close: () => new Promise(r => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }) };
+  return { app, base, call, close: async () => { await new Promise(r => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); } };
 }
 
 test('PUT /api/viewers/settings persiste vía store.patchConfig (CONFIG_SCHEMA)', async () => {

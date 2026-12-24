@@ -2,12 +2,12 @@
 // that the same nodes are still on screen, without restarting unrelated animations.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -15,7 +15,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function withApp(t, run) {
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la regresión de navegador');
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-overlay-dom-'));
+  const dataDir = await tempDir('antena-overlay-dom-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));

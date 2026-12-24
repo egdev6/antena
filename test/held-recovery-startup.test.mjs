@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const exec = promisify(execFile);
 const SERVER = new URL('../src/server.mjs', import.meta.url).href;
@@ -133,7 +133,7 @@ console.log(JSON.stringify({ status, again, mcp, logs, saved, held, closeCode, i
 `;
 
 async function run(t, scenario) {
-  const root = await mkdtemp(path.join(tmpdir(), 'boot-'));
+  const root = await tempDir('boot-');
   const dir = path.join(root, 'data'); await mkdir(dir, { mode: 0o700 });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
     ANTENA_DATA: dir, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };
