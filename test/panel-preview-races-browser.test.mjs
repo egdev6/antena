@@ -1,4 +1,4 @@
-// Real compiled panel + createApp. Transport gates retain actual HTTP responses, never SSE.
+// Real compiled panel + createApp. CDP gates hold HTTP responses; the stream probe holds config delivery.
 // Run this file sequentially: each test owns one Chrome and releases every paused request.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,11 +26,16 @@ async function within(promise, label, ms = 6000) {
   } finally { clearTimeout(timer); }
 }
 
-// Observe real boot/stream delivery. Only the response-first experiment queues config
-// frames; release invokes the original WebSocket listener with the original MessageEvent.
-const observer = `(() => {
+// Only the response-first experiment queues config delivery. Each queued call retains
+// the original listener and MessageEvent, whether it came over WebSocket or EventSource.
+const observer = forceEventSource => `(() => {
   if (window !== top) return;
-  const state = window.__previewRace = { loads: 0, hold: false, held: [] };
+  const state = window.__previewRace = { loads: 0, hold: false, held: [], opens: { WebSocket: 0, EventSource: 0 } };
+  const streams = {};
+  state.transport = () => ({
+    active: Object.keys(streams).filter(name => streams[name].readyState === streams[name].constructor.OPEN),
+    opens: state.opens,
+  });
   state.release = () => { state.hold = false; state.held.splice(0).forEach(fn => fn()); };
   const fetch0 = window.fetch;
   window.fetch = async (...args) => {
@@ -41,17 +46,28 @@ const observer = `(() => {
     }
     return response;
   };
-  const WS = window.WebSocket;
-  window.WebSocket = class extends WS {
+  const observe = (Transport, transport, configEvent, isConfig = () => true) => class extends Transport {
+    constructor(...args) {
+      super(...args);
+      super.addEventListener('open', () => {
+        state.opens[transport]++;
+        streams[transport] = this;
+      });
+    }
     addEventListener(name, listener, options) {
-      if (name !== 'message') return super.addEventListener(name, listener, options);
+      if (name !== configEvent) return super.addEventListener(name, listener, options);
       return super.addEventListener(name, event => {
         const deliver = () => typeof listener === 'function' ? listener.call(this, event) : listener.handleEvent(event);
-        if (state.hold && typeof event.data === 'string' && event.data.startsWith('event: config\\n')) state.held.push(deliver);
+        if (state.hold && isConfig(event)) state.held.push(deliver);
         else deliver();
       }, options);
     }
   };
+  // Model an upgrade that never finishes; AntenaStream runs its usual fallback timer.
+  const WS = ${forceEventSource} ? class extends EventTarget { close() {} } : window.WebSocket;
+  window.WebSocket = observe(WS, 'WebSocket', 'message', event =>
+    typeof event.data === 'string' && event.data.startsWith('event: config\\n'));
+  window.EventSource = observe(window.EventSource, 'EventSource', 'config');
 })()`;
 
 // Intent-only probe: synthetic, deliberately undecodable upload; no codecs, devices,
@@ -145,7 +161,7 @@ async function responseGate(chrome, urlPattern, method, cleanups) {
   return gate;
 }
 
-async function withPanel(run, { navigationReply = reply => reply } = {}) {
+async function withPanel(run, { navigationReply = reply => reply, forceEventSource = false } = {}) {
   // Missing prerequisites are failures, not a skipped/green regression harness.
   await stat(new URL('../app/dist/index.html', import.meta.url));
   const bin = await findChrome();
@@ -171,7 +187,7 @@ async function withPanel(run, { navigationReply = reply => reply } = {}) {
     const c = { ...chrome.cdp, send: (method, params) => within(chrome.cdp.send(method, params), `CDP ${method} did not complete`) };
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     // Independent registrations isolate observer exceptions from the media probe.
-    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: observer + ';' });
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: observer(forceEventSource) + ';' });
     await c.send('Page.addScriptToEvaluateOnNewDocument', { source: mediaProbe + ';' });
     const navigate = route => within((async () => {
       const result = await navigationReply(chrome.cdp.send('Page.navigate', { url: base + '/' + route }));
@@ -229,13 +245,19 @@ test('preview races: navigation reports CDP navigation errors', options, () => w
   await assert.rejects(navigate('#/alertas'), /net::ERR_TEST_FAILED/);
 }, { navigationReply: async reply => ({ ...await reply, errorText: 'net::ERR_TEST_FAILED' }) }));
 
-test('preview races: variation creation is unique for SSE-first and response-first delivery', options, () => withPanel(async ({ c, api, navigate, gate }) => {
+const variationCreation = (t, forceEventSource) => withPanel(async ({ c, api, navigate, gate }) => {
   await navigate('#/alertas');
   // Separate types give each order a clean, empty variation list in the same Chrome.
   for (const [type, sseFirst] of [['follow', true], ['raid', false]]) {
     await evaluateChrome(c, `location.hash = ${q('#/alertas/' + type)}; true`);
     await click(c, tab('Variaciones'));
     assert.deepEqual(await variationIds(c), []);
+    const stream = await evaluateChrome(c, 'window.__previewRace.transport()');
+    t.diagnostic(`${type}: stream ${q(stream)}`);
+    // With no forcing, the panel may legitimately fall back before its first open.
+    const expected = forceEventSource || !stream.opens.WebSocket ? 'EventSource' : 'WebSocket';
+    assert.deepEqual(stream.active, [expected], `expected ${expected} active before arming the hold`);
+    if (forceEventSource) assert.equal(stream.opens.WebSocket, 0, 'forcing EventSource must prevent a WebSocket open');
     await evaluateChrome(c, `window.__previewRace.hold = ${!sseFirst}; true`);
     const held = await gate('*/api/alerts/*/variations', 'POST');
     await click(c, buttonByText('Nueva variación'));
@@ -267,7 +289,11 @@ test('preview races: variation creation is unique for SSE-first and response-fir
     assert.deepEqual(ids, serverIds, 'one visible row per saved variation');
     await held.close();
   }
-}));
+}, { forceEventSource });
+
+const variationRace = 'preview races: variation creation is unique for SSE-first and response-first delivery';
+test(variationRace, options, t => variationCreation(t, false));
+test(`${variationRace} (forced EventSource)`, options, t => variationCreation(t, true));
 
 test('preview races: saving UI title B refreshes a thumbnail that already fetched saved A', options, () => withPanel(async ({ c, api, navigate, gate }) => {
   const a = 'Preview saved title A', b = 'Preview UI title B';
