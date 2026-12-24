@@ -19,8 +19,7 @@ async function start(t) {
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(async () => {
     await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app);
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  }); // the dir is removed when the file ends (tempDir), after every app on it has settled
   const raw = (method, p, body) => fetch(base + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
     .then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
   return { app, base, raw, dataDir };
