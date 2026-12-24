@@ -37,18 +37,18 @@ export function discoverTestFiles(repoRoot) {
 // still keeps its file alive; runSuite's watchdog reports the file even if its tests finished.
 export const DEFAULT_TEST_TIMEOUT_MS = 300_000;
 export const TEST_GROUPS = Object.freeze(['unit', 'browser', 'platform']);
+const BASELINE_REPORTER = `--test-reporter=${import.meta.url}`;
 
 export function testCommand(files, { coverage = true, timeoutMs = DEFAULT_TEST_TIMEOUT_MS } = {}) {
-  return ['--test', `--test-reporter=${import.meta.url}`, `--test-timeout=${timeoutMs}`, ...(coverage ? ['--experimental-test-coverage'] : []), ...files];
+  return ['--test', BASELINE_REPORTER, `--test-timeout=${timeoutMs}`, ...(coverage ? ['--experimental-test-coverage'] : []), ...files];
 }
 
-// --- Progreso de Node en el TAP -----------------------------------------------
-const PROGRESS = 'baseline-progress ';
+// --- Progreso de Node por IPC, aparte del TAP ----------------------------------
 const relativeFile = (file, cwd) => path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
 
 async function* withProgress(source) {
   for await (const event of source) {
-    if (event.type === 'test:dequeue' || event.type === 'test:complete') {
+    if (process.connected && (event.type === 'test:dequeue' || event.type === 'test:complete')) {
       const { file, entryFile, name, testId, parentId, nesting, line, column } = event.data;
       if (entryFile || file) {
         // Node omite el Subtest del fichero si ya publicó sus tests. El wrapper
@@ -57,16 +57,15 @@ async function* withProgress(source) {
         const id = wrapper ? null : testId ?? JSON.stringify([file, line, column, nesting, name]);
         const progress = [relativeFile(entryFile ?? file, process.cwd()), id];
         if (event.type === 'test:dequeue') progress.push(name, nesting, parentId);
-        yield { type: 'test:diagnostic', data: { nesting: 0, message: PROGRESS + JSON.stringify(progress) } };
+        process.send({ baselineProgress: progress }, () => {});
       }
     }
     yield event;
   }
 }
 
-// El TAP normal agrupa por orden de declaración: # Subtest puede no salir
-// hasta que haya un resultado. Estos dos eventos reflejan ejecución real,
-// incluso mientras otro fichero bloquea la salida ordenada de Node.
+// # Subtest sale en orden de declaración, no de ejecución. El reporter TAP
+// nativo recibe todos los eventos intactos; el progreso nunca ocupa sus bytes.
 export default async function* baselineTap(source) {
   const { tap } = await import('node:test/reporters');
   yield* tap(withProgress(source));
@@ -173,39 +172,39 @@ export function parseTap(raw) {
 // Solo deshace los escapes que TAP añade a los comentarios/nombres.
 const unescapeTap = text => text.replace(/\\([\\#])/g, '$1');
 
-function liveProgress(lines) {
+function trackProgress() {
   const live = new Map();
-  const prefix = '# ' + PROGRESS;
   let observed = false;
-  for (const line of lines) {
-    if (!line.startsWith(prefix)) continue;
-    let progress;
-    try { progress = JSON.parse(unescapeTap(line.slice(prefix.length))); }
-    catch { continue; }
-    if (!Array.isArray(progress) || typeof progress[0] !== 'string') continue;
-    const [file, id, name, nesting, parentId] = progress;
-    if (id !== null && typeof id !== 'number' && typeof id !== 'string') continue;
-    const start = progress.length === 5 && typeof name === 'string' && Number.isInteger(nesting);
-    if (!start && progress.length !== 2) continue;
-    observed = true;
-    if (id === null) {
-      if (start) live.set(file, new Map());
-      else live.delete(file);
-    } else {
-      const tests = live.get(file);
-      if (!tests) continue;
-      if (start) {
-        const parent = parentId ?? [...tests].findLast(([, test]) => test.nesting === nesting - 1)?.[0];
-        tests.set(id, { name, nesting, parent });
-      } else tests.delete(id);
-    }
-  }
-  if (!observed) return null;
-  return [...live.keys()].sort().map(file => {
-    const tests = live.get(file);
-    const parents = new Set([...tests.values()].map(test => test.parent));
-    return { file, tests: [...tests].filter(([id]) => !parents.has(id)).map(([, test]) => test.name) };
-  });
+  return {
+    update(message) {
+      const progress = message?.baselineProgress;
+      if (!Array.isArray(progress) || typeof progress[0] !== 'string') return;
+      const [file, id, name, nesting, parentId] = progress;
+      if (id !== null && typeof id !== 'number' && typeof id !== 'string') return;
+      const start = progress.length === 5 && typeof name === 'string' && Number.isInteger(nesting);
+      if (!start && progress.length !== 2) return;
+      observed = true;
+      if (id === null) {
+        if (start) live.set(file, new Map());
+        else live.delete(file);
+      } else {
+        const tests = live.get(file);
+        if (!tests) return;
+        if (start) {
+          const parent = parentId ?? [...tests].findLast(([, test]) => test.nesting === nesting - 1)?.[0];
+          tests.set(id, { name, nesting, parent });
+        } else tests.delete(id);
+      }
+    },
+    snapshot() {
+      if (!observed) return null;
+      return [...live.keys()].sort().map(file => {
+        const tests = live.get(file);
+        const parents = new Set([...tests.values()].map(test => test.parent));
+        return { file, tests: [...tests].filter(([id]) => !parents.has(id)).map(([, test]) => test.name) };
+      });
+    },
+  };
 }
 
 // Compatibilidad con runners inyectados que solo publican TAP con wrappers de fichero.
@@ -245,7 +244,7 @@ function tapSubtests(lines, cwd) {
 function readInFlight(tap, cwd) {
   const lines = tap.split(/\r?\n/);
   lines.pop(); // La última línea puede haber quedado a medias al cortar el runner.
-  return liveProgress(lines) ?? tapSubtests(lines, cwd instanceof URL ? fileURLToPath(cwd) : (cwd ?? process.cwd()));
+  return tapSubtests(lines, cwd instanceof URL ? fileURLToPath(cwd) : (cwd ?? process.cwd()));
 }
 
 // --- Runner inyectable -------------------------------------------------------
@@ -259,27 +258,27 @@ function childEnv() {
 }
 
 const windows = process.platform === 'win32';
+const exited = child => child.exitCode !== null || child.signalCode !== null;
 
-async function terminateTree(child) {
+async function terminateTree(child, signal = 'SIGKILL') {
   const { pid } = child;
   if (!pid) return null; // No llegó a arrancar; no hay PID/grupo propio.
-  const exited = () => child.exitCode !== null || child.signalCode !== null;
   try {
     if (windows) {
-      if (exited()) return 'el proceso raíz ya salió antes de ejecutar taskkill';
+      if (exited(child)) return 'el proceso raíz ya salió antes de ejecutar taskkill';
       const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
-      const [code, signal] = await once(killer, 'close');
-      if (code !== 0) throw new Error(`taskkill salió con ${code ?? signal}`);
+      const [code, killedBy] = await once(killer, 'close');
+      if (code !== 0) throw new Error(`taskkill salió con ${code ?? killedBy}`);
     } else {
       // detached asigna un grupo propio; sigue siendo válido si solo salió el líder.
-      process.kill(-pid, 'SIGKILL');
+      process.kill(-pid, signal);
     }
     return null;
   } catch (error) {
     if (!windows && error.code === 'ESRCH') return null;
     // Si falló el mecanismo de árbol, aún intentamos parar al hijo que poseemos.
-    if (!exited()) {
-      try { child.kill('SIGKILL'); } catch { /* Se conserva el error de árbol. */ }
+    if (!exited(child)) {
+      try { child.kill(signal); } catch { /* Se conserva el error de árbol. */ }
     }
     return error.message;
   }
@@ -294,34 +293,56 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
     let tapBytes = 0;
     let error = null;
     let interrupted = null;
+    let parentSignal;
     let terminating;
     let timer;
+    const progress = trackProgress();
     const finish = (code, signal, terminationError = null) => resolve({
       execPath, timeoutMs, durationMs: Date.now() - started,
       stdout: interrupted ? stdout : stdout + decoder.end(), stderr,
       timedOut: interrupted === 'timeout', overflow: interrupted === 'overflow',
       exitCode: error ? null : code, signal: error ? null : signal, error,
-      ...(interrupted && { inFlight: readInFlight(stdout, cwd), terminationError }),
+      ...(interrupted && { inFlight: progress.snapshot() ?? readInFlight(stdout, cwd), terminationError }),
     });
     let child;
     try {
-      child = spawn(execPath, args, { cwd, detached: !windows, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
+      const stdio = ['ignore', 'pipe', 'pipe'];
+      if (args.includes(BASELINE_REPORTER)) stdio.push('ipc');
+      child = spawn(execPath, args, { cwd, detached: !windows, shell: false, windowsHide: true, stdio, env: childEnv() });
     } catch (err) {
       error = err.message;
       finish(null, null);
       return;
     }
-    const interrupt = reason => {
-      if (interrupted) return;
-      interrupted = reason;
+    const stopTree = () => {
       clearTimeout(timer);
-      terminating = terminateTree(child).then(failure => {
-        // No esperar tuberías heredadas por procesos que escaparon al grupo.
+      terminating ??= terminateTree(child).then(failure => {
+        // No esperar stdout/stderr heredados por procesos que escaparon al grupo.
+        // Se deja drenar el IPC, que solo usa el proceso raíz del runner.
         child.stdout.destroy();
         child.stderr.destroy();
         return failure;
       });
     };
+    const interrupt = reason => {
+      if (interrupted) return;
+      interrupted = reason;
+      stopTree();
+    };
+    const ownsGroup = !windows && child.pid;
+    const onParentExit = () => { void terminateTree(child); }; // El kill POSIX es síncrono.
+    const forwardSignal = signal => {
+      parentSignal ??= signal;
+      void terminateTree(child, signal);
+      if (exited(child)) stopTree();
+    };
+    if (ownsGroup) {
+      process.on('SIGINT', forwardSignal);
+      process.on('SIGTERM', forwardSignal);
+      process.on('exit', onParentExit);
+      child.once('exit', () => { if (parentSignal) stopTree(); });
+    }
+    child.on('message', progress.update);
     child.stdout.on('data', chunk => {
       if (interrupted) return;
       stdout += decoder.write(chunk.subarray(0, MAX_TAP - tapBytes));
@@ -332,7 +353,15 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
     child.on('error', err => { if (!interrupted) error = err.message; });
     child.once('close', async (code, signal) => {
       clearTimeout(timer);
-      finish(code, signal, await terminating);
+      const failure = await terminating;
+      if (ownsGroup) {
+        process.off('SIGINT', forwardSignal);
+        process.off('SIGTERM', forwardSignal);
+        process.off('exit', onParentExit);
+        // Solo cuando ya cerró el último runner y nadie más gestiona la señal.
+        if (parentSignal && !process.listenerCount(parentSignal)) process.kill(process.pid, parentSignal);
+      }
+      finish(code, signal, failure);
     });
     timer = setTimeout(() => interrupt('timeout'), timeoutMs);
   });
@@ -445,12 +474,12 @@ export function parseArgs(argv) {
 
 const HELP = `Uso: pnpm baseline [opciones]
 
-Ejecuta la suite una vez (sin shell) con reporter TAP y cobertura, y escribe un
+Ejecuta la suite una vez (sin shell) con TAP nativo y cobertura, y escribe un
 informe JSON en stdout. Códigos de salida estables: 0 = suite completa sin fail,
 cancel ni error de protocolo; 1 = fail, cancel, protocolo TAP incompleto, error
 de runner/timeout/desbordamiento o flags inválidos. Si se alcanza el límite de
 tiempo o de TAP, se corta el grupo/árbol del runner y se informa el progreso
-en curso.
+en curso, registrado por separado del TAP.
 
   --group <grupo>   Ejecuta solo unit, browser o platform (por defecto: toda la suite).
   --output <ruta>   Guarda además el informe JSON en <ruta> (string).

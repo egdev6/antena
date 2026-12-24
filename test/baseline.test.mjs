@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat, lstat, symlink, link, readlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   parseTap, parseCoverage, buildReport, discoverTestFiles, testCommand, runSuite, main, parseArgs, destinationCollision,
 } from '../scripts/baseline.mjs';
@@ -873,7 +874,12 @@ test('testCommand: hooks esperados, stdout completo y cobertura conviven con el 
   try {
     const file = path.join(root, 'hooks.test.mjs');
     await writeFile(file, "import { test, after } from 'node:test';\nafter(async () => { await new Promise(r => setTimeout(r, 20)); console.log('GLOBAL_HOOK_DONE'); });\ntest('last', async t => { t.after(async () => { await new Promise(r => setTimeout(r, 20)); console.log('TEST_HOOK_DONE'); }); process.stdout.write('BEGIN:' + 'X'.repeat(100000) + ':END\\n'); });\n");
-    const run = await runSuite({ cwd: root, execPath: process.execPath, args: testCommand([file]), timeoutMs: 20_000 });
+    // Sitúa también el reporter dentro de la raíz, como en el repo real.
+    const reporter = path.join(root, 'scripts', 'baseline.mjs');
+    await mkdir(path.dirname(reporter));
+    await writeFile(reporter, await readFile(new URL('../scripts/baseline.mjs', import.meta.url)));
+    const fixtureRunner = await import(pathToFileURL(reporter).href);
+    const run = await fixtureRunner.runSuite({ cwd: root, args: fixtureRunner.testCommand([file]), timeoutMs: 20_000 });
     assert.equal(run.timedOut, false);
     assert.equal(run.exitCode, 0, run.stderr);
     assert.match(run.stdout, /TEST_HOOK_DONE/);
@@ -882,7 +888,12 @@ test('testCommand: hooks esperados, stdout completo y cobertura conviven con el 
     const begin = run.stdout.indexOf('BEGIN:'), end = run.stdout.indexOf(':END');
     assert.ok(begin >= 0 && end > begin, 'stdout of the last test is complete');
     assert.equal(run.stdout.slice(begin + 6, end).replaceAll('\n# ', ''), 'X'.repeat(100000));
-    assert.match(run.stdout, /# end of coverage report/);
+    const native = await runSuite({ cwd: root, timeoutMs: 20_000,
+      args: ['--test', '--test-reporter=tap', '--test-timeout=300000', '--experimental-test-coverage', file] });
+    assert.equal(native.exitCode, 0, native.stderr);
+    const coverageBlock = tap => tap.match(/^# start of coverage report\n[\s\S]*?^# end of coverage report$/m)?.[0];
+    assert.ok(coverageBlock(native.stdout), 'el TAP nativo conserva cobertura');
+    assert.equal(coverageBlock(run.stdout), coverageBlock(native.stdout));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

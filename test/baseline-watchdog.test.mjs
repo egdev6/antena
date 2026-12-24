@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, watch } from 'node:fs';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { main, runSuite } from '../scripts/baseline.mjs';
+import { DEFAULT_TEST_TIMEOUT_MS, main, runSuite } from '../scripts/baseline.mjs';
+import { checkCiBaseline, REQUIRED_BROWSER_TESTS } from '../scripts/ci-baseline.mjs';
 
 const DONE = 'test/a.test.mjs';
 const HUNG = 'test/b.test.mjs';
@@ -68,9 +71,9 @@ async function readPids(receipt) {
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
 }
 
-async function baseline(cwd, runner) {
+async function baseline(cwd, runner, args = []) {
   const out = [], err = [];
-  const code = await main(['--no-coverage'], {
+  const code = await main(['--no-coverage', ...args], {
     repoRoot: cwd, runner,
     stdout: { write: text => out.push(text) }, stderr: { write: text => err.push(text) },
   });
@@ -164,4 +167,133 @@ test('baseline: el TAP real identifica la hoja activa y el archivo que solo reti
     warning,
     stderr: `baseline FALLO: 0 pass, 0 fail, 0 skipped, 0 cancelled · cobertura no disponible\n${warning}\n`,
   });
+});
+
+const TAP_LIMIT = 5 * 1024 * 1024;
+// latin1 es reversible byte por byte; no se normaliza nada salvo los tiempos de Node.
+const withoutDurations = tap => tap.toString('latin1').replace(/^((?: +duration_ms: |# duration_ms ))[\d.]+(?=\r?$)/gm, '$1<ms>');
+
+for (const traceBytes of [0, TAP_LIMIT - 4000]) {
+  test(`baseline publica TAP nativo y pasa el gate de CI con ${traceBytes} bytes de traza`, async t => {
+    const cwd = await fixture(t);
+    const artifact = path.join(cwd, 'baseline.tap');
+    const labels = [...REQUIRED_BROWSER_TESTS, ...Array.from({ length: 24 }, (_, i) => `check ${i + 1}`)];
+    await writeFile(path.join(cwd, DONE), `
+      import { test } from 'node:test';
+      for (const label of ${JSON.stringify(labels)}) test(label, () => {});
+      test('trace', t => t.diagnostic('trace ' + 'x'.repeat(${traceBytes})));
+    `);
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.NODE_TEST_WORKER_ID;
+    const native = spawnSync(process.execPath, ['--test', '--test-concurrency=2', '--test-reporter=tap',
+      `--test-timeout=${DEFAULT_TEST_TIMEOUT_MS}`, DONE], { cwd, env, maxBuffer: TAP_LIMIT + 4096, timeout: 10_000 });
+    assert.ifError(native.error);
+    assert.deepEqual([native.status, native.signal, native.stderr.toString()], [0, null, '']);
+    assert.ok(native.stdout.length <= TAP_LIMIT, `el TAP nativo debe caber: ${native.stdout.length} bytes`);
+
+    const result = await baseline(cwd, undefined, ['--tap', artifact]);
+    const tap = await readFile(artifact);
+    assert.deepEqual(checkCiBaseline(result.report, tap.toString('utf8')).errors, []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, `baseline OK: ${labels.length + 1} pass, 0 fail, 0 skipped, 0 cancelled · cobertura no disponible\n`);
+    assert.equal('inFlight' in result.report.runner, false);
+    assert.ok(withoutDurations(tap) === withoutDurations(native.stdout),
+      `TAP publicado (${tap.length} bytes) distinto del nativo (${native.stdout.length} bytes)`);
+  });
+}
+
+test('baseline: el desbordamiento de TAP real solo identifica la hoja activa', async t => {
+  const cwd = await fixture(t);
+  const receipt = path.join(cwd, 'ready.json');
+  const artifact = path.join(cwd, 'baseline.tap');
+  await writeFile(path.join(cwd, DONE), `
+    import { test } from 'node:test';
+    import { existsSync, watch } from 'node:fs';
+    await new Promise(resolve => {
+      const ready = () => {
+        if (existsSync('ready.json')) { watcher.close(); resolve(); }
+      };
+      const watcher = watch('.', ready);
+      ready();
+    });
+    test('finished trace', t => t.diagnostic('x'.repeat(${TAP_LIMIT + 4096})));
+  `);
+  await writeFile(path.join(cwd, HUNG), `
+    import { test } from 'node:test';
+    import { renameSync, writeFileSync } from 'node:fs';
+    test('outer', async t => {
+      await t.test('finished leaf', () => {});
+      await t.test('live leaf', () => {
+        writeFileSync('ready.tmp', JSON.stringify([process.ppid, process.pid]));
+        renameSync('ready.tmp', 'ready.json');
+        return new Promise(resolve => setTimeout(resolve, 60000));
+      });
+    });
+  `);
+  let result, running;
+  try {
+    result = await baseline(cwd, ({ args, ...options }) =>
+      runSuite({ ...options, args: ['--test-concurrency=2', ...args], timeoutMs: 4000 }), ['--tap', artifact]);
+    const pids = await readPids(receipt);
+    assert.equal(pids.length, 2, 'el runner y la hoja deben arrancar antes del trace');
+    running = await runningAfterSignals(pids);
+  } finally { cleanUpFixtures(await readPids(receipt)); }
+  const { code, report, stderr } = result;
+  const warning = `la salida TAP superó ${TAP_LIMIT} bytes; se truncó y se terminó el runner; en curso: ${HUNG} (live leaf)`;
+  assert.deepEqual({
+    code, ok: report.ok, timedOut: report.runner.timedOut, inFlight: report.runner.inFlight,
+    warning: report.warnings[0], stderrSuffix: stderr.slice(stderr.indexOf('\n') + 1), running,
+    tapBytes: (await stat(artifact)).size,
+  }, {
+    code: 1, ok: false, timedOut: false, inFlight: [{ file: HUNG, tests: ['live leaf'] }],
+    warning, stderrSuffix: `${warning}\n`, running: [], tapBytes: TAP_LIMIT,
+  });
+});
+
+// El resto de los watchdogs ejercitan el árbol nativo de Windows sin un skip en su TAP de CI.
+if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer plano, y salir del padre, no abandonan el grupo', { timeout: 10_000 }, async t => {
+  const outcomes = [];
+  const cases = [['SIGINT', [null, 'SIGINT']], ['SIGTERM', [null, 'SIGTERM']], ['SIGUSR2', [23, null]]];
+  for (const [signal] of cases) {
+    const cwd = await fixture(t);
+    const receipt = path.join(cwd, 'ready.json');
+    const driverPath = path.join(cwd, 'driver.mjs');
+    await writeFile(path.join(cwd, HUNG), `
+      import { test } from 'node:test';
+      import { renameSync, writeFileSync } from 'node:fs';
+      test('worker ready', () => {
+        writeFileSync('ready.tmp', JSON.stringify([process.ppid, process.pid]));
+        renameSync('ready.tmp', 'ready.json');
+        return new Promise(resolve => setTimeout(resolve, 60000));
+      });
+    `);
+    await writeFile(driverPath, `
+      import { runSuite, testCommand } from ${JSON.stringify(new URL('../scripts/baseline.mjs', import.meta.url).href)};
+      process.once('SIGUSR2', () => process.exit(23));
+      await runSuite({ args: ['--test-concurrency=2', ...testCommand([${JSON.stringify(HUNG)}], { coverage: false })] });
+    `);
+    const ready = Promise.withResolvers();
+    const watcher = watch(cwd, { signal: t.signal }, () => { if (existsSync(receipt)) ready.resolve(); });
+    const stoppedWatching = once(watcher, 'close').then(() => assert.fail('se canceló la espera del worker'));
+    const driver = spawn(process.execPath, [driverPath], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const closed = once(driver, 'close');
+    let stdout = '', stderr = '';
+    driver.stdout.on('data', chunk => { stdout += chunk; });
+    driver.stderr.on('data', chunk => { stderr += chunk; });
+    try {
+      await Promise.race([ready.promise, stoppedWatching, closed.then(exit => assert.fail(`el driver salió antes del worker: ${exit}`))]);
+      const pids = await readPids(receipt);
+      assert.equal(pids.length, 2);
+      process.kill(-driver.pid, signal);
+      const exit = await Promise.race([closed, stoppedWatching]);
+      outcomes.push({ signal, exit, running: (await runningAfterSignals(pids)).length, stdout, stderr });
+    } finally {
+      watcher.close();
+      if (driver.pid && driver.exitCode === null && driver.signalCode === null) cleanUpFixtures([driver.pid]);
+      await closed.catch(() => {});
+      cleanUpFixtures(await readPids(receipt));
+    }
+  }
+  assert.deepEqual(outcomes, cases.map(([signal, exit]) => ({ signal, exit, running: 0, stdout: '', stderr: '' })));
 });
