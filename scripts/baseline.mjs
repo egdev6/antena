@@ -4,7 +4,9 @@
 // spawn (sin shell), y emite un informe JSON estable en stdout. Sin dependencias
 // externas: solo builtins de Node >= 24.
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -32,12 +34,42 @@ export function discoverTestFiles(repoRoot) {
 // (and the CI job) until the suite watchdog. With a default, it fails with its own name; tests
 // that set an explicit { timeout } keep their own budget. --test-force-exit is deliberately NOT
 // used: it discards failures thrown after a test returns (a false green in CI). A leaked handle
-// still keeps its file alive; runSuite's watchdog ends that run with the failing test named.
+// still keeps its file alive; runSuite's watchdog reports the file even if its tests finished.
 export const DEFAULT_TEST_TIMEOUT_MS = 300_000;
 export const TEST_GROUPS = Object.freeze(['unit', 'browser', 'platform']);
 
 export function testCommand(files, { coverage = true, timeoutMs = DEFAULT_TEST_TIMEOUT_MS } = {}) {
-  return ['--test', '--test-reporter=tap', `--test-timeout=${timeoutMs}`, ...(coverage ? ['--experimental-test-coverage'] : []), ...files];
+  return ['--test', `--test-reporter=${import.meta.url}`, `--test-timeout=${timeoutMs}`, ...(coverage ? ['--experimental-test-coverage'] : []), ...files];
+}
+
+// --- Progreso de Node en el TAP -----------------------------------------------
+const PROGRESS = 'baseline-progress ';
+const relativeFile = (file, cwd) => path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
+
+async function* withProgress(source) {
+  for await (const event of source) {
+    if (event.type === 'test:dequeue' || event.type === 'test:complete') {
+      const { file, entryFile, name, testId, parentId, nesting, line, column } = event.data;
+      if (entryFile || file) {
+        // Node omite el Subtest del fichero si ya publicó sus tests. El wrapper
+        // del proceso tiene como nombre la ruta y no tiene entryFile.
+        const wrapper = !entryFile && nesting === 0 && path.relative(path.resolve(name), file) === '';
+        const id = wrapper ? null : testId ?? JSON.stringify([file, line, column, nesting, name]);
+        const progress = [relativeFile(entryFile ?? file, process.cwd()), id];
+        if (event.type === 'test:dequeue') progress.push(name, nesting, parentId);
+        yield { type: 'test:diagnostic', data: { nesting: 0, message: PROGRESS + JSON.stringify(progress) } };
+      }
+    }
+    yield event;
+  }
+}
+
+// El TAP normal agrupa por orden de declaración: # Subtest puede no salir
+// hasta que haya un resultado. Estos dos eventos reflejan ejecución real,
+// incluso mientras otro fichero bloquea la salida ordenada de Node.
+export default async function* baselineTap(source) {
+  const { tap } = await import('node:test/reporters');
+  yield* tap(withProgress(source));
 }
 
 // --- Parser TAP --------------------------------------------------------------
@@ -138,6 +170,84 @@ export function parseTap(raw) {
   return { tests, summary, counts, directiveCounts, plan, complete: protocolErrors.length === 0, protocolErrors, coverage: parseCoverage(lines) };
 }
 
+// Solo deshace los escapes que TAP añade a los comentarios/nombres.
+const unescapeTap = text => text.replace(/\\([\\#])/g, '$1');
+
+function liveProgress(lines) {
+  const live = new Map();
+  const prefix = '# ' + PROGRESS;
+  let observed = false;
+  for (const line of lines) {
+    if (!line.startsWith(prefix)) continue;
+    let progress;
+    try { progress = JSON.parse(unescapeTap(line.slice(prefix.length))); }
+    catch { continue; }
+    if (!Array.isArray(progress) || typeof progress[0] !== 'string') continue;
+    const [file, id, name, nesting, parentId] = progress;
+    if (id !== null && typeof id !== 'number' && typeof id !== 'string') continue;
+    const start = progress.length === 5 && typeof name === 'string' && Number.isInteger(nesting);
+    if (!start && progress.length !== 2) continue;
+    observed = true;
+    if (id === null) {
+      if (start) live.set(file, new Map());
+      else live.delete(file);
+    } else {
+      const tests = live.get(file);
+      if (!tests) continue;
+      if (start) {
+        const parent = parentId ?? [...tests].findLast(([, test]) => test.nesting === nesting - 1)?.[0];
+        tests.set(id, { name, nesting, parent });
+      } else tests.delete(id);
+    }
+  }
+  if (!observed) return null;
+  return [...live.keys()].sort().map(file => {
+    const tests = live.get(file);
+    const parents = new Set([...tests.values()].map(test => test.parent));
+    return { file, tests: [...tests].filter(([id]) => !parents.has(id)).map(([, test]) => test.name) };
+  });
+}
+
+// Compatibilidad con runners inyectados que solo publican TAP con wrappers de fichero.
+function tapSubtests(lines, cwd) {
+  const live = new Map();
+  let current = null;
+  for (const line of lines) {
+    const body = line.trimStart();
+    const depth = line.length - body.length;
+    const start = body.startsWith('# Subtest: ');
+    const result = start ? null : TEST_RE.exec(body);
+    if (!start && !result) continue;
+    const name = unescapeTap(start ? body.slice('# Subtest: '.length) : result[3].replace(/\s+#\s*(SKIP|TODO|EXPECTED FAILURE)\b.*$/i, ''));
+    if (depth === 0 && name.endsWith('.test.mjs')) {
+      const file = relativeFile(name, cwd);
+      if (start) {
+        current = file;
+        live.set(file, []);
+      } else {
+        live.delete(file);
+        if (current === file) current = null;
+      }
+    } else if (depth > 0 && current !== null) {
+      const stack = live.get(current);
+      if (start) {
+        while (stack.at(-1)?.depth >= depth) stack.pop();
+        stack.push({ name, depth });
+      } else {
+        const finished = stack.findLastIndex(test => test.depth === depth && test.name === name);
+        if (finished !== -1) stack.length = finished;
+      }
+    }
+  }
+  return [...live.keys()].sort().map(file => ({ file, tests: live.get(file).slice(-1).map(test => test.name) }));
+}
+
+function readInFlight(tap, cwd) {
+  const lines = tap.split(/\r?\n/);
+  lines.pop(); // La última línea puede haber quedado a medias al cortar el runner.
+  return liveProgress(lines) ?? tapSubtests(lines, cwd instanceof URL ? fileURLToPath(cwd) : (cwd ?? process.cwd()));
+}
+
 // --- Runner inyectable -------------------------------------------------------
 // Limpia el contexto de node:test del proceso padre: un `node --test` anidado
 // hereda NODE_TEST_CONTEXT y saldría 0 sin ejecutar nada (false GREEN).
@@ -148,39 +258,83 @@ function childEnv() {
   return env;
 }
 
-export function runSuite({ cwd, execPath = process.execPath, args = [], timeoutMs = 20 * 60_000 } = {}) {
+const windows = process.platform === 'win32';
+
+async function terminateTree(child) {
+  const { pid } = child;
+  if (!pid) return null; // No llegó a arrancar; no hay PID/grupo propio.
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  try {
+    if (windows) {
+      if (exited()) return 'el proceso raíz ya salió antes de ejecutar taskkill';
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+      const [code, signal] = await once(killer, 'close');
+      if (code !== 0) throw new Error(`taskkill salió con ${code ?? signal}`);
+    } else {
+      // detached asigna un grupo propio; sigue siendo válido si solo salió el líder.
+      process.kill(-pid, 'SIGKILL');
+    }
+    return null;
+  } catch (error) {
+    if (!windows && error.code === 'ESRCH') return null;
+    // Si falló el mecanismo de árbol, aún intentamos parar al hijo que poseemos.
+    if (!exited()) {
+      try { child.kill('SIGKILL'); } catch { /* Se conserva el error de árbol. */ }
+    }
+    return error.message;
+  }
+}
+
+export function runSuite({ cwd = process.cwd(), execPath = process.execPath, args = [], timeoutMs = 20 * 60_000 } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
+    const decoder = new StringDecoder('utf8');
     let stdout = '';
     let stderr = '';
     let tapBytes = 0;
-    let settled = false;
-    let timedOut = false;
-    let overflow = false;
-    let timer = null;
-    const finish = payload => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({ execPath, timeoutMs, durationMs: Date.now() - started, stdout, stderr, timedOut, overflow, ...payload });
-    };
+    let error = null;
+    let interrupted = null;
+    let terminating;
+    let timer;
+    const finish = (code, signal, terminationError = null) => resolve({
+      execPath, timeoutMs, durationMs: Date.now() - started,
+      stdout: interrupted ? stdout : stdout + decoder.end(), stderr,
+      timedOut: interrupted === 'timeout', overflow: interrupted === 'overflow',
+      exitCode: error ? null : code, signal: error ? null : signal, error,
+      ...(interrupted && { inFlight: readInFlight(stdout, cwd), terminationError }),
+    });
     let child;
     try {
-      child = spawn(execPath, args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
+      child = spawn(execPath, args, { cwd, detached: !windows, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
     } catch (err) {
-      finish({ exitCode: null, signal: null, error: err.message });
+      error = err.message;
+      finish(null, null);
       return;
     }
+    const interrupt = reason => {
+      if (interrupted) return;
+      interrupted = reason;
+      clearTimeout(timer);
+      terminating = terminateTree(child).then(failure => {
+        // No esperar tuberías heredadas por procesos que escaparon al grupo.
+        child.stdout.destroy();
+        child.stderr.destroy();
+        return failure;
+      });
+    };
     child.stdout.on('data', chunk => {
-      if (overflow) return;
+      if (interrupted) return;
+      stdout += decoder.write(chunk.subarray(0, MAX_TAP - tapBytes));
       tapBytes += chunk.length;
-      stdout += chunk;
-      if (tapBytes > MAX_TAP) { overflow = true; child.kill('SIGKILL'); }
+      if (tapBytes > MAX_TAP) interrupt('overflow');
     });
     child.stderr.on('data', chunk => { if (stderr.length < MAX_STDERR) stderr += chunk; });
-    child.on('error', err => finish({ exitCode: null, signal: null, error: err.message }));
-    child.on('close', (code, signal) => finish({ exitCode: code, signal, error: null }));
-    timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    child.on('error', err => { if (!interrupted) error = err.message; });
+    child.once('close', async (code, signal) => {
+      clearTimeout(timer);
+      finish(code, signal, await terminating);
+    });
+    timer = setTimeout(() => interrupt('timeout'), timeoutMs);
   });
 }
 
@@ -191,11 +345,22 @@ export function readCommit(cwd) {
   return String(r.stdout || '').trim() || null;
 }
 
+function interruptionWarning(run) {
+  if (!run.timedOut && !run.overflow) return null;
+  const reason = run.timedOut
+    ? `runner excedió ${run.timeoutMs} ms y se terminó`
+    : `la salida TAP superó ${MAX_TAP} bytes; se truncó y se terminó el runner`;
+  const live = (run.inFlight ?? []).map(({ file, tests }) => tests.length ? `${file} (${tests.join(', ')})` : file);
+  const progress = live.length ? `en curso: ${live.join(', ')}` : 'sin progreso en curso registrado';
+  const failure = run.terminationError ? `; no se pudo terminar todo el árbol: ${run.terminationError}` : '';
+  return `${reason}; ${progress}${failure}`.replace(/[\x00-\x1f\x7f-\x9f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+}
+
 export function buildReport({ repoRoot, testFiles, command, run, parsed, coverageRequested, gitCommit }) {
   const warnings = [];
+  const interruption = interruptionWarning(run);
   if (run.error) warnings.push(`runner no pudo arrancar: ${run.error}`);
-  if (run.timedOut) warnings.push(`runner excedió ${run.timeoutMs} ms y se terminó`);
-  if (run.overflow) warnings.push(`la salida TAP superó ${MAX_TAP} bytes; se truncó y se terminó el runner`);
+  if (interruption) warnings.push(interruption);
   if (!parsed.complete) warnings.push(`protocolo TAP incompleto: ${parsed.protocolErrors.join('; ')}; no se declara GREEN`);
   if (parsed.complete && parsed.counts.total === 0) warnings.push('la suite no ejecutó ningún test; no se declara GREEN');
   let coverage;
@@ -230,6 +395,7 @@ export function buildReport({ repoRoot, testFiles, command, run, parsed, coverag
       signal: run.signal,
       durationMs: run.durationMs,
       timedOut: run.timedOut,
+      ...(interruption && { inFlight: run.inFlight ?? [] }),
       stderr: String(run.stderr || '').slice(0, MAX_STDERR),
     },
     tests: { files: testFiles, counts: parsed.counts, durationMs: parsed.summary.duration_ms ?? null, skips },
@@ -282,7 +448,9 @@ const HELP = `Uso: pnpm baseline [opciones]
 Ejecuta la suite una vez (sin shell) con reporter TAP y cobertura, y escribe un
 informe JSON en stdout. Códigos de salida estables: 0 = suite completa sin fail,
 cancel ni error de protocolo; 1 = fail, cancel, protocolo TAP incompleto, error
-de runner/timeout/desbordamiento o flags inválidos.
+de runner/timeout/desbordamiento o flags inválidos. Si se alcanza el límite de
+tiempo o de TAP, se corta el grupo/árbol del runner y se informa el progreso
+en curso.
 
   --group <grupo>   Ejecuta solo unit, browser o platform (por defecto: toda la suite).
   --output <ruta>   Guarda además el informe JSON en <ruta> (string).
@@ -423,6 +591,8 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
   if (opts.output) writeFileSync(opts.output, json + '\n');
   stdout.write(json + '\n');
   stderr.write(humanSummary(report) + '\n');
+  const interruption = interruptionWarning(run);
+  if (interruption) stderr.write(interruption + '\n');
   return report.ok ? 0 : 1;
 }
 

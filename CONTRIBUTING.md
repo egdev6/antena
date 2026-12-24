@@ -35,10 +35,16 @@ runs each file with a fresh `TMPDIR` (two at a time by default) and lists what i
 left behind; it exits 1 when anything remains.
 
 `pnpm baseline --group platform` runs the same TAP/JSON/coverage pipeline on a
-subset; the other group names work too. Baseline CI runs the full suite on
-Ubuntu and the `platform` group on Windows, with Node 24 on both. Both jobs
-retain the existing browser-regression and skip gates. New security checks do not
-replace this functional matrix.
+subset; the other group names work too. If the suite hits its time or TAP size
+limit, baseline kills the runner's process group on POSIX or its tree on Windows.
+A process that creates a separate POSIX group is not covered by the group kill.
+The warning on stderr and `runner.inFlight` in the JSON report list the files
+and innermost tests observed still in progress. A file can be listed without a
+test if, for example, its tests ended but left a handle open. The budgets are
+unchanged.
+Baseline CI runs the full suite on Ubuntu and the `platform` group on Windows,
+with Node 24 on both. Both jobs retain the existing browser-regression and skip
+gates. New security checks do not replace this functional matrix.
 
 To opt in to the dependency-free pre-push hook, run `pnpm hooks:install`; it sets
 `core.hooksPath` to `.githooks` and runs `pnpm test:unit` before a push. It is not

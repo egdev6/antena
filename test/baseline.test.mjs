@@ -805,7 +805,10 @@ test('main escribe TAP y JSON en destinos distintos y sale 0', async () => {
     assert.equal(code, 0);
     assert.equal(await readFile(tapPath, 'utf8'), tapRaw);
     assert.equal(JSON.parse(await readFile(jsonPath, 'utf8')).ok, true);
-    assert.equal(JSON.parse(out.join('')).ok, true);
+    const report = JSON.parse(out.join(''));
+    assert.equal(report.ok, true);
+    assert.equal('inFlight' in report.runner, false);
+    assert.deepEqual(err, ['baseline OK: 1 pass, 0 fail, 0 skipped, 0 cancelled · cobertura no disponible\n']);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -824,10 +827,11 @@ test('discoverTestFiles lista y ordena test/*.test.mjs sin helpers', async () =>
   }
 });
 
-test('testCommand fija reporter TAP, timeout por test, cobertura opcional y orden de ficheros', () => {
-  assert.deepEqual(testCommand(['test/a.test.mjs']), ['--test', '--test-reporter=tap', '--test-timeout=300000', '--experimental-test-coverage', 'test/a.test.mjs']);
-  assert.deepEqual(testCommand(['test/a.test.mjs'], { coverage: false }), ['--test', '--test-reporter=tap', '--test-timeout=300000', 'test/a.test.mjs']);
-  assert.deepEqual(testCommand(['test/a.test.mjs'], { coverage: false, timeoutMs: 500 }), ['--test', '--test-reporter=tap', '--test-timeout=500', 'test/a.test.mjs']);
+test('testCommand fija reporter TAP con progreso, timeout por test, cobertura opcional y orden de ficheros', () => {
+  const reporter = `--test-reporter=${new URL('../scripts/baseline.mjs', import.meta.url).href}`;
+  assert.deepEqual(testCommand(['test/a.test.mjs']), ['--test', reporter, '--test-timeout=300000', '--experimental-test-coverage', 'test/a.test.mjs']);
+  assert.deepEqual(testCommand(['test/a.test.mjs'], { coverage: false }), ['--test', reporter, '--test-timeout=300000', 'test/a.test.mjs']);
+  assert.deepEqual(testCommand(['test/a.test.mjs'], { coverage: false, timeoutMs: 500 }), ['--test', reporter, '--test-timeout=500', 'test/a.test.mjs']);
 });
 
 // #87: a hung test must fail with its own name instead of blocking the whole run.
