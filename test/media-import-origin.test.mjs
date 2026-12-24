@@ -1,16 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, symlink, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, symlink, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 // Arranca el servidor con la carpeta de datos y la de media separadas,
 // como hace el resto de la suite.
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-import-'));
+  const dataDir = await tempDir('antena-import-');
   // carpeta externa a data/ para los orígenes válidos (como media/ junto a data/ en producción)
-  const fueraDir = await mkdtemp(path.join(tmpdir(), 'antena-fuera-'));
+  const fueraDir = await tempDir('antena-fuera-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -60,8 +60,8 @@ test('la importación de media valida el origen: sin data/, sin extensiones rara
 
 test('la carpeta de datos alcanzada por enlace simbólico también queda confinada', async () => {
   // ANTENA_DATA puede ser un enlace: la comparación usa la carpeta de datos canonicalizada.
-  const realDir = await mkdtemp(path.join(tmpdir(), 'antena-datos-real-'));
-  const enlace = path.join(await mkdtemp(path.join(tmpdir(), 'antena-datos-enl-')), 'datos');
+  const realDir = await tempDir('antena-datos-real-');
+  const enlace = path.join(await tempDir('antena-datos-enl-'), 'datos');
   await symlink(realDir, enlace);
   const app = await createApp({ dataDir: enlace, mediaDir: path.join(enlace, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

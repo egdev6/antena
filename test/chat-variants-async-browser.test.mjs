@@ -2,12 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const route = '/api/widgets/chat/variants';
 const q = x => JSON.stringify(x);
@@ -73,7 +73,7 @@ function observeReconnect() {
 async function fixture(t) {
   const bin = await findChrome();
   assert.ok(bin, 'Chrome is required; no skip or source fallback');
-  const dir = await mkdtemp(path.join(tmpdir(), 'antena-independent-'));
+  const dir = await tempDir('antena-independent-');
   const app = await createApp({ dataDir: dir, mediaDir: path.join(dir, 'media'), log: () => {} });
   let chrome;
   t.after(async () => {

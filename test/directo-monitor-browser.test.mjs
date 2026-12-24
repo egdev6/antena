@@ -1,7 +1,7 @@
 // #116 · S1–S7: the live monitor through the public panel and HTTP API, with synthetic data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom, buttonByText } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const dom = (c, expression) => evaluateChrome(c.cdp, expression, { timeoutMs: 12000 });
 const wait = (c, expression) => waitDom(c.cdp, expression, { timeoutMs: 12000 });
@@ -41,7 +42,7 @@ async function buildPanel(dist) {
 async function fixture(t, { gap = true, missing = false, stale = false, goals = true, extraArchives = [], withoutSeries = false, chatOnly = false, emptyEvents = false, ageSeconds = 600, pendingFollower = false } = {}) {
   const bin = await findChrome();
   if (!bin) { t.skip('sin Chrome local; define CHROME_PATH para ejecutar la regresión de navegador'); return null; }
-  const root = await mkdtemp(path.join(tmpdir(), 'antena-directo-monitor-'));
+  const root = await tempDir('antena-directo-monitor-');
   let app, chrome;
   t.after(async () => {
     await closeAll(() => chrome && closeChrome(chrome), async () => {

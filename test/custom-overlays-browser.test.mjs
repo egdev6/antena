@@ -5,13 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -45,7 +45,7 @@ test('slots compose the real chat, move, exit, re-enter, and reject a URL', { ti
   if (!bin) return t.skip('sin Chrome local');
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-slots-e2e-'));
+  const dataDir = await tempDir('antena-slots-e2e-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -91,7 +91,7 @@ test('un overlay propio recibe la alerta por el SDK dentro del marco opaco', { t
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-browser-'));
+  const dataDir = await tempDir('egdev-custom-browser-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -138,7 +138,7 @@ test('theme identity and per-overlay CSS reach the sandbox live without reloadin
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-theme-browser-'));
+  const dataDir = await tempDir('egdev-custom-theme-browser-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -182,7 +182,7 @@ test('SDK theme observers never see mixed identity, look or themed CSS during a 
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-atomic-browser-'));
+  const dataDir = await tempDir('egdev-custom-atomic-browser-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -229,7 +229,7 @@ test('probar_overlay: la prueba llega al marco de su capa y a ninguna otra', { t
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-probar-browser-'));
+  const dataDir = await tempDir('egdev-custom-probar-browser-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -285,7 +285,7 @@ test('S11b: antena.run aprobado ejecuta la acción y Meld cambia de escena', { t
   const back = await recorder();
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-action-'));
+  const dataDir = await tempDir('egdev-custom-action-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -326,7 +326,7 @@ test('S11b: antena.run sin aprobación rechaza la promesa y no toca Meld', { tim
   const back = await recorder();
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-action-denied-'));
+  const dataDir = await tempDir('egdev-custom-action-denied-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -367,7 +367,7 @@ test('un overlay propio recibe por el SDK la escena al aire y sus cambios', { ti
   const back = await recorder();
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-custom-scene-'));
+  const dataDir = await tempDir('egdev-custom-scene-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

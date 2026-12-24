@@ -1,12 +1,12 @@
 // Apariencia: validación del tema, hoja /theme.css y su llegada a overlay y widgets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_THEME, PRESETS, cleanTheme, themeCss, publicTheme } from '../src/theme.mjs';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -58,7 +58,7 @@ test('todas las capas del directo cargan /theme.css; el teleprompter no', async 
 });
 
 test('API del tema: cambiar, punto de partida, importar, restaurar, /theme.css y SSE', async () => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-theme-'));
+  const dataDir = await tempDir('egdev-theme-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;

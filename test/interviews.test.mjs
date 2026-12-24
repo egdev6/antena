@@ -2,23 +2,23 @@
 // Todo por la API HTTP pública de la app real; nada toca el almacenamiento interno.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VALID = JSON.parse(await readFile(path.join(HERE, 'fixtures', 'interviews', 'valid.json'), 'utf8'));
 const clone = x => structuredClone(x);
 
 async function start(t) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-interviews-'));
+  const dataDir = await tempDir('egdev-interviews-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(async () => {
-    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); });
+    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app);
     await rm(dataDir, { recursive: true, force: true });
   });
   const raw = (method, p, body) => fetch(base + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -198,7 +198,7 @@ test('persistencia: lo importado y lo activo sobreviven a reiniciar la app', asy
   await raw('POST', '/api/interviews/select', { id: 'ana-garcia-ia', itemId: 'q2' });
   const app2 = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app2.server.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(r => { app2.teleprompter.stop(); app2.meld.stop(); app2.server.closeAllConnections(); app2.server.close(r); }));
+  t.after(async () => { await new Promise(r => { app2.teleprompter.stop(); app2.meld.stop(); app2.server.closeAllConnections(); app2.server.close(r); }); await settleApp(app2); });
   const base2 = `http://127.0.0.1:${app2.server.address().port}`;
   const list = await (await fetch(base2 + '/api/interviews')).json();
   assert.equal(list.activeId, 'ana-garcia-ia');
@@ -219,7 +219,7 @@ test('el texto del paquete es dato: se devuelve tal cual, sin interpretar', asyn
 
 test('media: jpg y jpeg se importan como imagen y la lista las clasifica', async t => {
   const { raw, base } = await start(t);
-  const outside = await mkdtemp(path.join(tmpdir(), 'egdev-interviews-src-'));
+  const outside = await tempDir('egdev-interviews-src-');
   t.after(() => rm(outside, { recursive: true, force: true }));
   for (const ext of ['jpg', 'jpeg', 'JPG']) {
     const src = path.join(outside, `foto.${ext}`);
@@ -274,7 +274,7 @@ test('las escrituras genéricas de config no guardan paquetes ni activan ítems 
 });
 
 test('una entrevista incompleta guardada a mano no rompe el listado y se limpia la activa', async t => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-interviews-seed-'));
+  const dataDir = await tempDir('egdev-interviews-seed-');
   await writeFile(path.join(dataDir, 'config.json'), JSON.stringify({ interviews: { version: 1, activeId: 'sin-aprobar', activeItemId: 'q1', items: [{ id: 'z', title: 't' }, unapprovedPack()] } }));
   const warn = console.warn; const warnings = [];
   console.warn = (...a) => { warnings.push(a.join(' ')); };
@@ -282,7 +282,7 @@ test('una entrevista incompleta guardada a mano no rompe el listado y se limpia 
   try { app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} }); } finally { console.warn = warn; }
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   t.after(async () => {
-    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); });
+    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app);
     await rm(dataDir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${app.server.address().port}`;

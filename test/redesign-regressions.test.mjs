@@ -6,18 +6,18 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { observeChromeStartup, chromePortFileDiagnostic, chromeTargetDiagnostic } from './helpers/chrome-startup.mjs';
 import { evaluateChrome, waitChromeDom, chromeDiagnosticEvent } from './helpers/chrome-dom.mjs';
 import { closeAll, closeChrome } from './helpers/react-browser.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 // El panel React requiere app/dist compilado; el servidor ya no tiene panel clásico de repliegue.
 
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-rg-'));
+  const dataDir = await tempDir('egdev-rg-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
@@ -216,7 +216,7 @@ test('sd/agradecido marca el más antiguo pendiente y salta los ya agradecidos',
 });
 
 test('mutaciones: IPv6 loopback sigue siendo same-origin', async t => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-rg6-'));
+  const dataDir = await tempDir('egdev-rg6-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   const close = async () => { app.timers.stop(); app.server.closeAllConnections(); await new Promise(r => app.server.close(() => r())); };
@@ -300,11 +300,15 @@ async function openPrompter(bin, url) {
   await response.body?.cancel();
   assert.equal(response.status, 200, 'la página HTTP del fixture debe responder 200 antes de Chrome');
   assert.equal(html, true, 'la página HTTP del fixture debe ser HTML');
-  const profile = await mkdtemp(path.join(tmpdir(), 'egdev-chrome-'));
+  const profile = await tempDir('egdev-chrome-');
   const chrome = { profile };
   const diagnose = true; // stderr acotado también en Windows, sin relajar sandbox.
   try {
-    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--disable-gpu', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: diagnose ? ['ignore', 'ignore', 'pipe'] : 'ignore' });
+    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--disable-gpu', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], {
+      stdio: diagnose ? ['ignore', 'ignore', 'pipe'] : 'ignore',
+      // Keep Chrome's own POSIX temp entries inside the profile closeChrome removes.
+      env: process.platform === 'win32' ? process.env : { ...process.env, TMPDIR: profile },
+    });
     const startup = diagnose ? observeChromeStartup(child, profile) : null;
     const portFile = path.join(profile, 'DevToolsActivePort'); let port; let page;
     let discovery = { attempted: false }, targets = [];

@@ -2,11 +2,12 @@
 // not only the first 50 returned by the id-sorted, capped Session.list().
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { tempDir } from './helpers/temp-dir.mjs';
 
-const root = await mkdtemp(path.join(tmpdir(), 'thanks-cutoff-51-'));
+const root = await tempDir('thanks-cutoff-51-');
 assert.ok(root.startsWith(path.resolve(tmpdir()) + path.sep));
 process.env.ANTENA_DATA = path.join(root, 'default-data');
 process.env.ANTENA_MEDIA = path.join(root, 'default-media');
