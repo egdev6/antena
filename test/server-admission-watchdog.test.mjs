@@ -5,11 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { serverAdmissionChildProgram } from './helpers/server-admission-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-// Puerto libre con reintento: helpers/free-port.mjs (elimina la carrera de freePort, #78).
 
 // EOF-only regression against the real admission fixture, not a controller hard-kill
 // or an OS-signal delivery test. The fixture watchdog must start before its imports.
@@ -17,11 +15,8 @@ test('el fixture de admisión sobrevive a EOF y su watchdog independiente lo ter
   const root = await mkdtemp(path.join(tmpdir(), 'EGDEV-ADMISSION-WATCHDOG-'));
   let handle, guardTimer;
   try {
-    handle = await launchChildOnFreePort({
-      launch: port => crearFixture(root, port),
-      ready: f => f.ready(),
-      output: f => f.diagnostics(),
-    });
+    handle = crearFixture(root);
+    await handle.ready();
     const { child, closeInfo, assertHealthyTransport, diagnostics } = handle;
     const guard = new Promise((_, reject) => {
       guardTimer = setTimeout(() => reject(new Error(`el fixture excedió la guardia de 8000 ms\n${diagnostics()}`)), 8000);
@@ -55,10 +50,8 @@ test('el fixture de admisión sobrevive a EOF y su watchdog independiente lo ter
   }
 });
 
-// Crea el fixture de admisión en un puerto ya elegido; el reintento ante EADDRINUSE
-// lo decide launchChildOnFreePort (helpers/free-port.mjs, #78).
-function crearFixture(root, port) {
-  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: String(port) };
+function crearFixture(root) {
+  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };
   delete env.NODE_OPTIONS; delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID;
   // Trusted fixture option only: 3000 ms from program start, not from READY.
   const program = serverAdmissionChildProgram({ watchdogMs: 3000 });
@@ -84,16 +77,12 @@ function crearFixture(root, port) {
   };
   const ready = async () => {
     const fin = Date.now() + 8000;
-    while (!/^READY\r?$/m.test(stdout)) {
+    while (!readReadyPort(stdout)) {
       if (childError || transportError) throw (childError ?? transportError);
-      if (closed) {
-        if ((stdout + stderr).includes('EADDRINUSE')) return false; // reintento de helpers/free-port.mjs
-        assert.fail(`el fixture salió antes de READY\n${diagnostics()}`);
-      }
+      if (closed) assert.fail(`el fixture salió antes de READY\n${diagnostics()}`);
       if (Date.now() >= fin) assert.fail(`el fixture no llegó a READY en 8000 ms\n${diagnostics()}`);
       await delay(20);
     }
-    return true;
   };
   return { child, closeInfo, assertHealthyTransport, diagnostics, ready, cerrado: () => closed, salida: () => stdout };
 }

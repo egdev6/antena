@@ -118,6 +118,8 @@ La app arranca el servidor en `http://127.0.0.1:4500`, abre el panel y deja un i
 
 ### Solo el servidor (sin app)
 
+Para pruebas y desarrollo, arranca el servidor directamente con `PORT=0` para que el sistema operativo elija un puerto efímero. El mensaje de arranque indica el puerto asignado. El valor por defecto sigue siendo `4500`; la selección de puerto de la app de escritorio con `ANTENA_PORT` no cambia.
+
 ```powershell
 pnpm install     # una vez: esbuild y React para compilar la interfaz
 pnpm app:build   # compila la interfaz React en app/dist

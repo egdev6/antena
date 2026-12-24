@@ -11,12 +11,10 @@ import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpe
 import { createApp } from '../src/server.mjs';
 import { serverAdmissionChildProgram } from './helpers/server-admission-child.mjs';
 import { observeChildLifecycle } from './helpers/child-lifecycle.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 
 const CLOSING = 'La app se está cerrando.';
 const delay = ms => new Promise(r => setTimeout(r, ms));
-
-// Puerto libre con reintento: helpers/free-port.mjs (elimina la carrera de freePort, #78).
 
 // Resuelve `true` si la promesa termina (o rechaza) antes del límite; limpia su temporizador siempre.
 function raceTimer(promise, ms) {
@@ -35,8 +33,8 @@ function assertClosing(res, label) {
 // seams públicos: gate por stdin, `session.flush` y `youtube.finishAuth`. No copia el shutdown.
 const CHILD_PROGRAM = serverAdmissionChildProgram();
 
-async function launchChild({ dataDir, port, scenario, shutdownTimeoutMs }) {
-  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: String(port) };
+async function launchChild({ dataDir, scenario, shutdownTimeoutMs }) {
+  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   if (shutdownTimeoutMs) env.CHILD_SHUTDOWN_TIMEOUT_MS = String(shutdownTimeoutMs);
   const child = await launchSignalChild(process.execPath, ['--input-type=module', '-e', CHILD_PROGRAM, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -54,18 +52,20 @@ async function launchChild({ dataDir, port, scenario, shutdownTimeoutMs }) {
   closeInfo.catch(() => {}); // Se observa de nuevo en waitFor, awaitExit y la limpieza.
   const lifecycle = observeChildLifecycle(child);
   const waitFor = async (needle, ms = 8000) => {
+    const match = () => typeof needle === 'function' ? needle(out) : (out + err).includes(needle);
     const end = Date.now() + ms;
     while (Date.now() < end) {
       if (childError) throw childError;
-      if ((out + err).includes(needle)) return true;
+      const found = match();
+      if (found) return found;
       if (child.exitCode !== null || child.signalCode !== null) {
         await closeInfo;
-        return (out + err).includes(needle);
+        return match();
       }
       await delay(20);
     }
     if (childError) throw childError;
-    return (out + err).includes(needle);
+    return match();
   };
   return {
     child, closeInfo, waitFor, lifecycle,
@@ -77,13 +77,11 @@ async function launchChild({ dataDir, port, scenario, shutdownTimeoutMs }) {
 async function startChild(children, root, name, scenario, shutdownTimeoutMs) {
   const dataDir = path.join(root, name);
   await mkdir(dataDir, { recursive: true });
-  const c = await launchChildOnFreePort({
-    launch: port => launchChild({ dataDir, port, scenario, shutdownTimeoutMs }),
-    ready: h => h.waitFor('READY'),
-  });
+  const c = await launchChild({ dataDir, scenario, shutdownTimeoutMs });
   children.push(c);
-  assert.ok(await c.waitFor('READY'), `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
-  return { ...c, dataDir }; // `port` ya viene del helper
+  const port = await c.waitFor(readReadyPort);
+  assert.ok(port, `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
+  return { ...c, dataDir, port };
 }
 
 // Root propio + hijos propios: SIGKILL solo en la limpieza, esperando close antes de borrar.

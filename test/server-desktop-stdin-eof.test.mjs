@@ -12,24 +12,29 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { launchSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { freePort } from './helpers/free-port.mjs';
+import { readPanelPort } from './helpers/free-port.mjs';
 
-const SERVER = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
+const SERVER = new URL('../src/server.mjs', import.meta.url);
+const DESKTOP_FIXTURE = `
+import { startServer } from ${JSON.stringify(SERVER.href)};
+await startServer({ ephemeralPort: true });
+`;
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
 async function lanzarServidor(t, { desktop }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'EGDEV-STDIN-EOF-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const port = await freePort();
   const env = {
     ...process.env,
     ANTENA_DATA: dir,
     ANTENA_MEDIA: path.join(dir, 'media'),
-    PORT: String(port),
-    ...(desktop ? { ANTENA_DESKTOP: '1' } : {}),
+    PORT: '0',
   };
+  if (desktop) env.ANTENA_DESKTOP = '1';
+  else delete env.ANTENA_DESKTOP;
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
-  const args = [SERVER];
+  // El sidecar Tauri conserva su puerto fijo; el fixture activa el modo efímero expresamente.
+  const args = desktop ? ['--input-type=module', '-e', DESKTOP_FIXTURE] : [fileURLToPath(SERVER)];
   const options = { env, stdio: ['pipe', 'pipe', 'pipe'] };
   const proc = process.platform === 'win32'
     ? await launchSignalChild(process.execPath, args, options)
@@ -44,17 +49,19 @@ async function lanzarServidor(t, { desktop }) {
     if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     await exit;
   });
-  // listo cuando ya escucha (el banner lo anuncia)
-  const listo = await Promise.race([
+  // Listo cuando el banner anuncia el puerto real.
+  let poll, guard;
+  const port = await Promise.race([
     new Promise(resolve => {
-      const timer = setInterval(() => {
-        if ((out + err).includes('antena en marcha')) { clearInterval(timer); resolve(true); }
+      poll = setInterval(() => {
+        const bound = readPanelPort(out);
+        if (bound) resolve(bound);
       }, 50);
-      setTimeout(() => { clearInterval(timer); resolve(false); }, 10000);
+      guard = setTimeout(() => resolve(undefined), 10000);
     }),
-    exit.then(() => false),
-  ]);
-  assert.ok(listo, 'el servidor no llegó a escuchar: ' + out + err);
+    exit.then(() => undefined),
+  ]).finally(() => { clearInterval(poll); clearTimeout(guard); });
+  assert.ok(port, 'el servidor no llegó a escuchar: ' + out + err);
   return { proc, exit, port, salida: () => out + err };
 }
 

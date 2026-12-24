@@ -14,14 +14,12 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 import { createApp } from '../src/server.mjs';
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
 const CLOSING = 'La app se está cerrando.';
 const delay = ms => new Promise(r => setTimeout(r, ms));
-
-// Puerto libre con reintento: helpers/free-port.mjs (elimina la carrera de freePort, #78).
 
 // Resuelve `true` si la promesa termina antes del límite; limpia su temporizador SIEMPRE.
 async function within(promise, ms) {
@@ -199,7 +197,7 @@ import { createInterface } from 'node:readline';
 import { startServer } from ${JSON.stringify(SERVER_MODULE_URL)};
 const scenario = process.argv[1] || 'signal';
 const timeout = Number(process.env.CHILD_TIMEOUT_MS || 0);
-const opts = { quiet: true, log: () => {}, ...(timeout ? { shutdownTimeoutMs: timeout } : {}) };
+const opts = { quiet: true, ephemeralPort: true, log: () => {}, ...(timeout ? { shutdownTimeoutMs: timeout } : {}) };
 let deadlineTimer;
 if (scenario === 'close-hang') {
   opts.log = console.error;
@@ -254,7 +252,7 @@ if (scenario === 'close-hang') {
     callback();
   });
 } else if (scenario === 'relisten' || scenario === 'flush-output') process.stdin.resume(); else process.stdin.destroy();
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 
 // Hijo de `createApp` sin signal handlers ni deadline: solo el SSE, su ping y los sockets deben
@@ -277,11 +275,11 @@ req.on('response', async res => {
 });
 req.end();
 process.stdin.destroy();
-console.log('READY');
+console.log('READY:' + app.server.address().port);
 `;
 
-async function launchChild({ dataDir, port, scenario, timeoutMs, program }) {
-  const env = { ...process.env, CHILD_DATA: dataDir, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: String(port) };
+async function launchChild({ dataDir, scenario, timeoutMs, program }) {
+  const env = { ...process.env, CHILD_DATA: dataDir, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   if (timeoutMs) env.CHILD_TIMEOUT_MS = String(timeoutMs);
   const child = await launchSignalChild(process.execPath, ['--input-type=module', '-e', program, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -293,13 +291,15 @@ async function launchChild({ dataDir, port, scenario, timeoutMs, program }) {
   const exitInfo = new Promise(res => child.once('exit', (code, signal) => res({ code, signal })));
   const closeInfo = new Promise(res => child.once('close', (code, signal) => res({ code, signal })));
   const waitFor = async (needle, ms = 8000) => {
+    const match = () => typeof needle === 'function' ? needle(out) : (out + err).includes(needle);
     const end = Date.now() + ms;
     while (Date.now() < end) {
-      if ((out + err).includes(needle)) return true;
+      const found = match();
+      if (found) return found;
       if (child.exitCode !== null || child.signalCode !== null) return false;
       await delay(20);
     }
-    return (out + err).includes(needle);
+    return match();
   };
   return { child, exitInfo, closeInfo, waitFor, send: m => { try { child.stdin.write(m + '\n'); } catch { /* el hijo pudo morir */ } }, stdout: () => out, stderr: () => err };
 }
@@ -336,12 +336,9 @@ async function makeChildRoot(t, children) {
 async function startChild(children, root, name, scenario, timeoutMs, program = CHILD_START) {
   const dataDir = path.join(root, name);
   await mkdir(dataDir, { recursive: true });
-  const c = await launchChildOnFreePort({
-    launch: port => launchChild({ dataDir, port, scenario, timeoutMs, program }),
-    ready: h => h.waitFor('READY', 8000),
-  });
+  const c = await launchChild({ dataDir, scenario, timeoutMs, program });
   children.push(c);
-  assert.ok(await c.waitFor('READY'), `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
+  assert.ok(await c.waitFor(readReadyPort), `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
   return c;
 }
 

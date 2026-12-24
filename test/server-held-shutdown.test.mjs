@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 
 globalThis.WebSocket = class { constructor() { throw new Error('External WebSocket forbidden'); } };
 globalThis.fetch = () => { throw new Error('External fetch forbidden'); };
@@ -17,7 +17,7 @@ const scenario = process.argv[1];
 globalThis.WebSocket = class { constructor() { throw new Error('External WebSocket forbidden'); } };
 globalThis.fetch = () => { throw new Error('External fetch forbidden'); };
 const { startServer } = await import(${JSON.stringify(SERVER_URL)});
-const app = await startServer({ quiet: true, log: message => {
+const app = await startServer({ quiet: true, ephemeralPort: true, log: message => {
   if (scenario === 'logger-throws' && String(message).startsWith('[parada]')) throw new Error('SECRET-LOGGER');
 } });
 app.engine.pause();
@@ -62,7 +62,7 @@ else if (scenario !== 'empty' && scenario !== 'late-held') app.engine.deliver(al
 readline.createInterface({ input: process.stdin }).on('line', line => {
   if (line === 'release') { app.engine.deliver(alert); release(); }
 });
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 
 
@@ -70,18 +70,12 @@ async function runScenario(t, scenario, forceTerminate = false) {
   assert.ok(!forceTerminate || (process.platform === 'win32' && scenario === 'late-held'));
   const root = await mkdtemp(path.join(tmpdir(), 'egdev-held-shutdown-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const h = await launchChildOnFreePort({
-    launch: port => crearHijo(t, root, scenario, port),
-    ready: h => h.ready(),
-    output: h => h.stdout + h.stderr, // aquí son cadenas, no funciones
-  });
+  const h = await crearHijo(t, root, scenario);
   return await ejecutarEscenario(h, scenario, forceTerminate);
 }
 
-// Crea el hijo con su cableado en un puerto ya elegido; el reintento ante EADDRINUSE
-// lo decide launchChildOnFreePort (helpers/free-port.mjs, #78).
-async function crearHijo(t, root, scenario, port) {
-  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: String(port) };
+async function crearHijo(t, root, scenario) {
+  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_TEST_WORKER_ID;
   delete env.NODE_OPTIONS;
@@ -128,8 +122,8 @@ async function crearHijo(t, root, scenario, port) {
   });
   const ready = async () => {
     const fin = Date.now() + 8000;
-    while (!stdout.includes('READY') && Date.now() < fin && child.exitCode === null && child.signalCode === null) await new Promise(r => setTimeout(r, 10));
-    return stdout.includes('READY');
+    while (!readReadyPort(stdout) && Date.now() < fin && child.exitCode === null && child.signalCode === null) await new Promise(r => setTimeout(r, 10));
+    return readReadyPort(stdout);
   };
   return { child, exit, waitFor, boundedExit, ready, stdout: () => stdout, stderr: () => stderr, salida: () => stdout + stderr };
 }

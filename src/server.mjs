@@ -1747,19 +1747,19 @@ function readBody(req, retainRaw = false, limit = 2e6) {
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 /** Arranca el servidor (lo usan `pnpm start` y el MCP cuando no hay ninguno en marcha). */
-export async function startServer({ log = console.log, quiet = false, shutdownTimeoutMs = 5000, handleSignals = true, heldRecoveryWindows, heldRecoveryIO, followersDelayMs = 3000,
+export async function startServer({ log = console.log, quiet = false, shutdownTimeoutMs = 5000, handleSignals = true, ephemeralPort = false, heldRecoveryWindows, heldRecoveryIO, followersDelayMs = 3000,
   // Test seam for the one global shutdown deadline; all other timers remain real.
   shutdownDeadlineTimers = { setTimeout, clearTimeout } } = {}) {
   const app = await createApp({ log, heldRecoveryWindows, heldRecoveryIO });
   // Precedencia del puerto (documentada aquí, es el sitio de referencia):
   // - Servidor (aquí): PORT del entorno, luego "port" de data/config.json, luego 4500.
+  //   Solo el arranque autónomo y fixtures con opt-in aceptan PORT=0 (literal) como efímero.
   // - MCP (src/mcp.mjs): "port" del config.json de ANTENA_DATA o ./data, luego 4500;
   //   si ANTENA_URL está definida, se usa esa URL tal cual sin resolver puerto.
   // - App de escritorio (src-tauri/src/main.rs, read_port): ANTENA_PORT, luego "port"
   //   del config.json de la carpeta de datos que va a usar el servidor, luego 4500.
-  // El resultado debe coincidir entre los tres: el servidor es quien publica el puerto real.
-  const port = Number(process.env.PORT) || app.store.config.port || 4500;
-  app.port = port;
+  const envPort = process.env.PORT;
+  const requestedPort = ephemeralPort && envPort === '0' ? 0 : (Number(envPort) || app.store.config.port || 4500);
   const listen = () => new Promise((resolve, reject) => {
     // tras closeHttp el listener no puede resucitar ni desde una llamada ya encolada
     if (app.isHttpClosing()) return resolve(null);
@@ -1774,12 +1774,17 @@ export async function startServer({ log = console.log, quiet = false, shutdownTi
       if (err) reject(err); else resolve(value);
     };
     const onError = err => settle(err);
-    const onListening = () => settle(null, app.isHttpClosing() ? null : host);
+    const onListening = () => {
+      if (settled) return;
+      if (app.isHttpClosing()) return settle(null, null);
+      app.port = app.server.address().port;
+      settle(null, host);
+    };
     const onClose = () => settle(null, null);  // Node cancela el bind sin emitir listening.
     try {
       app.server.once('error', onError);
       app.server.once('close', onClose);
-      app.server.listen(port, host, onListening);
+      app.server.listen(app.port ?? requestedPort, host, onListening);
     } catch (err) { settle(err); }
   });
   const host = await listen();
@@ -1793,7 +1798,7 @@ export async function startServer({ log = console.log, quiet = false, shutdownTi
       if (app.isHttpClosing()) return;
       listen().then(h => {
         if (h && !app.isHttpClosing()) {
-          try { log(`[acceso] escuchando en ${h}:${port}`); } catch { /* aviso no esencial */ }
+          try { log(`[acceso] escuchando en ${h}:${app.port}`); } catch { /* aviso no esencial */ }
         }
       }, () => {
         try { log('[acceso] No se pudo volver a escuchar.'); } catch { /* no crear otro rechazo */ }
@@ -1801,6 +1806,7 @@ export async function startServer({ log = console.log, quiet = false, shutdownTi
     });
   };
   if (!quiet) {
+    const port = app.port;
     log(`\n  antena en marcha${host === '0.0.0.0' ? ' (también desde la red local)' : ''}`);
     log(`  Panel:   http://127.0.0.1:${port}/`);
     log(`  Overlay: http://127.0.0.1:${port}/overlay   ← añádelo como fuente de navegador en tu programa de emisión`);
@@ -2113,4 +2119,6 @@ export async function startServer({ log = console.log, quiet = false, shutdownTi
   return app;
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'server.mjs') await startServer();
+if (process.argv[1] && path.basename(process.argv[1]) === 'server.mjs') {
+  await startServer({ ephemeralPort: process.env.ANTENA_DESKTOP !== '1' });
+}

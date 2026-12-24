@@ -10,7 +10,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 import { Twitch } from '../src/twitch.mjs';
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
@@ -394,7 +394,7 @@ test('un frame malformado no lanza fuera del callback ni publica datos', async (
 const CHILD = `
 import { startServer } from ${JSON.stringify(SERVER_MODULE_URL)};
 const scenario = process.argv[1];
-const opts = { quiet: true, log: m => console.log('LOG:' + String(m)) };
+const opts = { quiet: true, ephemeralPort: true, log: m => console.log('LOG:' + String(m)) };
 if (scenario === 'deadline') opts.shutdownTimeoutMs = 150;
 const app = await startServer(opts);
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
@@ -423,12 +423,12 @@ const realExit = process.exit.bind(process);
 process.exit = code => { console.log('WILLEXIT:' + code); realExit(code); };
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 
 
-async function launchChild({ dataDir, port, scenario }) {
-  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: String(port) };
+async function launchChild({ dataDir, scenario }) {
+  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   const child = await launchSignalChild(process.execPath, ['--input-type=module', '-e', CHILD, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
@@ -438,13 +438,15 @@ async function launchChild({ dataDir, port, scenario }) {
   child.stderr.on('data', d => { out += d; });
   const exitInfo = new Promise(res => child.once('exit', (code, signal) => res({ code, signal })));
   const waitFor = async (needle, ms = 6000) => {
+    const match = () => typeof needle === 'function' ? needle(out) : out.includes(needle);
     const end = Date.now() + ms;
     while (Date.now() < end) {
-      if (out.includes(needle)) return true;
-      if (child.exitCode !== null || child.signalCode !== null) return out.includes(needle);
+      const found = match();
+      if (found) return found;
+      if (child.exitCode !== null || child.signalCode !== null) return match();
       await delay(20);
     }
-    return out.includes(needle);
+    return match();
   };
   return { child, exitInfo, waitFor, send: m => { try { child.stdin.write(m + '\n'); } catch { /* hijo muerto */ } }, out: () => out };
 }
@@ -469,12 +471,9 @@ test('la señal real espera quiesceEventSub antes de persistir; bloqueo/error sa
   });
   const start = async (name, scenario) => {
     const dataDir = path.join(root, name); await mkdir(dataDir, { recursive: true });
-    const c = await launchChildOnFreePort({
-      launch: port => launchChild({ dataDir, port, scenario }),
-      ready: h => h.waitFor('READY'),
-    });
+    const c = await launchChild({ dataDir, scenario });
     children.push(c);
-    assert.ok(await c.waitFor('READY'), 'sin READY (' + name + '): ' + c.out());
+    assert.ok(await c.waitFor(readReadyPort), 'sin READY (' + name + '): ' + c.out());
     return c;
   };
 
@@ -523,16 +522,13 @@ test('fallo asentado de EventSub guarda lo aceptado antes de salir 1, también c
   ]) {
     await t.test(scenario, async st => {
       const dataDir = await mkdtemp(path.join(tmpdir(), 'EGDEV-EVENTSUB-PERSIST-'));
-      const c = await launchChildOnFreePort({
-        launch: port => launchChild({ dataDir, port, scenario }),
-        ready: h => h.waitFor('READY'),
-      });
+      const c = await launchChild({ dataDir, scenario });
       st.after(async () => {
         if (c.child.exitCode === null && c.child.signalCode === null) c.child.kill('SIGKILL');
         await c.exitInfo;
         await rm(dataDir, { recursive: true, force: true });
       });
-      assert.ok(await c.waitFor('READY'), c.out());
+      assert.ok(await c.waitFor(readReadyPort), c.out());
       await interruptSignalChild(c.child, signal);
       assert.ok(await c.waitFor('QUIESCE:1'), c.out());
       assert.ok(await c.waitFor('FLUSH'), 'debe intentar persistir pese al fallo: ' + c.out());
