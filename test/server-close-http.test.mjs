@@ -195,10 +195,27 @@ test('closeHttp cierra SSE (sin ping colgado), raw idle y keepalive', { timeout:
 // Hijo REAL: importa `startServer` de producción y solo engancha seams públicos (stdin, flush por
 // instancia y el método nuevo). Nunca reimplementa el shutdown; observa el evento real de cierre.
 const CHILD_START = `
+import { createInterface } from 'node:readline';
 import { startServer } from ${JSON.stringify(SERVER_MODULE_URL)};
 const scenario = process.argv[1] || 'signal';
 const timeout = Number(process.env.CHILD_TIMEOUT_MS || 0);
-const app = await startServer({ quiet: true, log: () => {}, ...(timeout ? { shutdownTimeoutMs: timeout } : {}) });
+const opts = { quiet: true, log: () => {}, ...(timeout ? { shutdownTimeoutMs: timeout } : {}) };
+let deadlineTimer;
+if (scenario === 'close-hang') {
+  opts.log = console.error;
+  opts.shutdownDeadlineTimers = {
+    setTimeout(callback, ms) {
+      deadlineTimer = { callback };
+      console.log('DEADLINE:ARMED:' + ms);
+      return deadlineTimer;
+    },
+    clearTimeout(timer) {
+      if (deadlineTimer === timer) deadlineTimer = undefined;
+      console.log('DEADLINE:CLEAR');
+    },
+  };
+}
+const app = await startServer(opts);
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
 app.interactive.debounceMs = 60000; app.interactive.maxWaitMs = 60000;
 app.server.on('close', () => console.log('SERVER-CLOSE'));
@@ -227,7 +244,16 @@ process.stdin.on('data', async chunk => {
     }, 250);
   }
 });
-if (scenario === 'relisten' || scenario === 'flush-output') process.stdin.resume(); else process.stdin.destroy();
+if (scenario === 'close-hang') {
+  // El padre vence el deadline solo después de observar el cierre bloqueado.
+  createInterface({ input: process.stdin }).on('line', command => {
+    if (command !== 'expire' || !deadlineTimer) return;
+    const { callback } = deadlineTimer;
+    deadlineTimer = undefined;
+    console.log('DEADLINE:EXPIRE');
+    callback();
+  });
+} else if (scenario === 'relisten' || scenario === 'flush-output') process.stdin.resume(); else process.stdin.destroy();
 console.log('READY');
 `;
 
@@ -423,10 +449,22 @@ test('la señal espera la clausura real del transporte; cierre fallido o colgado
     assert.ok(c.stdout().includes('CLOSE-FAIL'), 'el cierre debe intentarse y su error propagar exit 1: ' + c.stdout());
   }
   {
-    const c = await startChild(children, root, 'hang', 'close-hang', 150);
+    const shutdownTimeoutMs = 150;
+    const c = await startChild(children, root, 'hang', 'close-hang', shutdownTimeoutMs);
+    const output = () => c.stdout() + c.stderr();
+    const deadlineLog = () => c.stdout().split('\n').filter(line => line.startsWith('DEADLINE:'));
+    const armed = 'DEADLINE:ARMED:' + shutdownTimeoutMs;
     await interruptSignalChild(c.child);
-    assert.deepEqual(await awaitExit(c, 3000), { code: 1, signal: null }, c.stdout() + c.stderr());
-    assert.ok(c.stdout().includes('CLOSE-HANG'), 'el deadline debe seguir vigente durante el cierre del transporte: ' + c.stdout());
+    assert.ok(await c.waitFor('CLOSE-HANG'), 'el deadline debe seguir vigente durante el cierre del transporte: ' + output());
+    assert.deepEqual([c.child.exitCode, c.child.signalCode], [null, null], output());
+    assert.doesNotMatch(c.stdout(), /WILLEXIT:/, output());
+    assert.deepEqual(deadlineLog(), [armed], output());
+
+    c.send('expire');
+    assert.deepEqual(await awaitExit(c, 3000), { code: 1, signal: null }, output());
+    assert.deepEqual(deadlineLog(), [armed, 'DEADLINE:EXPIRE'], output());
+    const order = ['FLUSH', 'CLOSE-HANG', 'DEADLINE:EXPIRE', 'WILLEXIT:1'];
+    assert.deepEqual(c.stdout().split('\n').filter(line => order.includes(line)), order, output());
   }
 });
 
