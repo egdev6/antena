@@ -226,6 +226,11 @@ test('ZIP import rejects empty media basenames without touching config, media or
 });
 
 test('installed ZIP media use the same 0644 mode as uploads', async t => {
+  if (process.platform !== 'win32') {
+    // Reproduce group-writable defaults regardless of the shell's umask.
+    const previousUmask = process.umask(0o002);
+    t.after(() => process.umask(previousUmask));
+  }
   const { target, exported } = await exportedFixture(t);
   const uploaded = await target.call('POST', '/api/media/upload?name=mode.png', 'uploaded', { 'content-type': 'application/octet-stream' });
   assert.equal(uploaded.status, 200);
@@ -311,6 +316,19 @@ test('existing media upload, import and delete retain their public behavior', as
   const imported = await f.json('POST', '/api/media/import', { path: source }); assert.equal(imported.status, 200); assert.equal(imported.body.name, 'source.png');
   const deleted = await f.json('POST', '/api/media/delete', { name: 'uploaded.png' }); assert.equal(deleted.status, 200);
   assert.deepEqual(deleted.body.media.map(e => e.name), ['source.png']); assert.equal(await readFile(path.join(f.media, 'source.png'), 'utf8'), 'imported');
+});
+
+test('media uploads with the same name keep both files', async t => {
+  const f = await fixture(t);
+  const files = [['upload.png', 'first'], ['upload-1.png', 'second']];
+  for (const [name, content] of files) {
+    const r = await f.call('POST', '/api/media/upload?name=upload.png', content, { 'content-type': 'application/octet-stream' });
+    assert.equal(r.status, 200); assert.equal(r.body.name, name);
+  }
+  for (const [name, content] of files) {
+    const r = await fetch(f.base + `/media/${name}`);
+    assert.equal(r.status, 200); assert.equal(await r.text(), content);
+  }
 });
 
 test('old JSON API export and fingerprinted import remain available', async t => {
