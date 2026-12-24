@@ -28,6 +28,12 @@ removing a `test/*.test.mjs` file; `test/test-groups.test.mjs` checks it.
   shutdown, identity, release/workflow scripts and Chrome launching. Some of
   these tests also launch Chrome because platform coverage takes precedence.
 
+Tests remove every temporary directory they create: use `tempDir()` from
+`test/helpers/temp-dir.mjs`, and stop the app (and let `app.store.chain` settle)
+before its directory is removed. `node scripts/temp-leaks.mjs <test files...>`
+runs each file with a fresh `TMPDIR` (two at a time by default) and lists what it
+left behind; it exits 1 when anything remains.
+
 `pnpm baseline --group platform` runs the same TAP/JSON/coverage pipeline on a
 subset; the other group names work too. Baseline CI runs the full suite on
 Ubuntu and the `platform` group on Windows, with Node 24 on both. Both jobs

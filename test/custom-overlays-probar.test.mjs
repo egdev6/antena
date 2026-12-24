@@ -4,13 +4,12 @@
 // coincide (ver la prueba estructural de la shell y la de Chrome).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 async function start(dataDir) {
-  dataDir ??= await mkdtemp(path.join(tmpdir(), 'egdev-overlay-probar-'));
+  dataDir ??= await tempDir('egdev-overlay-probar-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;

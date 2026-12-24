@@ -3,9 +3,9 @@
 // Notification EventSub emite síncronamente: la puerta es el close físico histórico.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tempDir } from './helpers/temp-dir.mjs';
 import http from 'node:http';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
 
@@ -129,8 +129,8 @@ mark('ready');
 `;
 
 async function launch(t, scenario) {
-  // Se conserva el scratch, incluso ante fallo; solo contiene fixtures de esta prueba.
-  const root = await mkdtemp(path.join(tmpdir(), 'held-frontier-'));
+  // Scratch con fixtures de esta prueba; se borra al acabar el archivo (#237). Para conservar la evidencia, usa HELD_FRONTIER_EVIDENCE.
+  const root = await tempDir('held-frontier-');
   const dataDir = path.join(root, 'data');
   await mkdir(dataDir, { mode: 0o700 });
   const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };

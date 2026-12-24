@@ -158,6 +158,7 @@ function sdRequestAllowed(req) {
 }
 
 export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA || path.join(ROOT, 'media'), log = console.log, heldRecoveryWindows, heldRecoveryIO, appDist, recordingTimers,
+  meterTimers = { setTimeout, clearTimeout },
   push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN, mode: process.env.ANTENA_PUSH_MODE },
   pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
   discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion, teleprompterClock } = {}) {
@@ -234,13 +235,13 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   const updateMeterInterest = () => {
     const wanted = selectedProgram === 'obs' && meterWatchers.size > 0;
     obs.watchMeters(wanted);
-    if (!wanted) { clearTimeout(meterTimer); meterTimer = null; meterTracks = []; }
+    if (!wanted) { meterTimers.clearTimeout(meterTimer); meterTimer = null; meterTracks = []; }
   };
   const pushMeters = tracks => {
     if (selectedProgram !== 'obs' || !meterWatchers.size) return;
     meterTracks = tracks;
     if (meterTimer) return;
-    meterTimer = setTimeout(() => {
+    meterTimer = meterTimers.setTimeout(() => {
       meterTimer = null;
       if (selectedProgram === 'obs' && meterWatchers.size) bus.send('meters', { tracks: meterTracks }, ['dock-meters']);
     }, 100);
@@ -1268,7 +1269,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     let size = 0;
     req.on('data', c => { size += c.length; if (size > MAX_UPLOAD) req.destroy(new Error('too big')); });
     try {
-      await pipeline(req, createWriteStream(tmp));
+      await pipeline(req, createWriteStream(tmp, { mode: 0o644 }));
       await rename(tmp, final);
     } catch {
       await unlink(tmp).catch(() => {});

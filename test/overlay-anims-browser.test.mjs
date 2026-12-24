@@ -3,12 +3,12 @@
 // to custom CSS. Check both the normal page and ?slot=1.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const REPAINT = new Set(['width', 'background-position', 'background-position-x', 'background-position-y', 'box-shadow']);
 const MODES = [['', 'normal page'], ['&slot=1', 'slot=1']];
@@ -16,7 +16,7 @@ const MODES = [['', 'normal page'], ['&slot=1', 'slot=1']];
 async function start(t) {
   const bin = await findChrome();
   if (!bin) { t.skip('sin Chrome local; define CHROME_PATH para ejecutar la regresión de navegador'); return null; }
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-overlay-anims-'));
+  const dataDir = await tempDir('antena-overlay-anims-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

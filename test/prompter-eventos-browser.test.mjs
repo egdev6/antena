@@ -4,12 +4,12 @@
 // el input) y se comprueba que ya no están la tier list, el sorteo, los filtros ni «Marca de short».
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const dom = (cdp, expr) => evaluateChrome(cdp, expr, { timeoutMs: 12000 });
 const apiPost = (base, p, body) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -18,7 +18,7 @@ const json = async (cdp, expr) => JSON.parse(await dom(cdp, `JSON.stringify(${ex
 test('prompter: Eventos con Cronología y Destacados, cabecera compacta y sin los controles retirados', { timeout: 120000 }, async t => {
   const bin = await skipIfNoBrowserOrUi(t);
   if (!bin) return; // sin app/dist o sin Chrome: omitido con motivo
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-pr-eventos-'));
+  const dataDir = await tempDir('egdev-pr-eventos-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {}, ui: 'react' });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -128,6 +128,6 @@ test('prompter: Eventos con Cronología y Destacados, cabecera compacta y sin lo
     await clickWhen(c, `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Ocultar'))`);
     await waitDom(c, `document.body.textContent.includes('Ninguna pregunta en pantalla')`, { timeoutMs: 9000 });
   } finally {
-    await closeAll(() => chrome && closeChrome(chrome), () => new Promise(r => app.server.close(r)));
+    await closeAll(() => chrome && closeChrome(chrome), async () => { await new Promise(r => app.server.close(r)); await settleApp(app); });
   }
 });

@@ -5,18 +5,17 @@
 // rechazos (403, 400, 429, origen opaco) no ejecutan nada.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k]]));
 const APPROVAL_KEYS = ['requestedPermissions', 'permissions', 'approvedAt', 'approvedUpdatedAt'];
 
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-overlays-perm-'));
+  const dataDir = await tempDir('egdev-overlays-perm-');
   const logs = [];
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: (...a) => logs.push(a.join(' ')) });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

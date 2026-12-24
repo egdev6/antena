@@ -178,7 +178,22 @@ globalThis.WebSocket = class { constructor() { throw new Error('WebSocket extern
 globalThis.fetch = () => { throw new Error('fetch externo prohibido'); };
 const { startServer } = await import(${JSON.stringify(SERVER_URL)});
 const log = process.env.ANTENA_TEST_VERBOSE ? console.log : () => {};
-const app = await startServer({ quiet: true, ephemeralPort: true, log, ...(['deadline', 'fail-drain-deadline'].includes(scenario) ? { shutdownTimeoutMs: 150 } : {}) });
+const opts = { quiet: true, ephemeralPort: true, log, ...(['deadline', 'fail-drain-deadline'].includes(scenario) ? { shutdownTimeoutMs: 150 } : {}) };
+let deadlineTimer;
+if (scenario === 'fail-drain-deadline') {
+  opts.shutdownDeadlineTimers = {
+    setTimeout(callback, ms) {
+      deadlineTimer = { callback };
+      console.log('DEADLINE:ARMED:' + ms);
+      return deadlineTimer;
+    },
+    clearTimeout(timer) {
+      if (deadlineTimer === timer) deadlineTimer = undefined;
+      console.log('DEADLINE:CLEAR');
+    },
+  };
+}
+const app = await startServer(opts);
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
 app.interactive.debounceMs = 60000; app.interactive.maxWaitMs = 60000;
 app.store.config.timers = [{ id: 'fake1', name: 'Fake', enabled: true, message: 'Hola {channel}', intervalMin: 1, minChatLines: 0, announce: false, announceColor: 'primary', onlyWhenLive: false, showAlert: true }];
@@ -227,7 +242,19 @@ for (const name of ['captureAckWindow', 'closeAckWindow', 'waitIdle']) {
   app[name] = () => { console.log('ACK:' + name); return original(); };
 }
 process.stdin.setEncoding('utf8');
-process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
+if (scenario === 'fail-drain-deadline') {
+  const { createInterface } = await import('node:readline');
+  createInterface({ input: process.stdin }).on('line', command => {
+    if (command === 'release') return release();
+    if (command !== 'expire' || !deadlineTimer) return;
+    const { callback } = deadlineTimer;
+    deadlineTimer = undefined;
+    // El callback sale del proceso: publica el marcador antes de invocarlo.
+    process.stdout.write('DEADLINE:EXPIRE\\n', () => callback());
+  });
+} else {
+  process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
+}
 console.log('READY:' + app.port);
 `;
 
@@ -303,10 +330,23 @@ test('SIGINT/SIGTERM: HTTP idle → EventSub → Device → Timers real → snap
     await interruptSignalChild(c.proc, gracefulSignal('SIGTERM'));
     await c.wait('TIMERS:1');
     c.proc.stdin.write('release\n');
+    await c.wait('\nFLUSH\n'); // No confundir con INTERACTIVE-FLUSH.
+    await c.wait('\nINTERACTIVE-FLUSH\n');
+    const markers = out => out.split(/\r?\n/).filter(line =>
+      line.startsWith('DEADLINE:') || line === 'FLUSH' || line === 'INTERACTIVE-FLUSH');
+    const beforeExpire = ['DEADLINE:ARMED:150', 'FLUSH', 'INTERACTIVE-FLUSH'];
+    const blocked = c.out();
+    assert.deepEqual([c.proc.exitCode, c.proc.signalCode], [null, null], blocked);
+    assert.deepEqual(markers(blocked), beforeExpire, 'el deadline debe seguir vigente durante ambos flush: ' + blocked);
+
+    // La notificación de salida puede llegar antes de que termine el drenado de stdout.
+    const closed = new Promise(resolve => c.proc.once('close', resolve));
+    c.proc.stdin.write('expire\n');
     assert.deepEqual(await exited(c), { code: 1, signal: null }, c.out());
-    assert.ok(c.out().includes('FLUSH'));
-    assert.ok(c.out().includes('INTERACTIVE-FLUSH'));
-    assert.equal(c.out().includes('HTTP-CLOSE'), false, 'deadline termina flush colgado');
+    await closed;
+    const done = c.out();
+    assert.equal(done.includes('HTTP-CLOSE'), false, 'deadline termina flush colgado: ' + done);
+    assert.deepEqual(markers(done), [...beforeExpire, 'DEADLINE:EXPIRE'], done);
   }
   {
     const c = await child(t, 'deadline');

@@ -60,7 +60,7 @@ function stream(base, query) {
           while ((i = buffer.indexOf('\n\n')) !== -1) {
             const frame = buffer.slice(0, i); buffer = buffer.slice(i + 2);
             const event = /^event: (.+)$/m.exec(frame)?.[1], data = /^data: (.+)$/m.exec(frame)?.[1];
-            if (event && data) events.push({ event, data: JSON.parse(data), at: performance.now() });
+            if (event && data) events.push({ event, data: JSON.parse(data) });
           }
         }
       } catch { /* abort */ }
@@ -113,7 +113,7 @@ test('OBS meters use the loudest channel peak in the -60 to 0 dB scale and input
   fake.setVolumeMeters([]); await until(() => events.length, 'empty snapshot'); assert.deepEqual(events.shift(), []);
 });
 
-test('server aggregates meter snapshots at most 10 Hz for watching streams only and releases the last watcher', async t => {
+test('server coalesces meter snapshots for watching streams only and releases the last watcher', async t => {
   const { fake, base } = await fixture(t, true);
   assert.deepEqual(masks(fake), [[1, BASE]]);
   const panel = stream(base, 'client=panel'), overlay = stream(base, 'client=overlay'), a = stream(base, 'client=dock-meters'), b = stream(base, 'client=dock-meters');
@@ -122,18 +122,19 @@ test('server aggregates meter snapshots at most 10 Hz for watching streams only 
   await until(() => panel.events.some(e => e.event === 'status') && overlay.events.some(e => e.event === 'pause') && overlay.events.some(e => e.event === 'theme'), 'legacy SSE snapshots');
   await until(() => masks(fake).length === 2, 'two watchers subscribed');
   assert.deepEqual(masks(fake), [[1, BASE], [3, BASE | METERS]]);
-  for (let i = 0; i < 12; i++) {
-    fake.setVolumeMeters([level('Mic', 'mic', [0, i === 11 ? 1 : 0.1, 0.5]), level('Music', 'music', [0, 0.01, 0])]);
+  const samples = 12;
+  for (let i = 0; i < samples; i++) {
+    fake.setVolumeMeters([level('Mic', 'mic', [0, i === samples - 1 ? 1 : 0.1, 0.5]), level('Music', 'music', [0, 0.01, 0])]);
     await delay(50);
   }
-  await until(() => a.events.length && a.events.at(-1).data.tracks?.[0].level === 1, 'latest levels');
-  const frames = a.events.filter(e => e.event === 'meters');
-  assert.ok(frames.length >= 3 && frames.length <= 7, `bounded frames: ${frames.length}`);
-  for (let i = 1; i < frames.length; i++) assert.ok(frames[i].at - frames[i - 1].at >= 80, 'bounded spacing');
+  const meterFrames = s => s.events.filter(e => e.event === 'meters');
+  await until(() => [a, b].every(s => meterFrames(s).at(-1)?.data.tracks?.[0]?.level === 1), 'latest levels');
+  const frames = meterFrames(a);
+  assert.ok(frames.length > 0 && frames.length < samples, `expected coalesced frames, got ${frames.length} from ${samples} samples`);
   assert.deepEqual(frames.at(-1).data, { tracks: [
     { id: 'mic', level: 1, clipping: false }, { id: 'music', level: 1 / 3, clipping: false },
   ] });
-  assert.equal(b.events.filter(e => e.event === 'meters').length, frames.length);
+  assert.deepEqual(meterFrames(b), frames);
   assert.equal(a.events.some(e => e.event === 'meld') || b.events.some(e => e.event === 'meld'), false);
   assert.equal(panel.events.some(e => e.data?.tracks), false);
   assert.equal(overlay.events.some(e => e.data?.tracks), false);

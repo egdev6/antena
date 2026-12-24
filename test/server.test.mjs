@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { readReadyPort } from './helpers/free-port.mjs';
 import { spawn } from 'node:child_process';
 import { createApp } from '../src/server.mjs';
 import { launchSignalChild as launchNativeSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
 import { HELD_RECOVERY_BLOCKED, withoutHeldRecoveryWarning } from './helpers/held-recovery-warning.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
 
@@ -87,7 +87,7 @@ async function launchSignalChild({ dataDir, holdDrain = false }) {
 }
 
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-'));
+  const dataDir = await tempDir('antena-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -238,7 +238,7 @@ test('con la config inaccesible: PUT 500 seguro, pendiente visible y persistenci
 
 test('el fallo de checkpoint de Session llega al log de forma genérica y acotada', async () => {
   const msgs = [];
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-session-log-'));
+  const dataDir = await tempDir('antena-session-log-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: m => msgs.push(String(m)) });
   try {
     const before = msgs.length;
@@ -259,7 +259,7 @@ test('el fallo de checkpoint de Session llega al log de forma genérica y acotad
 });
 
 test('las señales reales de producción drenan Session: éxito persiste; fallo exit 1 y log genérico', { timeout: windowsTimeout(3, 20000) }, async t => {
-  const root = await mkdtemp(path.join(tmpdir(), 'CANARY-SESSION-SIG-'));   // prefijo propio: delata cualquier ruta filtrada
+  const root = await tempDir('CANARY-SESSION-SIG-');   // prefijo propio: delata cualquier ruta filtrada
   const children = [];
   t.after(async () => {
     for (const c of children) if (c.child.exitCode === null && c.child.signalCode === null) c.child.kill('SIGKILL');
@@ -381,7 +381,7 @@ test('status y state exponen sessionRecovery de la sesión cargada', async () =>
 });
 
 test('un arranque con sesión corrupta y sin copia válida se bloquea sin reset', async () => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'antena-blocked-'));
+  const dataDir = await tempDir('antena-blocked-');
   const raw = '{ roto CANARY-RECOVERY-SECRET';
   try {
     await writeFile(path.join(dataDir, 'session-current.json'), raw);

@@ -1,13 +1,13 @@
 // Interview dock and catalog (#295): real panel/dock, live state and unchanged defaults.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_DOCK } from '../src/dock-layout.mjs';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const PACK = {
   version: 1, id: 'prueba', title: 'Entrevista de prueba', guest: { name: 'Ana' },
@@ -20,13 +20,13 @@ const PACK = {
 async function setup(t) {
   const bin = await skipIfNoBrowserOrUi(t);
   if (!bin) return null;
-  const root = await mkdtemp(path.join(tmpdir(), 'antena-interview-catalog-'));
+  const root = await tempDir('antena-interview-catalog-');
   let app, chrome;
   t.after(async () => {
     await closeAll(() => chrome && closeChrome(chrome), async () => {
       if (app) {
         for (const name of ['timers', 'teleprompter', 'viewers', 'meld', 'chat']) app[name].stop();
-        await app.closeHttp();
+        await app.closeHttp(); await settleApp(app);
         await app.interactive.flush();
         await app.store.chain;
       }

@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { findChrome, openChromePage, closeChrome, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
-const root = await mkdtemp(path.join(tmpdir(), 'thanks-129-regression-'));
+const root = await tempDir('thanks-129-regression-');
 assert.ok(root.startsWith(path.resolve(tmpdir()) + path.sep));
 process.env.ANTENA_DATA = path.join(root, 'default-data');
 process.env.ANTENA_MEDIA = path.join(root, 'default-media');

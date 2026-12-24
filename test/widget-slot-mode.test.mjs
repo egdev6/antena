@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { aborted } from 'node:util';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
@@ -20,45 +21,98 @@ test('embedded alert and interview audio follows simulated page visibility', { t
   try {
     const pack = {version:1,id:'sound',title:'Sound',guest:{name:'Ana'},rounds:[{id:'r',title:'R',items:[
       {id:'video',question:'Video?',aprobado:true,media:{type:'video',file:'test.mp4'}},
-      {id:'youtube',question:'YouTube?',aprobado:true,media:{type:'youtube',url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ'}}
+      {id:'youtube',question:'YouTube?',aprobado:true,media:{type:'youtube',url:'https://www.youtube.com/watch?v=slotTest_97'}}
     ]}]};
     await post('/api/interviews/import', pack);
     const overlay = (await post('/api/custom-overlays', {name:'Audio',js:`antena.slots.place({
       alerts:{widget:'alerts',fit:'canvas',rect:[0,0,100,100]},
       interview:{widget:'interview',fit:'canvas',rect:[0,0,100,100]}
     },{duration:0})`})).overlay;
-    chrome = await openChromePage(bin, base + '/custom/' + overlay.id);
+    const { promise: overlayReady, resolve: onOverlayReady } = Promise.withResolvers();
+    const { addClient } = app.bus;
+    t.mock.method(app.bus, 'addClient', function (res, kind, options) {
+      const client = addClient.call(this, res, kind, options);
+      if (kind === 'overlay') onOverlayReady();
+      return client;
+    });
+
+    chrome = await openChromePage(bin, 'about:blank');
     const c = chrome.cdp;
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const pathname = location.pathname;
+      if (pathname !== '/overlay' && pathname !== '/widget/interview') return;
+      // Keep the simulated visibility in the shell so the next slot document sees it too.
+      const hidden = top.__slotHidden ??= {};
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden[pathname] === true });
+      if (pathname !== '/overlay') return;
+      window.__spoken = window.__cancelled = window.__sayDispatched = 0;
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+        getVoices: () => [], speak: () => window.__spoken++, cancel: () => window.__cancelled++,
+      } });
+      // Acknowledge the stream event after the handler has run, even when it did not speak.
+      const dispatch = EventTarget.prototype.dispatchEvent;
+      EventTarget.prototype.dispatchEvent = function (event) {
+        const result = dispatch.call(this, event);
+        if (event.type === 'say') window.__sayDispatched++;
+        return result;
+      };
+    })()` });
+    const nav = await c.send('Page.navigate', { url: base + '/custom/' + overlay.id });
+    assert.ok(!nav.errorText, `navigation: ${nav.errorText}`);
     const a = `document.querySelector('iframe[src^="/overlay"]')?.contentWindow`;
     const i = `document.querySelector('iframe[src^="/widget/interview"]')?.contentWindow`;
-    await waitDom(c, `${a}?.document?.readyState === 'complete' && ${i}?.document?.readyState === 'complete'`);
-    await evaluateChrome(c, `(() => {for (const w of [${a},${i}]) {w.__hidden=false; Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>w.__hidden});}
-      const w=${a}; w.__spoken=0; w.__cancelled=0; w.speechSynthesis.speak=()=>w.__spoken++; w.speechSynthesis.cancel=()=>w.__cancelled++; })()`);
+    const overlayDoc = `${a}?.location.pathname === '/overlay'`;
+    const interviewDoc = `${i}?.location.pathname === '/widget/interview'`;
+    const youtubeSelected = `${i}.document.getElementById('text')?.textContent === 'YouTube?'`;
+    const withSlotDiagnostic = async work => {
+      try { return await work(); }
+      catch (error) {
+        const slots = await evaluateChrome(c, `({
+          overlay: { pathname: ${a}?.location.pathname ?? null, spokenType: typeof ${a}?.__spoken },
+          interview: { pathname: ${i}?.location.pathname ?? null },
+        })`, { timeoutMs: 1000 }).catch(() => ({ unavailable: true }));
+        error.diagnostic = { ...error.diagnostic, slots };
+        error.message += `; iframes: ${JSON.stringify(slots)}`;
+        throw error;
+      }
+    };
+    const wait = expression => withSlotDiagnostic(() => waitDom(c, expression));
+    const setHidden = (hidden, paths = ['/overlay', '/widget/interview']) => evaluateChrome(c, `
+      for (const pathname of ${JSON.stringify(paths)}) {
+        window.__slotHidden[pathname] = ${hidden};
+        const w = pathname === '/overlay' ? ${a} : ${i};
+        if (w?.location.pathname === pathname) w.document.dispatchEvent(new w.Event('visibilitychange'));
+      }
+    `);
+
+    await wait(`${overlayDoc} && ${interviewDoc} && typeof ${a}.__spoken === 'number'`);
     await post('/api/interviews/select', {id:'sound',itemId:'video'});
-    await waitDom(c, `!!${i}.document.querySelector('video.fg')`);
+    // Rendering the selected video also proves the interview widget received its stream state.
+    await wait(`${interviewDoc} && !!${i}.document.querySelector('video.fg')`);
     assert.equal(await evaluateChrome(c, `${i}.document.querySelector('video.fg').muted`), false);
+    // A loaded document is not a registered client, and the bus does not replay `say`.
+    const readinessDeadline = AbortSignal.any([t.signal, AbortSignal.timeout(9000)]);
+    await withSlotDiagnostic(() => Promise.race([
+      overlayReady,
+      aborted(readinessDeadline, app.bus).then(() => { throw new Error('timeout waiting for overlay stream registration'); }),
+    ]));
     app.bus.send('say', {text:'visible'}, ['overlay']);
-    await waitDom(c, `${a}.__spoken === 1`);
-    await evaluateChrome(c, `for(const w of [${a},${i}]) {w.__hidden=true; w.document.dispatchEvent(new Event('visibilitychange'));}`);
-    // If the interview frame reloads under load it loses the simulated visibility: re-apply it, then expect the muted video.
-    await waitDom(c, `(() => { const w = ${i}; if (!w) return false; if (w.__hidden !== true) { w.__hidden = true;
-      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.__hidden }); w.document.dispatchEvent(new Event('visibilitychange')); }
-      return w.document.querySelector('video.fg')?.muted === true; })()`);
+    await wait(`${a}.__spoken === 1`);
+    await setHidden(true);
+    await wait(`${interviewDoc} && ${i}.document.querySelector('video.fg')?.muted === true`);
     assert.equal(await evaluateChrome(c, `${a}.__cancelled`), 1);
     app.bus.send('say', {text:'hidden'}, ['overlay']);
-    await new Promise(r => setTimeout(r, 250));
+    await wait(`${a}.__sayDispatched === 2`);
     assert.equal(await evaluateChrome(c, `${a}.__spoken`), 1);
     await post('/api/interviews/select', {id:'sound',itemId:'youtube'});
-    await waitDom(c, `${i}.document.getElementById('text').textContent === 'YouTube?'`);
+    await wait(`${interviewDoc} && ${youtubeSelected}`);
     assert.equal(await evaluateChrome(c, `!!${i}.document.querySelector('#full iframe')`), false);
-    await evaluateChrome(c, `for(const w of [${a},${i}]) {w.__hidden=false; w.document.dispatchEvent(new Event('visibilitychange'));}`);
-    await waitDom(c, `!!${i}.document.querySelector('#full iframe')`);
+    await setHidden(false);
+    await wait(`${interviewDoc} && !!${i}.document.querySelector('#full iframe')`);
     app.bus.send('say', {text:'visible again'}, ['overlay']);
-    await waitDom(c, `${a}.__spoken === 2`);
-    await evaluateChrome(c, `(() => {const w=${i}; w.__hidden=true; w.document.dispatchEvent(new Event('visibilitychange'));})()`);
-    await waitDom(c, `(() => { const w = ${i}; if (!w) return false; if (w.__hidden !== true) { w.__hidden = true;
-      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.__hidden }); w.document.dispatchEvent(new Event('visibilitychange')); }
-      return !w.document.querySelector('#full iframe'); })()`);
+    await wait(`${a}.__spoken === 2`);
+    await setHidden(true, ['/widget/interview']);
+    await wait(`${interviewDoc} && ${youtubeSelected} && !${i}.document.querySelector('#full iframe')`);
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => {app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close();});
   }

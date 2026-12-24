@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function start() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-int-'));
+  const dataDir = await tempDir('egdev-int-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -20,7 +20,7 @@ async function start() {
     const r = await fetch(base + p, { method, body: body === undefined ? undefined : JSON.stringify(body) });
     const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
   };
-  return { app, base, call, dataDir, close: () => new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }) };
+  return { app, base, call, dataDir, close: async () => { await new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); } };
 }
 
 test('una variación con acciones cambia la escena de Meld cuando el overlay muestra la alerta', async () => {

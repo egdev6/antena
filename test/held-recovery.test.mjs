@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildAlert, buildCustomAlert } from '../src/alerts.mjs';
 import { createHeldRecovery } from '../src/held-recovery.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 // POSIX modes, symlinks and O_NOFOLLOW are this suite's contract. Windows has
 // a separate real-helper ACL/storage suite, not a relaxed mode assertion.
@@ -14,7 +15,7 @@ const ids = [1, 2, 3].map(n => `00000000-0000-4000-8000-${String(n).padStart(12,
 const date = '2026-10-17T12:00:00.000Z';
 const fixture = () => buildCustomAlert({ text: '{message}', actions: [{ kind: 'command', command: 'PRIVATE-COMMAND' }], ttsEnabled: true }, { message: 'PRIVATE-TEXT', optional: undefined }, {});
 async function setup(options = {}) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'held-case-'));
+  const dir = await tempDir('held-case-');
   let next = 0;
   const config = { dir, maxAlertBytes: 8192, maxBatchBytes: 32768, uuid: () => ids[next++], now: () => date, ...options };
   return { dir, config, api: createHeldRecovery(config), file: id => path.join(dir, 'held-recovery', id, 'batch.json') };

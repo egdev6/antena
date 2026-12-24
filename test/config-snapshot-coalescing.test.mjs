@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 // Only the first config write blocks; persistence frames must not consume that slot.
 function sink(block = false, blockEvent = 'config') {
@@ -24,7 +24,7 @@ function sink(block = false, blockEvent = 'config') {
 }
 
 async function fixture(t) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'antena-config-snapshot-'));
+  const dir = await tempDir('antena-config-snapshot-');
   await writeFile(path.join(dir, 'config.json'), JSON.stringify({
     access: { key: 'SYNTHETIC_TEST_ACCESS' }, prompter: { fontSize: 20 }, chat: { sendTo: 'twitch' },
   }));

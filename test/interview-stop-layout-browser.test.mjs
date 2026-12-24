@@ -1,13 +1,13 @@
 // Interview dock card and stopping a live interview from the dock or panel (S10/S11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_DOCK } from '../src/dock-layout.mjs';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const PACK = {
   version: 1, id: 'directo', title: 'Conversación con Ana', guest: { name: 'Ana' },
@@ -22,12 +22,12 @@ const card = `document.querySelector('#d-ip-entrevista .d-interview.d-card')`;
 
 async function setup(t) {
   const bin = await skipIfNoBrowserOrUi(t); if (!bin) return null;
-  const root = await mkdtemp(path.join(tmpdir(), 'antena-interview-stop-layout-'));
+  const root = await tempDir('antena-interview-stop-layout-');
   let app; const pages = [];
   t.after(() => closeAll(...pages.map(page => () => closeChrome(page)), async () => {
     if (app) {
       for (const name of ['timers', 'teleprompter', 'viewers', 'meld', 'chat']) app[name].stop();
-      await app.closeHttp(); await app.interactive.flush(); await app.store.chain;
+      await app.closeHttp(); await settleApp(app); await app.interactive.flush(); await app.store.chain;
     }
   }, () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
   app = await createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'), log: () => {}, ui: 'react' });

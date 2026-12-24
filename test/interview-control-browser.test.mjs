@@ -4,12 +4,12 @@
 // SSE the widget listens to never carries the notes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const PACK = {
   version: 1, id: 'directo', title: 'En directo', guest: { name: 'Ana' },
@@ -27,7 +27,7 @@ const ids = ['stream', 'alerts', 'marks', 'scenes', 'teleprompter', 'credits', '
 test('dock, panel and prompter drive the interview; widget follows; notes only in prompter, panel and dock', { timeout: 180000 }, async t => {
   const bin = await skipIfNoBrowserOrUi(t);
   if (!bin) return;
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-interview-control-'));
+  const dataDir = await tempDir('egdev-interview-control-');
   t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {}, ui: 'react' });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -120,5 +120,5 @@ test('dock, panel and prompter drive the interview; widget follows; notes only i
     assert.deepEqual(marks.map(m => m.itemId), ['a', 'c', 'd', 'c', 'a', 'c', 'a', 'c', 'd'], 'one mark per shown question, in order');
     assert.doesNotMatch(widgetRaw, /NOTA-PRIVADA/);
     assert.match(widgetRaw, /event: interview/);
-  } finally { await closeAll(() => chrome && closeChrome(chrome), () => new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); })); }
+  } finally { await closeAll(() => chrome && closeChrome(chrome), async () => { await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app); }); }
 });

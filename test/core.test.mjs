@@ -1,7 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { matchesConditions, pickVariation, buildAlert, buildCommandAlert, DEFAULT_ALERTS } from '../src/alerts.mjs';
 import { cleanText, cleanVars, isBlockedUser } from '../src/filters.mjs';
@@ -9,6 +7,7 @@ import { CommandRunner, newCommand, normalizeTrigger } from '../src/commands.mjs
 import { parseIrc, splitEmotes, twitchChatMessage } from '../src/chat.mjs';
 import { Session } from '../src/session.mjs';
 import { Meld } from '../src/meld.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
 test('condiciones de las variaciones', () => {
   assert.ok(matchesConditions({ minAmount: 50 }, { amount: 120 }));
@@ -83,7 +82,7 @@ test('chat de Twitch: IRC con etiquetas y emotes', () => {
 });
 
 test('sesión: totales, objetivos, créditos y resumen', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'ses-'));
+  const dir = await tempDir('ses-');
   const s = await new Session(dir).load();
   const ev = (type, user, vars = {}) => s.record({ id: Math.random() + '', type, at: new Date().toISOString(), vars: { user, ...vars }, text: user, sub: '' });
   ev('follow', 'ana'); ev('follow', 'luis'); ev('giftsub', 'tom', { amount: 5 }); ev('cheer', 'rea', { amount: 300 }); ev('superchat', 'carlos', { amount: 4.5 }); ev('follow', 'ana');
@@ -133,7 +132,7 @@ test('Meld: conecta por QWebChannel, cambia escena y alterna capas por nombre', 
 
 test('cada alerta tiene sus propias variaciones y acciones', async () => {
   const { Store } = await import('../src/store.mjs');
-  const dir = await mkdtemp(path.join(tmpdir(), 'st-'));
+  const dir = await tempDir('st-');
   const st = await new Store(dir).load();
   st.config.alerts.raid.variations.push({ id: 'x' });
   st.config.alerts.raid.actions.push({ kind: 'say' });

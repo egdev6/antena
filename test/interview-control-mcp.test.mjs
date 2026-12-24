@@ -4,11 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const MCP = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mcp.mjs');
 const PACK = {
@@ -38,14 +38,14 @@ function mcpClient(url) {
 }
 
 async function start(t) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-mcp-interview-control-'));
+  const dataDir = await tempDir('egdev-mcp-interview-control-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const mcp = mcpClient(base);
   t.after(async () => {
     mcp.close();
-    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); });
+    await new Promise(r => { app.teleprompter.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app);
     await rm(dataDir, { recursive: true, force: true });
   });
   const widget = () => app.interviews.activeItem();

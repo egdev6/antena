@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FollowerRegistry } from '../src/followers.mjs';
 import { ChannelTotals } from '../src/channel-totals.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 
-const root = await mkdtemp(path.join(tmpdir(), 'followers-independent-'));
+const root = await tempDir('followers-independent-');
 const dir = () => mkdtemp(path.join(root, 'case-'));
 const sub = id => ({ subscriberSnippet: { channelId: id, title: `viewer-${id}` } });
 

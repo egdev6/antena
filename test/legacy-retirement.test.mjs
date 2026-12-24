@@ -4,17 +4,17 @@
 // /overlay, /probe y /widget/* siguen igual en ambos escenarios.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { tempDir, tempDirSync } from './helpers/temp-dir.mjs';
 
 const APP_DIST = new URL('../app/dist/', import.meta.url);
 const conAppDist = existsSync(new URL('index.html', APP_DIST));
 
 async function start({ appDist } = {}) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-115-'));
+  const dataDir = await tempDir('egdev-115-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {}, appDist });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -31,7 +31,7 @@ const get = async (base, p) => {
 for (const con of [false, true]) {
   test(`rutas tras retirar el clásico (app/dist ${con ? 'presente' : 'ausente'})`, { timeout: 60000 }, async t => {
     // el escenario «ausente» es determinista: un appDist vacío inyectado en createApp
-    const opts = con ? {} : { appDist: mkdtempSync(path.join(tmpdir(), 'egdev-115-nodist-')) };
+    const opts = con ? {} : { appDist: tempDirSync('egdev-115-nodist-') };
     if (con && !conAppDist) return t.skip('sin app/dist/index.html; compila la interfaz con pnpm app:build para el escenario con interfaz');
     const { base, close } = await start(opts);
     t.after(close);

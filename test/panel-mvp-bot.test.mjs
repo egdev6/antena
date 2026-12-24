@@ -3,13 +3,13 @@
 // Navegador real por CDP; sin Chrome o sin app/dist se omite con motivo (#115: el clásico se retiró).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { TOOLS } from '../src/mcp.mjs';
 import { evaluateChrome, waitChromeDom } from './helpers/chrome-dom.mjs';
 import { closeChrome, findChrome, openChromePage } from './helpers/react-browser.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -39,7 +39,7 @@ catch (e) {
 }
 const bin = await findChrome();
 if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la regresión de navegador');
-const dataDir = await mkdtemp(path.join(tmpdir(), 'egdev-mb-'));
+const dataDir = await tempDir('egdev-mb-');
 t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {}));
 const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {}, ui: 'react' });
 await new Promise(r => app.server.listen(0, '127.0.0.1', r));
@@ -183,7 +183,7 @@ try {
 } finally {
     try { if (chrome) await closeChrome(chrome); }
     finally {
-        await new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); });
+        await new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); }); await settleApp(app);
     }
 }
 });

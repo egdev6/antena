@@ -3,17 +3,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ChannelTotals } from '../src/channel-totals.mjs';
+import { tempDir } from './helpers/temp-dir.mjs';
 // startServer() reads ANTENA_DATA/ANTENA_MEDIA at import: point them at a temp dir FIRST so these
 // probes never write the repository's real data/.
-process.env.ANTENA_DATA = await mkdtemp(path.join(tmpdir(), 'totals-132-data-'));
+process.env.ANTENA_DATA = await tempDir('totals-132-data-');
 process.env.ANTENA_MEDIA = path.join(process.env.ANTENA_DATA, 'media');
 const { createApp, startServer } = await import('../src/server.mjs');
-const dir = () => mkdtemp(path.join(tmpdir(), 'independent-132-'));
+const dir = () => tempDir('independent-132-');
 const gate = () => { let release; const promise = new Promise(r => { release = r; }); return { promise, release }; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const hash = b => createHash('sha256').update(b).digest('hex');
