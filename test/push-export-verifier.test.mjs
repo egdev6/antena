@@ -37,7 +37,7 @@ async function fake(t, handler = (_req, res) => res.end('{"result":"stored"}')) 
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   return { requests, url: `http://127.0.0.1:${server.address().port}/ingest` };
 }
-async function fixture(t, receiver, { push = { url: receiver.url, token: TOKEN }, current = initial() } = {}) {
+async function fixture(t, receiver, { push = { url: receiver.url, token: TOKEN }, current = initial(), pushTimers } = {}) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'antena-136-regression-'));
   const data = path.join(root, 'data');
   await fs.mkdir(data);
@@ -46,7 +46,7 @@ async function fixture(t, receiver, { push = { url: receiver.url, token: TOKEN }
   let app;
   async function start() {
     app = await createApp({ dataDir: data, mediaDir: path.join(root, 'media'), push,
-      log: (...args) => logs.push(args.join(' ')), pushTimeoutMs: 3000 });
+      log: (...args) => logs.push(args.join(' ')), pushTimers, pushTimeoutMs: 3000 });
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   }
   t.after(async () => {
@@ -396,17 +396,20 @@ test('S8: an undurable first enqueue stays owed through a disabled restart', asy
 
 test('S8: retention protects an unqueued archive through a full queue, restart and checkpoint failure', async t => {
   const id = '000-pending-retention';
-  let releaseQueue = false, heldPending;
-  const held = [];
+  const receiverEvents = new EventEmitter();
+  let releaseQueue = false;
+  const held = [], tasks = [];
+  const pushTimers = { setTimeout(fn, ms) { const task = { fn, ms }; tasks.push(task); return task; },
+    clearTimeout(task) { task.cancelled = true; } };
   const open = fs.open;
   t.after(() => { fs.open = open; });
   const r = await fake(t, (_req, res, count) => {
     const sentId = JSON.parse(r.requests[count - 1].body).session.id;
-    if (sentId === id) { heldPending = res; return; }
+    if (sentId === id) { receiverEvents.emit('pending', res); return; }
     if (!releaseQueue) { held.push(res); return; }
     res.end('{"result":"stored"}');
   });
-  const f = await fixture(t, r, { push: {}, current: initial(id) });
+  const f = await fixture(t, r, { push: {}, current: initial(id), pushTimers });
   assert.equal((await f.request('PUT', '/api/config', { sessions: { retention: 1 } })).status, 200);
   assert.equal((await f.request('POST', '/api/session/end')).status, 200);
   const detail = await f.request('GET', `/api/metrics/v1/sessions/${id}`);
@@ -449,9 +452,13 @@ test('S8: retention protects an unqueued archive through a full queue, restart a
   const beforeRecovery = await fs.readFile(path.join(f.data, 'push-export.json'), 'utf8');
   assert.ok(!beforeRecovery.includes(id));
   assert.ok(!beforeRecovery.includes(TOKEN));
+  const retry = tasks.find(task => !task.cancelled);
+  assert.equal(retry?.ms, 1000, 'checkpoint failure schedules the base retry');
+  const pendingPosted = once(receiverEvents, 'pending', { signal: t.signal });
   blockPending = false;
   fs.open = open;
-  await until(() => heldPending, 'retained archive posted after checkpoint recovery');
+  retry.fn();
+  const [heldPending] = await pendingPosted;
   assert.equal((await pushStatus(f)).pending, 1, 'the retained delivery is still in flight');
   await until(async () => (await f.request('GET', `/api/metrics/v1/sessions/${id}`)).status === 404, 'normal retention resumed after durable enqueue');
   heldPending.end('{"result":"stored"}');
