@@ -356,6 +356,7 @@
     "test/push-export-verifier.test.mjs",
     "test/push-export.test.mjs",
     "test/react-browser-helpers.test.mjs",
+    "test/react-browser-open.test.mjs",
     "test/redesign-regressions.test.mjs",
     "test/release-0.14.1-claims.test.mjs",
     "test/release-0.15.0-claims.test.mjs",

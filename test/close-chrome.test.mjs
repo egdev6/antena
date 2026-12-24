@@ -15,8 +15,10 @@ import { evaluateChrome } from './helpers/chrome-dom.mjs';
 test('Chrome opens a usable page and close removes its profile once', { timeout: 30000 }, async t => {
   const bin = await findChrome();
   if (!bin) return t.skip('Chrome is not available');
-  const chrome = await openChromePage(bin, 'about:blank');
-  t.after(() => closeChrome(chrome));
+  const chrome = await openChromePage(bin, 'about:blank', {
+    signal: t.signal,
+    onSpawn: spawned => t.after(() => closeChrome(spawned)),
+  });
   assert.equal(await evaluateChrome(chrome.cdp, '1 + 1'), 2);
   assert.equal((await fs.stat(chrome.profile)).isDirectory(), true);
   let closed = false;
@@ -69,16 +71,17 @@ test('close waits for process streams when exit has already happened', async () 
   assert.equal(finished, true);
 });
 
-test('close releases stderr and its data listener before waiting for process close', async () => {
-  const stderr = new PassThrough();
+test('close releases all stdio and the stderr data listener before waiting for process close', async () => {
+  const stdio = [new PassThrough(), new PassThrough(), new PassThrough()];
+  const [stdin, stdout, stderr] = stdio;
   stderr.on('data', () => {});
   const child = Object.assign(new EventEmitter(), {
-    exitCode: null, signalCode: null, connected: false, stderr,
-    stdio: [null, null, stderr], kill: () => true,
+    exitCode: null, signalCode: null, connected: false, stdin, stdout, stderr,
+    stdio, kill: () => true,
   });
   const closing = closeChrome({ child });
   try {
-    assert.equal(stderr.destroyed, true, 'stderr is destroyed before waiting');
+    assert.deepEqual(stdio.map(stream => stream.destroyed), [true, true, true], 'stdin, stdout and stderr are destroyed before waiting');
     assert.equal(stderr.listenerCount('data'), 0, 'stderr is no longer observed');
     let finished = false;
     closing.then(() => { finished = true; });
@@ -88,7 +91,7 @@ test('close releases stderr and its data listener before waiting for process clo
     child.exitCode = 0;
     child.emit('close');
     await closing;
-    stderr.destroy();
+    for (const stream of stdio) stream.destroy();
   }
 });
 
