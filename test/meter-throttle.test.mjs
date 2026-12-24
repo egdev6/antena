@@ -66,6 +66,14 @@ async function fixture(t) {
   };
   await select('obs');
   const obs = app.program.raw;
+  // Meter demand is applied by the request and config handlers after their response may already
+  // be on its way; wait for the real watchMeters(wanted) call instead of assuming it happened.
+  const demand = new EventEmitter(), watchMeters = obs.watchMeters.bind(obs);
+  obs.watchMeters = wanted => { const result = watchMeters(wanted); demand.emit('demand', wanted); return result; };
+  const demandIs = wanted => new Promise(resolve => {
+    const on = value => { if (value === wanted) { demand.off('demand', on); resolve(); } };
+    demand.on('demand', on);
+  });
 
   // Observe Bus writes at send time, even when the last HTTP watcher has disconnected.
   const frames = [], sink = new EventEmitter();
@@ -79,17 +87,20 @@ async function fixture(t) {
   t.after(() => sink.emit('close'));
 
   const watch = async () => {
-    const requested = once(app.server, 'request'), abort = new AbortController();
+    const requested = once(app.server, 'request'), abort = new AbortController(), wanted = demandIs(true);
     const response = await fetch(`${base}/api/stream?client=dock-meters`, { signal: abort.signal });
     const [, res] = await requested;
     assert.equal(response.status, 200);
+    await wanted;
     return async () => {
-      const closed = once(res, 'close');
+      const closed = once(res, 'close'), dropped = demandIs(false);
       abort.abort();
       await closed;
+      await dropped;
     };
   };
-  return { clock, frames, select, watch, send: level => obs.emit('meters', tracks(level)) };
+  const choose = async kind => { const applied = demandIs(kind === 'obs'); await select(kind); await applied; };
+  return { clock, frames, select: choose, watch, send: level => obs.emit('meters', tracks(level)) };
 }
 
 test('OBS meter throttle publishes six latest snapshots, exactly 100 ms apart in virtual time', async t => {
