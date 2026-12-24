@@ -13,6 +13,35 @@ process.env.ANTENA_MEDIA = path.join(root, 'default-media');
 const { createApp } = await import('../src/server.mjs');
 const blank = () => ({ lastSync: null, total: null, totalSource: null, knownIds: [], entries: [], anonymous: [] });
 
+function installThanksProbes(tickerLabel) {
+  if (location.pathname !== '/widget/thanks') return;
+  const intervals = new Map(), cleared = [];
+  let nextId = 0;
+  window.setInterval = (callback, delay) => {
+    const id = ++nextId;
+    intervals.set(id, { callback, delay });
+    return id;
+  };
+  window.clearInterval = id => { if (intervals.delete(id)) cleared.push(id); };
+  window.__tick = () => {
+    for (const { callback } of [...intervals.values()]) callback();
+  };
+  window.__thanksClock = () => ({ active: Array.from(intervals, ([id, { delay }]) => [id, delay]), cleared });
+
+  // Observe the real widgets event after the widget's listener has handled it.
+  window.__thanksTickerUpdate = new Promise(resolve => {
+    const dispatchEvent = EventTarget.prototype.dispatchEvent;
+    EventTarget.prototype.dispatchEvent = function (event) {
+      const result = dispatchEvent.call(this, event);
+      if (event.type === 'widgets' && JSON.parse(event.data).widgets?.ticker?.label === tickerLabel) {
+        EventTarget.prototype.dispatchEvent = dispatchEvent;
+        resolve(true);
+      }
+      return result;
+    };
+  });
+}
+
 test('S1/S2: escaped names rotate one card at a time, unchanged events do not restart, reduced motion and empty state', { timeout: 90000 }, async t => {
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const bin = await findChrome(); if (!bin) return t.skip('sin Chrome local');
@@ -30,22 +59,34 @@ test('S1/S2: escaped names rotate one card at a time, unchanged events do not re
   let chrome;
   try {
     assert.equal((await call('PUT', '/api/widgets', { thanks: { window: 'all', intervalSec: 1, showAnonymous: true } })).status, 200);
-    chrome = await openChromePage(bin, base + '/widget/thanks'); const c = chrome.cdp;
+    const tickerLabel = 'unchanged thanks';
+    chrome = await openChromePage(bin, 'about:blank'); const c = chrome.cdp;
+    await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installThanksProbes.toString()})(${JSON.stringify(tickerLabel)})` });
+    assert.equal((await c.send('Page.navigate', { url: base + '/widget/thanks' })).errorText, undefined);
+    const clock = () => evaluateChrome(c, 'window.__thanksClock()');
+    const tick = () => evaluateChrome(c, `window.__tick(); document.querySelector('.big')?.textContent`);
+    const initialClock = { active: [[1, 1000]], cleared: [] };
     await waitDom(c, `document.querySelector('.big')?.textContent === '<img src=x onerror=alert(1)>'`, { timeoutMs: 5000 });
     assert.equal(await evaluateChrome(c, `document.querySelectorAll('.item').length`), 1);
     assert.equal(await evaluateChrome(c, `document.querySelectorAll('img').length`), 0);
     assert.equal(await evaluateChrome(c, `!!document.querySelector('.item svg')`), true);
+    assert.deepEqual(await clock(), initialClock);
     await evaluateChrome(c, `window.savedThanksCard = document.querySelector('.item')`);
-    assert.equal((await call('PUT', '/api/widgets', { ticker: { label: 'unchanged thanks' } })).status, 200);
-    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal((await call('PUT', '/api/widgets', { ticker: { label: tickerLabel } })).status, 200);
+    assert.equal(await evaluateChrome(c, 'window.__thanksTickerUpdate', { timeoutMs: 4000 }), true);
     assert.equal(await evaluateChrome(c, `window.savedThanksCard === document.querySelector('.item')`), true);
-    await waitDom(c, `document.querySelector('.big')?.textContent === 'Second'`, { timeoutMs: 4000 });
-    await waitDom(c, `document.querySelector('.big')?.textContent.includes('2')`, { timeoutMs: 4000 });
+    assert.deepEqual(await clock(), initialClock);
+    assert.equal(await tick(), 'Second');
+    assert.equal(await tick(), '2 personas más');
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await waitDom(c, `document.querySelector('.big')?.textContent === '<img src=x onerror=alert(1)>'`, { timeoutMs: 4000 });
+    assert.equal(await tick(), '<img src=x onerror=alert(1)>');
     assert.equal(await evaluateChrome(c, `getComputedStyle(document.querySelector('.item')).transform`), 'none');
+    assert.equal((await call('PUT', '/api/widgets', { thanks: { title: 'Gracias de nuevo' } })).status, 200);
+    await waitDom(c, `document.querySelector('.kick')?.textContent === 'Gracias de nuevo'`, { timeoutMs: 4000 });
+    assert.deepEqual(await clock(), { active: [[2, 1000]], cleared: [1] });
     assert.equal((await call('POST', '/api/followers/thank', { all: true })).status, 200);
     await waitDom(c, `document.querySelectorAll('.item').length === 0`, { timeoutMs: 4000 });
+    assert.deepEqual(await clock(), { active: [], cleared: [1, 2] });
     assert.equal(await evaluateChrome(c, `getComputedStyle(document.body).backgroundColor`), 'rgba(0, 0, 0, 0)');
   } finally { await closeAll(() => chrome && closeChrome(chrome), () => app.timers.stop(), () => app.closeHttp()); }
 });
