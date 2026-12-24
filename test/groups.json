@@ -380,6 +380,7 @@
     "test/server-held-recovery-shutdown.test.mjs",
     "test/server-held-shutdown.test.mjs",
     "test/server-listen-ownership.test.mjs",
+    "test/server-port.test.mjs",
     "test/server-rejection-listener.test.mjs",
     "test/server-shutdown.test.mjs",
     "test/server-youtube-shutdown.test.mjs",

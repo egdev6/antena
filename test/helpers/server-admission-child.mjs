@@ -11,7 +11,7 @@ const watchdog = setTimeout(() => process.exit(86), ${watchdogMs});
 watchdog.unref();
 const { startServer } = await import(${JSON.stringify(SERVER_MODULE_URL)});
 const scenario = process.argv[1] || 'late';
-const options = { quiet: true, log: () => {} };
+const options = { quiet: true, ephemeralPort: true, log: () => {} };
 if (process.env.CHILD_SHUTDOWN_TIMEOUT_MS) options.shutdownTimeoutMs = Number(process.env.CHILD_SHUTDOWN_TIMEOUT_MS);
 const app = await startServer(options);
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
@@ -35,6 +35,6 @@ if (scenario === 'late' || scenario === 'oauth-gate') app.session.flush = () => 
 app.server.on('request', () => console.log('IN'));
 process.on('SIGINT', () => console.log('SIGNAL'));
 process.on('SIGTERM', () => console.log('SIGNAL'));
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 }

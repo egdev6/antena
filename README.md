@@ -118,6 +118,8 @@ The app starts the server on `http://127.0.0.1:4500`, opens the panel and leaves
 
 ### Server only (no app)
 
+For tests and development, run the server directly with `PORT=0` to let the OS choose an ephemeral port. The startup banner reports the bound port. The default remains `4500`; desktop port selection with `ANTENA_PORT` is unchanged.
+
 ```powershell
 pnpm install     # once: esbuild and React to build the interface
 pnpm app:build   # builds the React interface into app/dist

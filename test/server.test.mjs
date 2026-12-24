@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 import { spawn } from 'node:child_process';
 import { createApp } from '../src/server.mjs';
 import { launchSignalChild as launchNativeSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
@@ -11,17 +11,13 @@ import { HELD_RECOVERY_BLOCKED, withoutHeldRecoveryWarning } from './helpers/hel
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
 
-// Puerto efímero real con reintento: `startServer` deriva el puerto de `PORT` (no acepta
-// port:0), así que el hijo recibe uno libre de helpers/free-port.mjs, que además reintenta
-// ante EADDRINUSE para eliminar la carrera de freePort (#78).
-
 // Hijo que importa el `startServer` REAL (con sus handlers de señal de producción) y
 // graba dominio por métodos públicos. El padre lo gobierna solo con señales y espera
-// READY por stdout; nunca copia ni reimplementa el shutdown.
-async function launchSignalChild({ dataDir, port, holdDrain = false }) {
+// READY:<port> por stdout; nunca copia ni reimplementa el shutdown.
+async function launchSignalChild({ dataDir, holdDrain = false }) {
   const program = `
     import { startServer } from ${JSON.stringify(SERVER_MODULE_URL)};
-    const app = await startServer({ quiet: true, log: msg => console.log(String(msg)) });
+    const app = await startServer({ quiet: true, ephemeralPort: true, log: msg => console.log(String(msg)) });
     const s = app.session;
     // Campos públicos de planificación: el ctor futuro los lee, el baseline los ignora.
     s.debounceMs = 60000;
@@ -30,10 +26,10 @@ async function launchSignalChild({ dataDir, port, holdDrain = false }) {
     s.setThanked('e1', true);
     s.addNote({ kind: 'winner', user: 'bea', label: 'premio' });
     s.addToGoal('bits', 7);
-    console.log('READY');
+    console.log('READY:' + app.port);
   `;
   // Claves construidas para no depender de tecleo: son los nombres exactos que lee src/store.mjs.
-  const env = { ...process.env, ['ANT' + 'ENA_DATA']: dataDir, ['ANT' + 'ENA_MEDIA']: path.join(dataDir, 'media'), PORT: String(port) };
+  const env = { ...process.env, ['ANT' + 'ENA_DATA']: dataDir, ['ANT' + 'ENA_MEDIA']: path.join(dataDir, 'media'), PORT: '0' };
   // Sin contexto de runner hijo: el hijo es un proceso normal, no un worker de test.
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_TEST_WORKER_ID;
@@ -61,22 +57,26 @@ async function launchSignalChild({ dataDir, port, holdDrain = false }) {
   const graceful = signal => process.platform === 'win32'
     ? interruptSignalChild(child, 'SIGINT')
     : child.kill(signal);
-  let out = '', err = '', ready = false, held = false;
+  let out = '', err = '', port, held = false;
   const waiters = [], heldWaiters = [];
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
   child.stdout.on('data', d => {
     out = (out + d).slice(0, 20000);
-    if (!ready && out.includes('READY')) { ready = true; for (const w of waiters.splice(0)) w(); }
+    if (!port) {
+      port = readReadyPort(out);
+      if (port) for (const w of waiters.splice(0)) w();
+    }
     if (!held && out.includes('ENGINE-DRAIN-HELD')) { held = true; for (const w of heldWaiters.splice(0)) w(); }
   });
   child.stderr.on('data', d => { err = (err + d).slice(0, 20000); });
   const exitInfo = new Promise(res => child.once('exit', (code, signal) => res({ code, signal })));
   const waitReady = async () => {
-    while (!ready) {
+    while (!port) {
       const res = await Promise.race([new Promise(w => waiters.push(w)), exitInfo]);
       if (res !== undefined) throw new Error(`el hijo salió antes de READY (code=${res.code}, signal=${res.signal}; stderr: ${err.slice(0, 400)})`);
     }
+    return port;
   };
   const waitHeld = async () => {
     if (held) return;
@@ -269,12 +269,10 @@ test('las señales reales de producción drenan Session: éxito persiste; fallo 
   const launch = async (name, holdDrain = false) => {
     const dataDir = path.join(root, name);
     await mkdir(dataDir);
-    const c = await launchChildOnFreePort({
-      launch: port => launchSignalChild({ dataDir, port, holdDrain }),
-      ready: async h => { try { await h.waitReady(); return true; } catch { return false; } },
-    });
+    const c = await launchSignalChild({ dataDir, holdDrain });
     children.push(c);
-    return { ...c, dataDir, file: path.join(dataDir, 'session-current.json') };
+    const port = await c.waitReady();
+    return { ...c, port, dataDir, file: path.join(dataDir, 'session-current.json') };
   };
 
   // Variante 1: señal graceful correcta (SIGINT) → conserva TODO el dominio aceptado
@@ -297,7 +295,8 @@ test('las señales reales de producción drenan Session: éxito persiste; fallo 
   assert.equal((await bad.exitInfo).code, 1);
   const leaked = bad.stdout() + bad.stderr();
   assert.doesNotMatch(leaked, /CANARY|EISDIR|session-current/);
-  assert.ok(leaked.slice(leaked.indexOf('READY') + 5).trim().length > 0, 'el fallo debe dejar un log genérico');
+  const readyLine = `READY:${bad.port}`;
+  assert.ok(leaked.slice(leaked.indexOf(readyLine) + readyLine.length).trim().length > 0, 'el fallo debe dejar un log genérico');
 
   if (process.platform === 'win32') {
     // Ctrl+C entra en el shutdown real; SIGTERM fuerza la salida sin completar el drenaje.
@@ -307,7 +306,7 @@ test('las señales reales de producción drenan Session: éxito persiste; fallo 
       await assert.rejects(readFile(path.join(forced.dataDir, 'session-current.backup.json')), { code: 'ENOENT' });
     };
     const assertHeld = async () => {
-      assert.deepEqual(withoutHeldRecoveryWarning(forced.stdout()).replace(/\r?\n$/, '').split(/\r?\n/), ['READY', 'ENGINE-DRAIN-HELD']);
+      assert.deepEqual(withoutHeldRecoveryWarning(forced.stdout()).replace(/\r?\n$/, '').split(/\r?\n/), [`READY:${forced.port}`, 'ENGINE-DRAIN-HELD']);
       assert.equal(forced.stderr(), '');
       assert.doesNotMatch(forced.stdout() + forced.stderr(), /CANARY|EISDIR|session-current|blocker/);
       await assertNoCheckpoint();

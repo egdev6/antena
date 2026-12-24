@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 import { Timers } from '../src/timers.mjs';
 
 const SERVER_URL = new URL('../src/server.mjs', import.meta.url).href;
@@ -178,7 +178,7 @@ globalThis.WebSocket = class { constructor() { throw new Error('WebSocket extern
 globalThis.fetch = () => { throw new Error('fetch externo prohibido'); };
 const { startServer } = await import(${JSON.stringify(SERVER_URL)});
 const log = process.env.ANTENA_TEST_VERBOSE ? console.log : () => {};
-const app = await startServer({ quiet: true, log, ...(['deadline', 'fail-drain-deadline'].includes(scenario) ? { shutdownTimeoutMs: 150 } : {}) });
+const app = await startServer({ quiet: true, ephemeralPort: true, log, ...(['deadline', 'fail-drain-deadline'].includes(scenario) ? { shutdownTimeoutMs: 150 } : {}) });
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
 app.interactive.debounceMs = 60000; app.interactive.maxWaitMs = 60000;
 app.store.config.timers = [{ id: 'fake1', name: 'Fake', enabled: true, message: 'Hola {channel}', intervalMin: 1, minChatLines: 0, announce: false, announceColor: 'primary', onlyWhenLive: false, showAlert: true }];
@@ -228,23 +228,13 @@ for (const name of ['captureAckWindow', 'closeAckWindow', 'waitIdle']) {
 }
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 
 
 async function child(t, scenario) {
   const root = await mkdtemp(path.join(tmpdir(), 'EGDEV-TIMERS-'));
-  return await launchChildOnFreePort({
-    launch: port => crearHijo(t, root, scenario, port),
-    ready: h => h.ready(),
-    output: h => h.out(),
-  });
-}
-
-// Crea el hijo de un escenario en un puerto ya elegido; el reintento ante EADDRINUSE
-// lo decide launchChildOnFreePort (helpers/free-port.mjs, #78).
-async function crearHijo(t, root, scenario, port) {
-  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: String(port) };
+  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   const proc = await launchSignalChild(process.execPath, ['--input-type=module', '-e', CHILD, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   proc.stdin.on('error', () => {});
@@ -257,17 +247,13 @@ async function crearHijo(t, root, scenario, port) {
     await exit; await rm(root, { recursive: true, force: true });
   });
   const wait = async (needle, ms = 3000) => {
+    const match = () => typeof needle === 'function' ? needle(out) : out.includes(needle);
     const end = Date.now() + ms;
-    while (!out.includes(needle) && Date.now() < end && proc.exitCode === null && proc.signalCode === null) await delay(10);
-    assert.ok(out.includes(needle), 'falta ' + needle + ': ' + out);
+    while (!match() && Date.now() < end && proc.exitCode === null && proc.signalCode === null) await delay(10);
+    assert.ok(match(), 'falta ' + (typeof needle === 'function' ? 'READY:<port>' : needle) + ': ' + out);
   };
-  const ready = async () => {
-    const fin = Date.now() + 8000;
-    while (!out.includes('READY') && Date.now() < fin && proc.exitCode === null && proc.signalCode === null) await delay(10);
-    return out.includes('READY');
-  };
-  await wait('READY');
-  return { proc, exit, wait, ready, out: () => out };
+  await wait(readReadyPort);
+  return { proc, exit, wait, out: () => out };
 }
 
 async function exited(c, ms = 2000) {

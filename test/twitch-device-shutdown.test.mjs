@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
+import { readReadyPort } from './helpers/free-port.mjs';
 import { Twitch } from '../src/twitch.mjs';
 
 const TWITCH_URL = new URL('../src/twitch.mjs', import.meta.url).href;
@@ -185,7 +185,7 @@ if (scenario === 'natural') {
   console.log('CLOSED'); process.stdin.destroy();
 } else {
   const { startServer } = await import(${JSON.stringify(SERVER_URL)});
-  const app = await startServer({ quiet: true, log: () => {}, ...(scenario === 'deadline' ? { shutdownTimeoutMs: 150 } : {}) });
+  const app = await startServer({ quiet: true, ephemeralPort: true, log: () => {}, ...(scenario === 'deadline' ? { shutdownTimeoutMs: 150 } : {}) });
   app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
   app.interactive.debounceMs = 60000; app.interactive.maxWaitMs = 60000;
   const eventSub = app.twitch.quiesceEventSub.bind(app.twitch);
@@ -202,24 +202,14 @@ if (scenario === 'natural') {
   };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
-  console.log('READY');
+  console.log('READY:' + app.port);
 }
 `;
 
 
 async function child(t, scenario) {
   const root = await mkdtemp(path.join(tmpdir(), 'EGDEV-DEVICE-'));
-  return await launchChildOnFreePort({
-    launch: port => crearHijo(t, root, scenario, port),
-    ready: h => h.ready(),
-    output: h => h.out(),
-  });
-}
-
-// Crea el hijo de un escenario en un puerto ya elegido; el reintento ante EADDRINUSE
-// lo decide launchChildOnFreePort (helpers/free-port.mjs, #78).
-async function crearHijo(t, root, scenario, port) {
-  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: String(port) };
+  const env = { ...process.env, ANTENA_DATA: root, ANTENA_MEDIA: path.join(root, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   const args = ['--input-type=module', '-e', CHILD, scenario];
   const options = { env, stdio: ['pipe', 'pipe', 'pipe'] };
@@ -236,17 +226,13 @@ async function crearHijo(t, root, scenario, port) {
     await exit; await rm(root, { recursive: true, force: true });
   });
   const wait = async (needle, ms = 3000) => {
+    const match = () => typeof needle === 'function' ? needle(out) : out.includes(needle);
     const end = Date.now() + ms;
-    while (!out.includes(needle) && Date.now() < end && proc.exitCode === null && proc.signalCode === null) await delay(10);
-    assert.ok(out.includes(needle), 'falta ' + needle + ': ' + out);
+    while (!match() && Date.now() < end && proc.exitCode === null && proc.signalCode === null) await delay(10);
+    assert.ok(match(), 'falta ' + (typeof needle === 'function' ? 'READY:<port>' : needle) + ': ' + out);
   };
-  const ready = async () => {
-    const fin = Date.now() + 8000;
-    while (!out.includes('READY') && Date.now() < fin && proc.exitCode === null && proc.signalCode === null) await delay(10);
-    return out.includes('READY');
-  };
-  await wait('READY');
-  return { proc, exit, wait, ready, out: () => out };
+  await wait(scenario === 'natural' ? 'READY' : readReadyPort);
+  return { proc, exit, wait, out: () => out };
 }
 
 async function exited(c, ms = 2000) {

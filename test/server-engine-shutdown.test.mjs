@@ -10,9 +10,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { launchSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
-import { launchChildOnFreePort } from './helpers/free-port.mjs';
-
-// Puerto libre con reintento: helpers/free-port.mjs (elimina la carrera de freePort, #78).
+import { readReadyPort } from './helpers/free-port.mjs';
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
 const CLOSING = 'La app se está cerrando.';
@@ -226,7 +224,7 @@ const scenario = process.argv[1];
 globalThis.WebSocket = class { constructor() { throw new Error('WebSocket externo prohibido'); } };
 globalThis.fetch = () => { throw new Error('fetch externo prohibido'); };
 const { startServer } = await import(${JSON.stringify(SERVER_MODULE_URL)});
-const opts = { quiet: true, log: () => {} };
+const opts = { quiet: true, ephemeralPort: true, log: () => {} };
 if (scenario === 'deadline') opts.shutdownTimeoutMs = 400;
 const app = await startServer(opts);
 app.session.debounceMs = 60000; app.session.maxWaitMs = 60000;
@@ -261,7 +259,7 @@ process.on('SIGTERM', () => console.log('SIGNAL'));
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { if (String(d).includes('release')) release(); });
 process.stdin.resume();
-console.log('READY');
+console.log('READY:' + app.port);
 `;
 
 function has(text, needle, count = 1) {
@@ -269,19 +267,20 @@ function has(text, needle, count = 1) {
   return text.split(needle).length - 1 >= count;
 }
 
-async function launchChild({ dataDir, port, scenario }) {
-  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: String(port) };
+async function launchChild({ dataDir, scenario }) {
+  const env = { ...process.env, ANTENA_DATA: dataDir, ANTENA_MEDIA: path.join(dataDir, 'media'), PORT: '0' };
   delete env.NODE_TEST_CONTEXT; delete env.NODE_TEST_WORKER_ID; delete env.NODE_OPTIONS;
   const child = process.platform === 'win32'
     ? await launchSignalChild(process.execPath, ['--input-type=module', '-e', CHILD_PROGRAM, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] })
     : spawn(process.execPath, ['--input-type=module', '-e', CHILD_PROGRAM, scenario], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
   let out = '', err = '';
+  const match = (needle, count) => typeof needle === 'function' ? needle(out) : has(out + err, needle, count);
   const waiters = new Set();
   const flushWaiters = () => {
-    const all = out + err;
     for (const w of [...waiters]) {
-      if (has(all, w.needle, w.count)) { clearTimeout(w.timer); waiters.delete(w); w.resolve(true); }
+      const found = match(w.needle, w.count);
+      if (found) { clearTimeout(w.timer); waiters.delete(w); w.resolve(found); }
     }
   };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
@@ -289,33 +288,30 @@ async function launchChild({ dataDir, port, scenario }) {
   child.stderr.on('data', d => { err = (err + d).slice(-40000); flushWaiters(); });
   const exitInfo = new Promise(res => child.once('exit', (code, signal) => res({ code, signal })));
   exitInfo.then(() => {
-    const all = out + err;
-    for (const w of [...waiters]) { clearTimeout(w.timer); waiters.delete(w); w.resolve(has(all, w.needle, w.count)); }
+    for (const w of [...waiters]) { clearTimeout(w.timer); waiters.delete(w); w.resolve(match(w.needle, w.count)); }
   });
   // Event-driven: cada trozo de stdout/stderr despierta a los esperadores; temporizador acotado.
   const waitFor = (needle, ms = 8000, count = 1) => {
-    const all = out + err;
-    if (has(all, needle, count)) return Promise.resolve(true);
+    const found = match(needle, count);
+    if (found) return Promise.resolve(found);
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(false);
     return new Promise(resolve => {
       const w = { needle, count, resolve, timer: null };
-      w.timer = setTimeout(() => { waiters.delete(w); resolve(has(out + err, needle, count)); }, ms);
+      w.timer = setTimeout(() => { waiters.delete(w); resolve(match(needle, count)); }, ms);
       waiters.add(w);
     });
   };
-  return { child, exitInfo, waitFor, port, send: m => { try { child.stdin.write(m + '\n'); } catch { /* el hijo pudo morir */ } }, stdout: () => out, stderr: () => err };
+  return { child, exitInfo, waitFor, send: m => { try { child.stdin.write(m + '\n'); } catch { /* el hijo pudo morir */ } }, stdout: () => out, stderr: () => err };
 }
 
 async function startChild(children, root, name, scenario) {
   const dataDir = path.join(root, name);
   await mkdir(dataDir, { recursive: true });
-  const c = await launchChildOnFreePort({
-    launch: port => launchChild({ dataDir, port, scenario }),
-    ready: h => h.waitFor('READY'),
-  });
+  const c = await launchChild({ dataDir, scenario });
   children.push(c);
-  assert.ok(await c.waitFor('READY'), `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
-  return c;
+  const port = await c.waitFor(readReadyPort);
+  assert.ok(port, `el hijo no llegó a READY (${name}): ${c.stdout()}${c.stderr()}`);
+  return { ...c, port };
 }
 
 async function interruptChild(c) {
