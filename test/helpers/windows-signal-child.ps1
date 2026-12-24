@@ -261,15 +261,18 @@ public sealed class SignalHost : IDisposable {
             default: return null;
         }
     }
+    public static int? AllowedHResultCode(Exception exception) {
+        uint hresult = unchecked((uint)exception.HResult);
+        return (hresult & 0xFFFF0000u) == 0x80070000u ?
+            AllowedNativeCode((int)(hresult & 0xFFFFu)) : null;
+    }
     public static PublishFailure WriteFailure(Exception exception) {
         string kind = exception is IOException ? "io" :
             exception is UnauthorizedAccessException ? "access" :
             exception is System.Security.SecurityException ? "security" :
             exception is ArgumentException ? "argument" :
             exception is NotSupportedException ? "unsupported" : "unknown";
-        uint hresult = unchecked((uint)exception.HResult);
-        int? nativeCode = kind != "unknown" && (hresult & 0xFFFF0000u) == 0x80070000u ?
-            AllowedNativeCode((int)(hresult & 0xFFFFu)) : null;
+        int? nativeCode = kind != "unknown" ? AllowedHResultCode(exception) : null;
         return new PublishFailure("write", kind, nativeCode);
     }
     public static void AtomicJson(string directory, string name, string json) {
@@ -312,6 +315,7 @@ $hostTransport = $null
 $config = $null
 $directory = $null
 $failed = $false
+$requestReadNativeCode = $null
 # Mark before publishing: even a partial failure must not retry an immutable name.
 $exitPublicationAttempted = $false
 $completionPublicationAttempted = $false
@@ -352,10 +356,21 @@ try {
         [SignalHost]::ResetPublishFailure()
         [SignalHost]::AtomicJson($directory, $name, ($value | ConvertTo-Json -Compress -Depth 8))
     }
+    function Read-ControlFile([string]$file) {
+        $stream = [IO.File]::Open($file, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete')
+        $reader = $null
+        try {
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+            return $reader.ReadToEnd()
+        } finally {
+            if ($null -ne $reader) { $reader.Dispose() }
+            else { $stream.Dispose() }
+        }
+    }
     function Cancelled {
         $file = Join-Path $directory 'cancel.json'
         if (!(Test-Path -LiteralPath $file)) { return $false }
-        $cancel = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+        $cancel = Read-ControlFile $file | ConvertFrom-Json
         return $cancel.launchId -eq $config.launchId
     }
     $phase = 'startup-check'
@@ -384,7 +399,7 @@ try {
                 creationTime = $identity.creationTime; sequence = $sequence; ok = $false }
             try {
                 $phase = 'request-read'
-                $request = [IO.File]::ReadAllText($requestPath) | ConvertFrom-Json
+                $request = Read-ControlFile $requestPath | ConvertFrom-Json
                 $phase = 'request-validate'
                 if ($request.launchId -ne $identity.launchId -or $request.sequence -ne $sequence -or
                     $request.targetPid -ne $identity.targetPid -or $request.creationTime -ne $identity.creationTime) {
@@ -404,6 +419,12 @@ try {
                 $ack.ok = $true
             } catch {
                 $requestFailurePhase = $phase
+                $ack.phase = $requestFailurePhase
+                if ($requestFailurePhase -eq 'request-read') {
+                    # PowerShell wraps .NET invocation exceptions; only the allowlisted code is published.
+                    $requestReadNativeCode = [SignalHost]::AllowedHResultCode($_.Exception.GetBaseException())
+                    if ($null -ne $requestReadNativeCode) { $ack.requestReadNativeCode = $requestReadNativeCode }
+                }
                 $phase = 'rejected-ack-publish'
                 Publish ('ack-{0:D10}.json' -f $sequence) $ack
                 $phase = $requestFailurePhase
@@ -439,6 +460,9 @@ try {
             if ($phase -eq 'complete-publish' -and $null -ne $publishFailure) {
                 $errorReport.publishFailure = @{ operation = $publishFailure.Operation; kind = $publishFailure.Kind;
                     nativeCode = $publishFailure.NativeCode }
+            }
+            if ($phase -eq 'request-read' -and $null -ne $requestReadNativeCode) {
+                $errorReport.requestReadNativeCode = $requestReadNativeCode
             }
             Publish 'error.json' $errorReport
         } catch { }

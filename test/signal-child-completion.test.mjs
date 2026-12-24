@@ -148,7 +148,35 @@ test('recovery completion cannot erase the original bounded controller error', a
   assert.equal(original.message, 'Native signal controller failed (phase: complete-publish); publish: replace/win32/5');
 });
 
-for (const kind of ['interrupt', 'missing', 'wrong identity', 'wrong operation']) test(`completion preserves ACK checks: ${kind}`, async t => {
+for (const withReport of [false, true]) test(
+  `rejected ACK without an operation reports a controller failure ${withReport ? 'with' : 'without'} error.json`, async t => {
+    for (const nativeCode of [undefined, 32]) {
+      const f = fixture(t, 1);
+      f.files.delete('exit.json');
+      await f.step();
+      const receipt = f.child.interrupt().catch(error => error);
+      const diagnostic = nativeCode === undefined ? { phase: 'request-read' }
+        : { phase: 'request-read', requestReadNativeCode: nativeCode };
+      const report = { launchId, code: 'NATIVE_CONTROLLER_FAILURE', ...diagnostic };
+      f.files.set('ack-0000000001.json', { ...identity, sequence: 1, ok: false, ...diagnostic });
+      if (withReport) f.files.set('error.json', report);
+      await f.step();
+
+      const suffix = nativeCode === undefined ? '' : `; read: win32/${nativeCode}`;
+      assert.equal(f.errors[0]?.message, `Native signal controller failed (phase: request-read)${suffix}`);
+      assert.equal(await receipt, f.errors[0], 'the interrupt and error event deliver the same failure');
+      assert.equal(f.child.kill('SIGTERM'), false, 'a fatal rejection stops new requests');
+
+      if (!withReport) f.files.set('error.json', report); // Arriving later must not emit a second error.
+      f.files.set('exit.json', exit(1));
+      await f.finish(1);
+      f.failed();
+      assert.deepEqual(f.events, [['exit', 1, null], ['close', 1, null]]);
+      assert.equal(f.removed.length, 1);
+    }
+  });
+
+for (const kind of ['interrupt', 'terminate', 'missing', 'wrong identity', 'wrong operation']) test(`completion preserves ACK checks: ${kind}`, async t => {
   const f = fixture(t);
   f.files.delete('exit.json');
   await f.step();
@@ -164,10 +192,17 @@ for (const kind of ['interrupt', 'missing', 'wrong identity', 'wrong operation']
   await f.step();
   if (receipt) assert.equal((await receipt).event, 'CTRL_C_EVENT');
   await f.finish();
-  if (kind === 'interrupt') {
+  if (kind === 'interrupt' || kind === 'terminate') {
     assert.deepEqual(f.errors, []);
     assert.equal(f.child._acknowledged, 1);
-  } else f.failed();
+  } else {
+    f.failed();
+    assert.equal(f.errors[0].message, {
+      missing: 'Unacknowledged native control request',
+      'wrong identity': 'Invalid control acknowledgement',
+      'wrong operation': 'Invalid native operation acknowledgement',
+    }[kind]);
+  }
 });
 
 test('PowerShell attempts each immutable exit/completion publication at most once across normal/finally', () => {

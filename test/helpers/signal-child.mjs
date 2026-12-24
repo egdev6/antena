@@ -29,7 +29,7 @@ const controllerPhases = new Set(['configuration', 'startup-check', 'native-laun
   'interrupt', 'terminate', 'ack-publish', 'rejected-ack-publish',
   'exit-status', 'exit-publish', 'output-drain', 'complete-publish', 'poll-wait']);
 
-const publishNativeCodes = new Set([2, 3, 5, 6, 8, 14, 17, 19, 21, 32, 33, 80, 87, 112, 123, 145, 183, 206, 995]);
+const controllerNativeCodes = new Set([2, 3, 5, 6, 8, 14, 17, 19, 21, 32, 33, 80, 87, 112, 123, 145, 183, 206, 995]);
 const publishWriteKinds = new Set(['io', 'access', 'security', 'argument', 'unsupported', 'unknown']);
 
 function publishFailureSuffix(value) {
@@ -40,7 +40,7 @@ function publishFailureSuffix(value) {
   const paired = (operation === 'replace' && kind === 'win32') ||
     (operation === 'write' && publishWriteKinds.has(kind) && (kind !== 'unknown' || nativeCode === null));
   if (!paired || (nativeCode !== null &&
-      (!Number.isInteger(nativeCode) || !publishNativeCodes.has(nativeCode)))) return '';
+      (!Number.isInteger(nativeCode) || !controllerNativeCodes.has(nativeCode)))) return '';
   return `; publish: ${operation}/${kind}/${nativeCode ?? 'unknown'}`;
 }
 
@@ -49,7 +49,11 @@ export function controllerFailure(report, expectedLaunchId) {
   const valid = typeof expectedLaunchId === 'string' && expectedLaunchId.length > 0 &&
     report?.launchId === expectedLaunchId && report?.code === 'NATIVE_CONTROLLER_FAILURE';
   const phase = valid && controllerPhases.has(report.phase) ? report.phase : 'unknown';
-  const suffix = phase === 'complete-publish' ? publishFailureSuffix(report.publishFailure) : '';
+  let suffix = '';
+  if (phase === 'complete-publish') suffix = publishFailureSuffix(report.publishFailure);
+  if (phase === 'request-read' && controllerNativeCodes.has(report.requestReadNativeCode)) {
+    suffix = `; read: win32/${report.requestReadNativeCode}`;
+  }
   return fault(`Native signal controller failed (phase: ${phase})${suffix}`);
 }
 
@@ -251,9 +255,17 @@ class WindowsSignalChild extends EventEmitter {
         if (ack.launchId !== this._launchId || ack.sequence !== sequence ||
             ack.targetPid !== this._identity?.targetPid ||
             ack.creationTime !== this._identity?.creationTime) throw fault('Invalid control acknowledgement');
+        // A failed read or validation can reject before the operation is known.
+        if (!ack.ok) {
+          this._acknowledged = sequence;
+          this._fail(controllerFailure({ launchId: ack.launchId, code: 'NATIVE_CONTROLLER_FAILURE',
+            phase: ack.phase, requestReadNativeCode: ack.requestReadNativeCode }, this._launchId));
+          this._operations.delete(sequence);
+          break;
+        }
         const operation = this._operations.get(sequence);
         if (!operation || ack.operation !== operation.name ||
-            (ack.ok && operation.name === 'terminate' && ack.nativeOperation !== 'TerminateProcess')) {
+            (operation.name === 'terminate' && ack.nativeOperation !== 'TerminateProcess')) {
           throw fault('Invalid native operation acknowledgement');
         }
         clearTimeout(operation.timer);
@@ -261,12 +273,8 @@ class WindowsSignalChild extends EventEmitter {
         this._acknowledged = sequence;
         const pending = this._pending.get(sequence);
         this._pending.delete(sequence);
-        if (pending) clearTimeout(pending.timer);
-        if (!ack.ok) {
-          const error = fault('Native signal request was rejected');
-          if (pending) pending.reject(error);
-          else this._fail(error);
-        } else if (pending) {
+        if (pending) {
+          clearTimeout(pending.timer);
           const expected = [this.pid, this._identity.controllerPid].sort((a, b) => a - b);
           if (ack.event !== 'CTRL_C_EVENT' || !Array.isArray(ack.consolePids) ||
               ack.consolePids.length !== 2 ||
