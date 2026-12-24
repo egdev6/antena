@@ -1268,7 +1268,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     let size = 0;
     req.on('data', c => { size += c.length; if (size > MAX_UPLOAD) req.destroy(new Error('too big')); });
     try {
-      await pipeline(req, createWriteStream(tmp));
+      await pipeline(req, createWriteStream(tmp, { mode: 0o644 }));
       await rename(tmp, final);
     } catch {
       await unlink(tmp).catch(() => {});
