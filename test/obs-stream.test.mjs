@@ -12,6 +12,17 @@ async function until(check, label) {
   const deadline = Date.now() + 5000;
   while (!(await check())) { assert.ok(Date.now() < deadline, label); await delay(10); }
 }
+function eventWhere(t, emitter, event, predicate) {
+  return new Promise(resolve => {
+    const listener = value => {
+      if (!predicate(value)) return;
+      emitter.off(event, listener);
+      resolve(value);
+    };
+    emitter.on(event, listener);
+    t.after(() => emitter.off(event, listener));
+  });
+}
 async function fixture(t, { streaming = false, recordOnStart = false, youtube = false, deferStreamConfirmation = false } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'ant-obs-stream-'));
   const fake = fakeObs({ streaming, deferStreamConfirmation }), sockets = new Set();
@@ -29,9 +40,9 @@ async function fixture(t, { streaming = false, recordOnStart = false, youtube = 
   app = await createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'), push: {}, log: () => {} });
   await listen(app.server);
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const api = async (method, url, body) => {
+  const api = async (method, url, body, { signal = AbortSignal.timeout(5000) } = {}) => {
     const response = await fetch(base + url, { method, headers: { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+      body: body === undefined ? undefined : JSON.stringify(body), signal });
     return { status: response.status, body: await response.json() };
   };
   const ok = async (method, url, body) => {
@@ -151,24 +162,37 @@ test('already-live OBS uses status to create an automatic session; manual close 
   const first = await f.sessionWhere(s => s.meldAutoSession === true && !s.endedAt);
   await until(async () => (await f.ok('GET', '/api/status')).youtube.state === 'escuchando', 'YouTube already-live');
   await f.ok('POST', '/api/program/disconnect', {});
-  let enter, release;
-  const entered = new Promise(resolve => { enter = resolve; });
-  const gate = new Promise(resolve => { release = resolve; }); f.setRelease(release);
-  const flush = f.app.session.flush.bind(f.app.session); let held = false;
-  f.app.session.flush = async (...args) => { if (!held) { held = true; enter(); await gate; } return flush(...args); };
-  const closing = f.api('POST', '/api/session/end', { id: first.id });
+  const { program, session } = f.app;
+  const { promise: entered, resolve: enter } = Promise.withResolvers();
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  f.setRelease(release);
+  const endCurrent = session.endCurrent;
+  session.endCurrent = (at, options) => {
+    if (options?.expectedId !== first.id) return endCurrent.call(session, at, options);
+    session.endCurrent = endCurrent;
+    // Gate the transition that endCurrent enqueues synchronously, not any flush.
+    session.transitionChain = session.transitionChain.then(() => gate);
+    const enqueued = endCurrent.call(session, at, options);
+    enter();
+    return enqueued;
+  };
+  const closing = f.api('POST', '/api/session/end', { id: first.id }, { signal: t.signal });
   await Promise.race([entered, closing.then(result => { throw new Error(`manual close not held: ${result.status}`); })]);
+  const reconnected = eventWhere(t, program, 'status', st => st.state === 'conectado' && st.streamingKnown);
+  const successor = eventWhere(t, session, 'change', change => change.reset);
   await f.ok('POST', '/api/meld/connect', {});
-  await until(async () => (await f.status()).state === 'conectado', 'OBS reconnect');
+  await reconnected;
   release();
   const closed = await closing;
   assert.equal(closed.status, 200); assert.equal(closed.body.session.id, first.id); assert.ok(closed.body.session.endedAt);
-  const next = await f.sessionWhere(s => s.id !== first.id && s.meldAutoSession === true && !s.endedAt);
+  await successor;
+  await session.transitionChain;
+  const next = await f.session();
   const history = await f.ok('GET', '/api/sessions');
   assert.equal(history.past.filter(s => s.id === first.id).length, 1);
   const archived = await f.ok('GET', `/api/session/summary?format=json&id=${first.id}`);
   assert.equal(archived.meldAutoSession, true); assert.equal(archived.endedAt, closed.body.session.endedAt);
-  assert.notEqual(next.id, first.id);
+  assert.notEqual(next.id, first.id); assert.equal(next.meldAutoSession, true); assert.ok(!next.endedAt);
 });
 
 test('failed OBS status after a manual close does not start a session until a live retry', async t => {
