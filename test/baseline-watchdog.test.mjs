@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, watch } from 'node:fs';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync, watch } from 'node:fs';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_TEST_TIMEOUT_MS, main, runSuite } from '../scripts/baseline.mjs';
 import { checkCiBaseline, REQUIRED_BROWSER_TESTS } from '../scripts/ci-baseline.mjs';
 
@@ -192,7 +192,10 @@ test('baseline conserva report.command con TAP y añade el reporter real por sep
   const report = JSON.parse(result.stdout);
   assert.equal(report.ok, true);
   assert.deepEqual(report.command, [process.execPath, '--test', '--test-reporter=tap', '--test-timeout=300000', DONE]);
-  assert.equal(report.runner.reporter, `--test-reporter=${pathToFileURL(await realpath(cli)).href}`);
+  // Compare the file, not the spelling: Windows may report the 8.3 short path (RUNNER~1).
+  assert.match(report.runner.reporter, /^--test-reporter=file:\/\//);
+  const reporterFile = fileURLToPath(report.runner.reporter.slice('--test-reporter='.length));
+  assert.equal(realpathSync.native(reporterFile), realpathSync.native(cli));
   assert.deepEqual(await readdir(scratch), []);
 });
 
