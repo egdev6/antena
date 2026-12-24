@@ -6,6 +6,7 @@ import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { settleApp } from './helpers/temp-dir.mjs';
 import { FORMATO, recordedScript, chapterScript } from './helpers/recorded-script.mjs';
 import { call, mcp, toolResult, toolError } from './helpers/public-stream-mcp.mjs';
 
@@ -49,7 +50,9 @@ async function fixture(t, { lan = false } = {}) {
   const data = path.join(root, 'data'), cursor = path.join(root, 'cursor');
   let app;
   t.after(async () => {
-    try { await app?.closeHttp(); }
+    // #237: stop the app and let its pending writes (session, store, interactive) land before the
+    // directory goes; a late write during rm made it fail with ENOTEMPTY in CI.
+    try { if (app) { app.teleprompter.stop(); app.meld.stop(); await app.closeHttp(); await settleApp(app); } }
     finally { await rm(root, { force: true, recursive: true }); }
   });
   await mkdir(data);
