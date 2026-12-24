@@ -3,8 +3,12 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { constants, tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const PORT_POLLS = 300;
+const PAGE_POLLS = 100;
+const POLL_MS = 100;
 
 export async function findChrome() {
   for (const p of [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium'].filter(Boolean)) {
@@ -156,12 +160,10 @@ export function closeChrome(chrome) {
       try { cdp?.close(); } catch { /* The socket may already be closed. */ }
       if (child) {
         const state = trackChild(child), kills = [];
-        // Startup diagnostics are no longer needed; an open pipe can delay 'close'.
-        if (child.stderr) {
-          child.stderr.pause();
-          child.stderr.removeAllListeners('data');
-          child.stderr.destroy();
-        }
+        // Startup diagnostics are no longer needed; any open pipe can delay 'close'.
+        child.stderr?.pause();
+        child.stderr?.removeAllListeners('data');
+        for (const stream of child.stdio ?? [child.stdin, child.stdout, child.stderr]) stream?.destroy?.();
         if (!state.closed) signalChrome(child, 'SIGTERM', kills);
         if (!await closesWithin(state.done, 1500)) {
           signalChrome(child, 'SIGKILL', kills);
@@ -180,11 +182,29 @@ export function closeChrome(chrome) {
   return task;
 }
 
-/** Open a headless page and return its child, CDP connection, and temporary profile. */
-export async function openChromePage(bin, url) {
-  const profile = await mkdtemp(path.join(tmpdir(), 'egdev-chrome-'));
-  const chrome = { profile };
+function raceAbort(promise, signal) {
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([cancelled, promise]).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
+/**
+ * Open a headless page and return its child, CDP connection, and temporary profile.
+ * `signal` cancels startup; `onSpawn(chrome)` runs synchronously before DevTools discovery.
+ */
+export async function openChromePage(bin, url, { signal, onSpawn } = {}) {
+  const deadline = AbortSignal.timeout((PORT_POLLS + PAGE_POLLS) * POLL_MS);
+  const startupSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const poll = () => delay(POLL_MS, undefined, { signal: startupSignal });
+  startupSignal.throwIfAborted();
+  const chrome = {};
   try {
+    const profile = chrome.profile = await mkdtemp(path.join(tmpdir(), 'egdev-chrome-'));
+    startupSignal.throwIfAborted();
     const platform = process.platform;
     const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-gpu', '--disable-dev-shm-usage', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: platform !== 'win32',
       // #237: Chrome's own temp entries (com.google.Chrome.*) go inside the profile we remove.
@@ -193,7 +213,9 @@ export async function openChromePage(bin, url) {
     ownedChildren.set(child, { pid, platform });
     const startupDiagnostic = observeStartupStderr(child);
     const state = trackChild(child);
+    onSpawn?.(chrome);
     const checkStartup = () => {
+      startupSignal.throwIfAborted();
       if (state.error) throw state.error;
       if (state.closed) {
         const startup = startupDiagnostic();
@@ -203,38 +225,85 @@ export async function openChromePage(bin, url) {
     let port, page;
     // The first Chrome start on a fresh CI runner (cold profile and font cache) took over 15 s
     // once on ubuntu Node 24: the port wait gets 30 s, and the error names the phase that failed.
-    for (let i = 0; i < 300 && !port; i++) {
+    for (let i = 0; i < PORT_POLLS && !port; i++) {
       checkStartup();
-      try { port = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim(); } catch { await sleep(100); }
+      try {
+        port = (await readFile(path.join(profile, 'DevToolsActivePort'), { encoding: 'utf8', signal: startupSignal })).split('\n')[0].trim();
+      } catch { await poll(); }
     }
     checkStartup();
     if (!port) throw new Error('Chrome no arrancó: no escribió DevToolsActivePort en 30 s');
-    for (let i = 0; i < 100 && !page; i++) {
+    for (let i = 0; i < PAGE_POLLS && !page; i++) {
       checkStartup();
-      page = (await fetch(`http://127.0.0.1:${port}/json/list`).then(r => r.json()).catch(() => [])).find(x => x.type === 'page' && x.url === 'about:blank');
-      if (!page) await sleep(100);
+      const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: startupSignal })
+        .then(r => r.json()).catch(() => []);
+      checkStartup();
+      page = targets.find(x => x.type === 'page' && x.url === 'about:blank');
+      if (!page) await poll();
     }
     checkStartup();
     if (!page) throw new Error('Chrome no expuso la página');
-    const ws = new WebSocket(page.webSocketDebuggerUrl); let id = 0; const waiters = new Map();
-    const cdp = chrome.cdp = { send: (method, params = {}) => new Promise((res, rej) => { const i = ++id; waiters.set(i, { resolve: res, reject: rej }); ws.send(JSON.stringify({ id: i, method, params })); }), close: () => ws.close() };
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-    ws.onmessage = ev => { const m = JSON.parse(ev.data); const w = waiters.get(m.id); if (!w) return; waiters.delete(m.id); m.error ? w.reject(Object.assign(new Error('CDP: comando rechazado'), { code: m.error.code })) : w.resolve(m.result); };
-    await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    const opened = Promise.withResolvers();
+    const waiters = new Map();
+    let id = 0, socketError;
+    const failSocket = message => {
+      if (socketError) return;
+      socketError = new Error(message);
+      opened.reject(socketError);
+      for (const waiter of waiters.values()) waiter.reject(socketError);
+      waiters.clear();
+    };
+    const cdp = chrome.cdp = {
+      send: (method, params = {}) => new Promise((resolve, reject) => {
+        if (socketError) { reject(socketError); return; }
+        const i = ++id;
+        waiters.set(i, { resolve, reject });
+        try { ws.send(JSON.stringify({ id: i, method, params })); }
+        catch (error) { waiters.delete(i); reject(error); }
+      }),
+      close() {
+        failSocket('Chrome DevTools WebSocket closed');
+        ws.close();
+      },
+    };
+    ws.onopen = opened.resolve;
+    ws.onerror = () => failSocket('Chrome DevTools WebSocket error');
+    ws.onclose = () => failSocket('Chrome DevTools WebSocket closed');
+    ws.onmessage = ev => {
+      const m = JSON.parse(ev.data);
+      const waiter = waiters.get(m.id);
+      if (!waiter) return;
+      waiters.delete(m.id);
+      if (m.error) waiter.reject(Object.assign(new Error('CDP: comando rechazado'), { code: m.error.code }));
+      else waiter.resolve(m.result);
+    };
+    await raceAbort(opened.promise, startupSignal);
+    const sendStartup = (method, params) => {
+      checkStartup();
+      return raceAbort(cdp.send(method, params), startupSignal);
+    };
+    await sendStartup('Runtime.enable'); await sendStartup('Page.enable');
     // Deterministic offline behavior: the OS-level DNS mapping already sends every external
     // host to 127.0.0.1, but a blocked stylesheet can take seconds to fail on some platforms
     // (macOS retries the connection); widget documents stall their module scripts until then.
     // Blocking Google Fonts outright makes that failure instant on every platform.
-    await cdp.send('Network.enable');
-    await cdp.send('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
+    await sendStartup('Network.enable');
+    await sendStartup('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
     // The headless default viewport depends on the platform (macOS ~756px, Linux 1280px);
     // pin it so layout-breakpoint behavior (dock tabs vs columns at 768px) is deterministic.
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
-    const nav = await cdp.send('Page.navigate', { url });
+    await sendStartup('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    const nav = await sendStartup('Page.navigate', { url });
+    checkStartup();
     if (nav?.errorText) throw new Error('Chrome no navegó a la página: ' + nav.errorText);
     return chrome;
-  } catch (error) {
-    try { await closeChrome(chrome); } catch (cleanupError) { error.cleanupError = cleanupError; }
+  } catch (failure) {
+    const error = startupSignal.aborted ? startupSignal.reason : failure;
+    try { await closeChrome(chrome); }
+    catch (cleanupError) {
+      if (!Object.isExtensible(error)) throw new AggregateError([error, cleanupError], 'Chrome startup and cleanup failed');
+      error.cleanupError = cleanupError;
+    }
     throw error;
   }
 }
