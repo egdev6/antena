@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { settleApp } from './helpers/temp-dir.mjs';
 import { createApp } from '../src/server.mjs';
 
 async function start({ dataDir, keepData = false } = {}) {
@@ -20,7 +21,7 @@ async function start({ dataDir, keepData = false } = {}) {
   return { app, sent, call, chat, dataDir, close: async () => {
     app.timers.stop();
     await app.closeHttp();
-    await app.interactive.flush();
+    await settleApp(app); // #237: late writes must land before the directory goes
     if (!keepData) await rm(dataDir, { recursive: true, force: true });
   } };
 }
@@ -184,8 +185,13 @@ test('sorteo: entran con el comando, sin repetidos, y el ganador sale en el chat
     // el estado se guarda en disco
     await app.interactive.flush();
     const app2 = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
-    assert.equal(app2.interactive.giveaway.entries.length, 3);
-    assert.ok(app2.interactive.s.giveawayHistory.length >= 1);
+    try {
+      assert.equal(app2.interactive.giveaway.entries.length, 3);
+      assert.ok(app2.interactive.s.giveawayHistory.length >= 1);
+    } finally {
+      // #237: the second app writes to the same dataDir; stop it before close() removes it.
+      await app2.closeHttp(); await settleApp(app2);
+    }
   } finally { await close(); }
 });
 

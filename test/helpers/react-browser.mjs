@@ -186,7 +186,9 @@ export async function openChromePage(bin, url) {
   const chrome = { profile };
   try {
     const platform = process.platform;
-    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-gpu', '--disable-dev-shm-usage', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: platform !== 'win32' });
+    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-gpu', '--disable-dev-shm-usage', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: platform !== 'win32',
+      // #237: Chrome's own temp entries (com.google.Chrome.*) go inside the profile we remove.
+      env: platform === 'win32' ? process.env : { ...process.env, TMPDIR: profile } });
     const pid = Number.isSafeInteger(child.pid) && child.pid > 0 && child.pid !== process.pid ? child.pid : null;
     ownedChildren.set(child, { pid, platform });
     const startupDiagnostic = observeStartupStderr(child);

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { settleApp } from './helpers/temp-dir.mjs';
 import { createApp } from '../src/server.mjs';
 
 async function start(t, { youtubeError } = {}) {
@@ -27,6 +28,7 @@ async function start(t, { youtubeError } = {}) {
   };
   t.after(async () => {
     await new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); });
+    await settleApp(app); // #237: pending actions and session/store writes still target dataDir
     await rm(dataDir, { recursive: true, force: true });
   });
   // Sin overlay las acciones se ejecutan ya; el drenaje espera a que terminen (y recoge sus fallos).

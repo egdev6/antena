@@ -137,6 +137,7 @@
     "test/stream-client-timers.test.mjs",
     "test/stream-client.test.mjs",
     "test/teleprompter-api.test.mjs",
+    "test/temp-leaks.test.mjs",
     "test/teleprompter-live-snapshot.test.mjs",
     "test/teleprompter-takes.test.mjs",
     "test/teleprompter.test.mjs",
