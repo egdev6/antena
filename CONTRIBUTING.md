@@ -37,7 +37,10 @@ left behind; it exits 1 when anything remains.
 `pnpm baseline --group platform` runs the same TAP/JSON/coverage pipeline on a
 subset; the other group names work too. The TAP artifact contains Node's native
 TAP bytes, truncated only at the unchanged 5 MiB cap. That cap counts only TAP;
-progress travels on a separate channel and the time limits are unchanged.
+the time limits are unchanged. The reporter records progress synchronously in a
+private temporary file; baseline reads and removes it after the runner closes.
+In the JSON report, `command` remains the equivalent invocation with
+`--test-reporter=tap`; `runner.reporter` records the actual reporter argument.
 
 If the suite hits its time or TAP size limit, baseline stops the runner and
 waits for it to close. The stderr warning and `runner.inFlight` in the JSON

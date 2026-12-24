@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, watch } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { DEFAULT_TEST_TIMEOUT_MS, main, runSuite } from '../scripts/baseline.mjs';
 import { checkCiBaseline, REQUIRED_BROWSER_TESTS } from '../scripts/ci-baseline.mjs';
 
@@ -169,6 +170,32 @@ test('baseline: el TAP real identifica la hoja activa y el archivo que solo reti
   });
 });
 
+const envWithTemp = dir => ({ ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir });
+const baselineUrl = new URL('../scripts/baseline.mjs', import.meta.url);
+
+test('baseline conserva report.command con TAP y añade el reporter real por separado', async t => {
+  const cwd = await fixture(t);
+  const scripts = path.join(cwd, 'scripts');
+  const scratch = path.join(cwd, 'tmp');
+  const cli = path.join(scripts, 'baseline.mjs');
+  await mkdir(scripts);
+  await mkdir(scratch);
+  await copyFile(baselineUrl, cli);
+  await writeFile(path.join(cwd, DONE), "import { test } from 'node:test';\ntest('done', () => {});\n");
+  const result = spawnSync(process.execPath, [cli, '--no-coverage', '--output', 'baseline.json'], {
+    cwd, env: envWithTemp(scratch), encoding: 'utf8', timeout: 10_000,
+  });
+  assert.ifError(result.error);
+  assert.deepEqual([result.status, result.signal, result.stderr],
+    [0, null, 'baseline OK: 1 pass, 0 fail, 0 skipped, 0 cancelled · cobertura no disponible\n']);
+  assert.equal(result.stdout, await readFile(path.join(cwd, 'baseline.json'), 'utf8'));
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.command, [process.execPath, '--test', '--test-reporter=tap', '--test-timeout=300000', DONE]);
+  assert.equal(report.runner.reporter, `--test-reporter=${pathToFileURL(await realpath(cli)).href}`);
+  assert.deepEqual(await readdir(scratch), []);
+});
+
 const TAP_LIMIT = 5 * 1024 * 1024;
 // latin1 es reversible byte por byte; no se normaliza nada salvo los tiempos de Node.
 const withoutDurations = tap => tap.toString('latin1').replace(/^((?: +duration_ms: |# duration_ms ))[\d.]+(?=\r?$)/gm, '$1<ms>');
@@ -251,6 +278,62 @@ test('baseline: el desbordamiento de TAP real solo identifica la hoja activa', a
   });
 });
 
+test('TAP overflow retains the live leaf when progress is backpressured', async t => {
+  const cwd = await fixture(t);
+  const live = 'test/live.test.mjs';
+  const probe = path.join(cwd, 'burst.mjs');
+  const artifact = path.join(cwd, 'baseline.tap');
+  const receipt = path.join(cwd, 'burst-pids.json');
+  const floodTap = `
+    require('node:fs').writeFileSync('burst-pids.json', JSON.stringify([process.ppid, process.pid]));
+    process.stdout.write(process.argv[1] + '# ' + 'x'.repeat(${TAP_LIMIT + 4096}));
+  `;
+  await writeFile(path.join(cwd, live), '');
+  await writeFile(probe, `
+    import { spawn } from 'node:child_process';
+    import { resolve } from 'node:path';
+    import reporter from ${JSON.stringify(baselineUrl.href)};
+    const file = resolve(${JSON.stringify(live)});
+    const leaf = (type, testId, name) => ({ type, data: { file, entryFile: file, name, testId, nesting: 1 } });
+    async function* events() {
+      yield { type: 'test:dequeue', data: { file, name: file, nesting: 0 } };
+      yield leaf('test:dequeue', 1, 'already completed leaf');
+      if (process.send) {
+        // Make the first leaf observable, then put the legacy IPC pipe under pressure.
+        await new Promise(resolve => process.send({}, resolve));
+        process.send('x'.repeat(${2 * TAP_LIMIT}));
+      }
+      yield leaf('test:complete', 1);
+      for (let id = 2; id < 66; id++) {
+        yield leaf('test:dequeue', id, 'burst ' + id);
+        yield leaf('test:complete', id);
+      }
+      yield leaf('test:dequeue', 66, 'known active leaf');
+    }
+    // The writer can fill stdout while the reporter's event loop cannot drain IPC.
+    let tap = '';
+    for await (const chunk of reporter(events())) tap += chunk;
+    spawn(process.execPath, ['-e', ${JSON.stringify(floodTap)}, tap], { stdio: ['ignore', 1, 2], windowsHide: true });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+  `);
+  let result;
+  try {
+    result = await baseline(cwd, ({ args, ...options }) =>
+      runSuite({ ...options, args: [probe, ...args], timeoutMs: 4000 }), ['--tap', artifact]);
+  } finally { cleanUpFixtures(await readPids(receipt)); }
+  const { code, report, stderr } = result;
+  const warning = `la salida TAP superó ${TAP_LIMIT} bytes; se truncó y se terminó el runner; en curso: ${live} (known active leaf)`;
+  assert.deepEqual({
+    code, ok: report.ok, timedOut: report.runner.timedOut, inFlight: report.runner.inFlight,
+    warnings: report.warnings, stderr, runnerStderr: report.runner.stderr, tapBytes: (await stat(artifact)).size,
+  }, {
+    code: 1, ok: false, timedOut: false, inFlight: [{ file: live, tests: ['known active leaf'] }],
+    warnings: [warning, 'protocolo TAP incompleto: falta el plan raíz 1..N; falta el resumen de node:test (tests, pass, fail, cancelled, skipped, todo); no se declara GREEN'],
+    stderr: `baseline FALLO: 0 pass, 0 fail, 0 skipped, 0 cancelled · cobertura no disponible\n${warning}\n`,
+    runnerStderr: '', tapBytes: TAP_LIMIT,
+  });
+});
+
 // El resto de los watchdogs ejercitan el árbol nativo de Windows sin un skip en su TAP de CI.
 if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer plano, y salir del padre, no abandonan el grupo', { timeout: 10_000 }, async t => {
   const outcomes = [];
@@ -259,6 +342,8 @@ if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer pla
     const cwd = await fixture(t);
     const receipt = path.join(cwd, 'ready.json');
     const driverPath = path.join(cwd, 'driver.mjs');
+    const scratch = path.join(cwd, 'tmp');
+    await mkdir(scratch);
     await writeFile(path.join(cwd, HUNG), `
       import { test } from 'node:test';
       import { renameSync, writeFileSync } from 'node:fs';
@@ -276,7 +361,7 @@ if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer pla
     const ready = Promise.withResolvers();
     const watcher = watch(cwd, { signal: t.signal }, () => { if (existsSync(receipt)) ready.resolve(); });
     const stoppedWatching = once(watcher, 'close').then(() => assert.fail('se canceló la espera del worker'));
-    const driver = spawn(process.execPath, [driverPath], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const driver = spawn(process.execPath, [driverPath], { cwd, env: envWithTemp(scratch), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const closed = once(driver, 'close');
     let stdout = '', stderr = '';
     driver.stdout.on('data', chunk => { stdout += chunk; });
@@ -285,9 +370,9 @@ if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer pla
       await Promise.race([ready.promise, stoppedWatching, closed.then(exit => assert.fail(`el driver salió antes del worker: ${exit}`))]);
       const pids = await readPids(receipt);
       assert.equal(pids.length, 2);
-      process.kill(-driver.pid, signal);
+      process.kill(signal === 'SIGINT' ? -driver.pid : driver.pid, signal);
       const exit = await Promise.race([closed, stoppedWatching]);
-      outcomes.push({ signal, exit, running: (await runningAfterSignals(pids)).length, stdout, stderr });
+      outcomes.push({ signal, exit, running: (await runningAfterSignals(pids)).length, stdout, stderr, scratch: await readdir(scratch) });
     } finally {
       watcher.close();
       if (driver.pid && driver.exitCode === null && driver.signalCode === null) cleanUpFixtures([driver.pid]);
@@ -295,5 +380,5 @@ if (process.platform !== 'win32') test('baseline: Ctrl-C y SIGTERM en primer pla
       cleanUpFixtures(await readPids(receipt));
     }
   }
-  assert.deepEqual(outcomes, cases.map(([signal, exit]) => ({ signal, exit, running: 0, stdout: '', stderr: '' })));
+  assert.deepEqual(outcomes, cases.map(([signal, exit]) => ({ signal, exit, running: 0, stdout: '', stderr: '', scratch: [] })));
 });

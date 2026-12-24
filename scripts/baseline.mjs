@@ -5,7 +5,9 @@
 // externas: solo builtins de Node >= 24.
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+// El modelo Win32 de destinos sustituye esta importación, no la del fichero de progreso.
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -43,32 +45,40 @@ export function testCommand(files, { coverage = true, timeoutMs = DEFAULT_TEST_T
   return ['--test', BASELINE_REPORTER, `--test-timeout=${timeoutMs}`, ...(coverage ? ['--experimental-test-coverage'] : []), ...files];
 }
 
-// --- Progreso de Node por IPC, aparte del TAP ----------------------------------
+// --- Progreso de Node en un fichero por ejecución, aparte del TAP --------------
+const PROGRESS_FILE = 'ANTENA_BASELINE_PROGRESS_FILE';
+const PROGRESS_PARENT = 'ANTENA_BASELINE_PROGRESS_PARENT';
 const relativeFile = (file, cwd) => path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
 
-async function* withProgress(source) {
-  for await (const event of source) {
-    if (process.connected && (event.type === 'test:dequeue' || event.type === 'test:complete')) {
-      const { file, entryFile, name, testId, parentId, nesting, line, column } = event.data;
-      if (entryFile || file) {
-        // Node omite el Subtest del fichero si ya publicó sus tests. El wrapper
-        // del proceso tiene como nombre la ruta y no tiene entryFile.
-        const wrapper = !entryFile && nesting === 0 && path.relative(path.resolve(name), file) === '';
-        const id = wrapper ? null : testId ?? JSON.stringify([file, line, column, nesting, name]);
-        const progress = [relativeFile(entryFile ?? file, process.cwd()), id];
-        if (event.type === 'test:dequeue') progress.push(name, nesting, parentId);
-        process.send({ baselineProgress: progress }, () => {});
+async function* withProgress(source, progressFile) {
+  const fd = openSync(progressFile, constants.O_WRONLY | constants.O_APPEND);
+  try {
+    for await (const event of source) {
+      if (event.type === 'test:dequeue' || event.type === 'test:complete') {
+        const { file, entryFile, name, testId, parentId, nesting, line, column } = event.data;
+        if (entryFile || file) {
+          // Node omite el Subtest del fichero si ya publicó sus tests. El wrapper
+          // del proceso tiene como nombre la ruta y no tiene entryFile.
+          const wrapper = !entryFile && nesting === 0 && path.relative(path.resolve(name), file) === '';
+          const id = wrapper ? null : testId ?? JSON.stringify([file, line, column, nesting, name]);
+          const progress = [relativeFile(entryFile ?? file, process.cwd()), id];
+          if (event.type === 'test:dequeue') progress.push(name, nesting, parentId);
+          appendFileSync(fd, JSON.stringify(progress) + '\n');
+        }
       }
+      yield event;
     }
-    yield event;
-  }
+  } finally { closeSync(fd); }
 }
 
 // # Subtest sale en orden de declaración, no de ejecución. El reporter TAP
 // nativo recibe todos los eventos intactos; el progreso nunca ocupa sus bytes.
 export default async function* baselineTap(source) {
   const { tap } = await import('node:test/reporters');
-  yield* tap(withProgress(source));
+  const progressFile = process.env[PROGRESS_FILE];
+  // Un runner anidado puede heredar el entorno, pero no es hijo del dueño del fichero.
+  const ownProgress = progressFile && process.env[PROGRESS_PARENT] === String(process.ppid);
+  yield* tap(ownProgress ? withProgress(source, progressFile) : source);
 }
 
 // --- Parser TAP --------------------------------------------------------------
@@ -176,8 +186,7 @@ function trackProgress() {
   const live = new Map();
   let observed = false;
   return {
-    update(message) {
-      const progress = message?.baselineProgress;
+    update(progress) {
       if (!Array.isArray(progress) || typeof progress[0] !== 'string') return;
       const [file, id, name, nesting, parentId] = progress;
       if (id !== null && typeof id !== 'number' && typeof id !== 'string') return;
@@ -205,6 +214,14 @@ function trackProgress() {
       });
     },
   };
+}
+
+function readProgress(progressFile) {
+  const lines = readFileSync(progressFile, 'utf8').split('\n');
+  lines.pop(); // Si el corte interrumpió una escritura, solo se omite el registro final parcial.
+  const progress = trackProgress();
+  for (const line of lines) progress.update(JSON.parse(line));
+  return progress.snapshot();
 }
 
 // Compatibilidad con runners inyectados que solo publican TAP con wrappers de fichero.
@@ -296,21 +313,36 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
     let parentSignal;
     let terminating;
     let timer;
-    const progress = trackProgress();
-    const finish = (code, signal, terminationError = null) => resolve({
+    const reporter = args.includes(BASELINE_REPORTER) ? BASELINE_REPORTER : null;
+    let progressDir;
+    let progressFile;
+    const cleanupProgress = () => {
+      if (!progressDir) return;
+      try { rmSync(progressDir, { recursive: true, force: true }); }
+      catch (err) { error ??= err.message; }
+    };
+    const finish = (code, signal, terminationError = null, progress = null) => resolve({
       execPath, timeoutMs, durationMs: Date.now() - started,
       stdout: interrupted ? stdout : stdout + decoder.end(), stderr,
       timedOut: interrupted === 'timeout', overflow: interrupted === 'overflow',
       exitCode: error ? null : code, signal: error ? null : signal, error,
-      ...(interrupted && { inFlight: progress.snapshot() ?? readInFlight(stdout, cwd), terminationError }),
+      ...(reporter && { reporter }),
+      ...(interrupted && { inFlight: progress ?? readInFlight(stdout, cwd), terminationError }),
     });
     let child;
     try {
-      const stdio = ['ignore', 'pipe', 'pipe'];
-      if (args.includes(BASELINE_REPORTER)) stdio.push('ipc');
-      child = spawn(execPath, args, { cwd, detached: !windows, shell: false, windowsHide: true, stdio, env: childEnv() });
+      const env = childEnv();
+      if (reporter) {
+        progressDir = mkdtempSync(path.resolve(tmpdir(), 'antena-baseline-progress-'));
+        progressFile = path.join(progressDir, 'progress.jsonl');
+        writeFileSync(progressFile, '', { flag: 'wx', mode: 0o600 });
+        env[PROGRESS_FILE] = progressFile;
+        env[PROGRESS_PARENT] = String(process.pid);
+      }
+      child = spawn(execPath, args, { cwd, detached: !windows, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
     } catch (err) {
       error = err.message;
+      cleanupProgress();
       finish(null, null);
       return;
     }
@@ -318,7 +350,6 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
       clearTimeout(timer);
       terminating ??= terminateTree(child).then(failure => {
         // No esperar stdout/stderr heredados por procesos que escaparon al grupo.
-        // Se deja drenar el IPC, que solo usa el proceso raíz del runner.
         child.stdout.destroy();
         child.stderr.destroy();
         return failure;
@@ -330,7 +361,10 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
       stopTree();
     };
     const ownsGroup = !windows && child.pid;
-    const onParentExit = () => { void terminateTree(child); }; // El kill POSIX es síncrono.
+    const onParentExit = () => {
+      if (ownsGroup) void terminateTree(child); // El kill POSIX es síncrono.
+      cleanupProgress();
+    };
     const forwardSignal = signal => {
       parentSignal ??= signal;
       void terminateTree(child, signal);
@@ -339,10 +373,9 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
     if (ownsGroup) {
       process.on('SIGINT', forwardSignal);
       process.on('SIGTERM', forwardSignal);
-      process.on('exit', onParentExit);
       child.once('exit', () => { if (parentSignal) stopTree(); });
     }
-    child.on('message', progress.update);
+    if (ownsGroup || progressDir) process.on('exit', onParentExit);
     child.stdout.on('data', chunk => {
       if (interrupted) return;
       stdout += decoder.write(chunk.subarray(0, MAX_TAP - tapBytes));
@@ -354,14 +387,20 @@ export function runSuite({ cwd = process.cwd(), execPath = process.execPath, arg
     child.once('close', async (code, signal) => {
       clearTimeout(timer);
       const failure = await terminating;
+      let progress = null;
+      if (progressFile) {
+        try { progress = readProgress(progressFile); }
+        catch (err) { error ??= err.message; }
+        finally { cleanupProgress(); }
+      }
+      if (ownsGroup || progressDir) process.off('exit', onParentExit);
       if (ownsGroup) {
         process.off('SIGINT', forwardSignal);
         process.off('SIGTERM', forwardSignal);
-        process.off('exit', onParentExit);
         // Solo cuando ya cerró el último runner y nadie más gestiona la señal.
         if (parentSignal && !process.listenerCount(parentSignal)) process.kill(process.pid, parentSignal);
       }
-      finish(code, signal, failure);
+      finish(code, signal, failure, progress);
     });
     timer = setTimeout(() => interrupt('timeout'), timeoutMs);
   });
@@ -424,6 +463,7 @@ export function buildReport({ repoRoot, testFiles, command, run, parsed, coverag
       signal: run.signal,
       durationMs: run.durationMs,
       timedOut: run.timedOut,
+      ...(run.reporter && { reporter: run.reporter }),
       ...(interruption && { inFlight: run.inFlight ?? [] }),
       stderr: String(run.stderr || '').slice(0, MAX_STDERR),
     },
@@ -479,7 +519,9 @@ informe JSON en stdout. Códigos de salida estables: 0 = suite completa sin fail
 cancel ni error de protocolo; 1 = fail, cancel, protocolo TAP incompleto, error
 de runner/timeout/desbordamiento o flags inválidos. Si se alcanza el límite de
 tiempo o de TAP, se corta el grupo/árbol del runner y se informa el progreso
-en curso, registrado por separado del TAP.
+en curso, registrado en un fichero temporal separado del TAP. El informe
+conserva el comando equivalente con TAP en command y registra el argumento
+real del reporter en runner.reporter.
 
   --group <grupo>   Ejecuta solo unit, browser o platform (por defecto: toda la suite).
   --output <ruta>   Guarda además el informe JSON en <ruta> (string).
@@ -611,9 +653,10 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     return 1;
   }
   const args = testCommand(testFiles, { coverage: opts.coverage });
+  const command = [execPath, ...args.map(arg => arg === BASELINE_REPORTER ? '--test-reporter=tap' : arg)];
   const run = await runner({ cwd: repoRoot, execPath, args });
   const parsed = parseTap(run.stdout);
-  const report = buildReport({ repoRoot, testFiles, command: [execPath, ...args], run, parsed, coverageRequested: opts.coverage, gitCommit: readCommit(repoRoot) });
+  const report = buildReport({ repoRoot, testFiles, command, run, parsed, coverageRequested: opts.coverage, gitCommit: readCommit(repoRoot) });
   if (opts.group) report.tests.group = opts.group;
   const json = JSON.stringify(report, null, 2);
   if (opts.tap) writeFileSync(opts.tap, run.stdout);
