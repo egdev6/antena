@@ -407,7 +407,7 @@ El botón de pausa también detiene los mensajes programados, los automáticos y
 
 ### Ahora suena
 
-En **Widgets › Ahora suena**, elige MusicBee, Spotify o Desactivado y guarda. Para MusicBee, instala el complemento MBXHub en la carpeta `Plugins` de MusicBee, reinicia el reproductor, activa el complemento y usa su dirección HTTP (por defecto, `http://127.0.0.1:8080`). Para Spotify, crea tu propia app de Spotify Developer con la redirección `http://127.0.0.1:4500/oauth/spotify`, guarda su Client ID y conecta tu cuenta en **Conexiones › Spotify**.
+En **Widgets › Ahora suena**, elige MusicBee, Spotify o Desactivado y guarda. Para MusicBee, [instala el complemento de Antena](integrations/musicbee/README.md) (descárgalo si la release lo incluye o compílalo), actívalo en MusicBee y usa su dirección HTTP de loopback (por defecto, `http://127.0.0.1:8080`). Para Spotify, crea tu propia app de Spotify Developer con la redirección `http://127.0.0.1:4500/oauth/spotify`, guarda su Client ID y conecta tu cuenta en **Conexiones › Spotify**.
 
 Copia `/widget/nowplaying` desde la página del widget para añadirlo como fuente de navegador transparente en Meld, o usa un hueco de overlay propio con `widget: 'nowplaying'` y `params: { design: 'strip' }`. Puedes elegir el diseño A (`card`), B (`vinyl`) o C (`strip`), mostrar el nombre del álbum, ocultar la capa en pausa y sobrescribir su CSS. Por MCP, `ver_widgets` lista la URL y `editar_widget` con `widget: "nowPlaying"` cambia el aspecto. Consulta la [guía y los límites conocidos](docs/now-playing.md).
 

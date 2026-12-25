@@ -4,7 +4,8 @@
 # adjuntarlo al borrador tras Accepted, staple y verificación. Ningún workflow publica ni crea tags.
 # Minisign (TAURI_SIGNING_PRIVATE_KEY) sigue siendo independiente de Apple: firma el .exe y el
 # .app.tar.gz de la app ya firmada. latest.json comparte ese .tar.gz entre darwin-aarch64 y
-# darwin-x86_64. Ajustes › Acerca de solo ve la release cuando el mantenedor publica el borrador.
+# darwin-x86_64. El complemento de MusicBee (integrations/musicbee) se adjunta aparte, como ZIP y sin firmar.
+# Ajustes › Acerca de solo ve la release cuando el mantenedor publica el borrador.
 name: Release
 
 on:
@@ -98,6 +99,9 @@ jobs:
         # El panel ya está compilado; ni los hooks ni cargo reciben la clave de firma.
         shell: bash
         run: pnpm exec tauri build --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+      - name: Compilar el complemento de MusicBee
+        # Usa el csc.exe de .NET Framework del runner; deja la DLL y su ZIP en integrations/musicbee/build.
+        run: node integrations/musicbee/build.mjs
       - name: Localizar el instalador
         id: unsigned
         shell: bash
@@ -112,6 +116,7 @@ jobs:
           path: |
             ${{ steps.unsigned.outputs.path }}
             docs/releases/v${{ inputs.version }}.md
+            integrations/musicbee/build/mb_AntenaNowPlaying.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -348,11 +353,15 @@ jobs:
         run: |
           exe=src-tauri/target/release/bundle/nsis/antena_"$VERSION"_x64-setup.exe
           notes=docs/releases/v"$VERSION".md
-          mkdir -p "$(dirname "$exe")" "$(dirname "$notes")"
+          plugin=integrations/musicbee/build/mb_AntenaNowPlaying.zip
+          mkdir -p "$(dirname "$exe")" "$(dirname "$notes")" "$(dirname "$plugin")"
           cp "$RUNNER_TEMP/antena-unsigned/$exe" "$exe"
           cp "$RUNNER_TEMP/antena-unsigned/$notes" "$notes"
+          cp "$RUNNER_TEMP/antena-unsigned/$plugin" "$plugin"
           test -f "$exe"
+          test -s "$plugin"
           echo "path=$exe" >> "$GITHUB_OUTPUT"
+          echo "plugin=$plugin" >> "$GITHUB_OUTPUT"
       - name: Localizar el actualizador de macOS para firma
         if: ${{ needs.build-macos.result == 'success' }}
         id: mac
@@ -485,6 +494,7 @@ jobs:
             ${{ steps.mac.outputs.tgz }}
             ${{ steps.mac.outputs.tgz }}.sig
             latest.json
+            ${{ steps.exe.outputs.plugin }}
           if-no-files-found: error
           retention-days: 14
       - name: Borrador de release
@@ -494,9 +504,10 @@ jobs:
           EXE: ${{ steps.exe.outputs.path }}
           TGZ: ${{ steps.mac.outputs.tgz }}
           MAC_OK: ${{ needs.build-macos.result }}
+          PLUGIN: ${{ steps.exe.outputs.plugin }}
         run: |
           if [ "$MAC_OK" = "success" ]; then
-            gh release create "v$VERSION" "$EXE" "$EXE.sig" "$TGZ" "$TGZ.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+            gh release create "v$VERSION" "$EXE" "$EXE.sig" "$TGZ" "$TGZ.sig" latest.json "$PLUGIN" --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "v$VERSION" "$EXE" "$EXE.sig" latest.json --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
+            gh release create "v$VERSION" "$EXE" "$EXE.sig" latest.json "$PLUGIN" --draft --target "$GITHUB_SHA" --title "antena $VERSION" --notes-file "docs/releases/v$VERSION.md" --repo "$GITHUB_REPOSITORY"
           fi
