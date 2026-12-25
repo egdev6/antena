@@ -505,7 +505,8 @@ test('scene: la foto de la shell también llega por WebSocket sin programa, como
   try {
     await new Promise(r => setTimeout(r, 400));
     const events = [...text.matchAll(/^event: (.+)$/gm)].map(m => m[1]);
-    assert.equal(events.at(-1), 'scene', 'ready de la shell espera a scene: tiene que llegar siempre');
+    // #465: «Ahora suena» añade su foto al final; scene sigue siendo el último frame heredado.
+    assert.deepEqual(events.slice(-2), ['scene', 'nowPlaying'], 'ready de la shell espera a scene: tiene que llegar siempre');
     assert.match(text, /event: scene\ndata: \[\]\n\n/);
   } finally { ws.close(); await close(); }
 });

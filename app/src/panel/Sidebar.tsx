@@ -51,7 +51,7 @@ export function Sidebar({ current }: { current: string }) {
   const num = (v: number | undefined) => (v ? <span className="nav-n">{v}</span> : null);
   const live = (t: string, label?: string) => <span className="nav-n is-live" aria-label={label}>{t}</span>;
   const widgetTail = s.voting && s.giveawayOpen ? live('2 activos', 'votación en curso y sorteo abierto')
-    : s.voting ? live('votando', 'votación en curso') : s.giveawayOpen ? live('sorteo', 'sorteo abierto') : num(14);
+    : s.voting ? live('votando', 'votación en curso') : s.giveawayOpen ? live('sorteo', 'sorteo abierto') : num(15);
   const groups: [string, string, Item[]][] = [
     ['directo', 'En directo', [
       { href: '#/directo', label: 'Directo', tail: s.streaming ? live('●', 'en directo') : null },

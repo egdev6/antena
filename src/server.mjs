@@ -1427,7 +1427,6 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     if (kind === 'widget') res.write(`event: interview\ndata: ${JSON.stringify({ item: interviews.activeItem() })}\n\n`);
     // Espectadores: solo las cifras públicas, para los widgets y los overlays propios que cargan tarde (S6).
     if (kind === 'widget') res.write(`event: viewers\ndata: ${JSON.stringify(publicViewers(viewers.snapshot()))}\n\n`);
-    if (kind === 'widget') res.write(`event: nowPlaying\ndata: ${JSON.stringify(nowPlaying.snapshot())}\n\n`);
     // Versiones de los overlays propios: la shell recarga su iframe al cambiar la suya.
     if (kind === 'widget') res.write(`event: customOverlayVersions\ndata: ${JSON.stringify(customOverlays.versions())}\n\n`);
     // Valores de los campos de cada overlay propio (#344): la shell entrega los suyos al marco.
@@ -1445,6 +1444,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     if (build) res.write(`event: build\ndata: ${JSON.stringify({ version: buildVersion })}\n\n`);
     // A chat source or panel that connects during a chat preview joins it.
     if ((kind === 'widget' || kind === 'panel') && chatPreview.snapshot().on) res.write(`event: chatPreview\ndata: ${JSON.stringify(chatPreview.snapshot())}\n\n`);
+    if (kind === 'widget') res.write(`event: nowPlaying\ndata: ${JSON.stringify(nowPlaying.snapshot())}\n\n`);
     pushStatus();
   };
 
