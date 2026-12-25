@@ -5,20 +5,20 @@ import { live, useLive } from '../../lib/live';
 import { useInterview } from '../../lib/InterviewControls';
 import { goalMetricLabel } from '../../lib/goal';
 import { patchWidgets } from '../../lib/patch';
-import { BrowserSource, codeTab, confirmDelete, copy, EmptyState, guard, Icon, IconBtn, LazyInput, Panel, PfIcon, Stage, Switch, WidgetLayout } from '../../lib/ui';
+import { BrowserSource, codeTab, confirmDelete, copy, EmptyState, guard, Icon, IconBtn, LazyInput, Panel, PfIcon, SegField, Stage, Switch, WidgetLayout } from '../../lib/ui';
 import { IC } from '../../lib/icons';
 import { useManualSave } from '../../lib/draft';
 import { Box, Card, CardGroup, Dot, ListPanel, NameCell, PageHead, SaveBar, Slide, Tags } from '../../lib/layout';
 import { go } from '../router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { FollowerEntry, FollowersList, GoalBar, GoalConfig, GoalValue, RotatorMessage, SocialProfile, WidgetSection } from '../../lib/types';
+import type { FollowerEntry, FollowersList, GoalBar, GoalConfig, GoalValue, NowPlayingDesign, NowPlayingSource, RotatorMessage, SocialProfile, WidgetSection } from '../../lib/types';
 import { CHAT_ANIMS, type ChatAnim } from '../../../../public/widgets/chat-anims.js';
 import { SOCIAL_NAMES } from '../../../../public/social-icons.js';
 import { ChatWidget } from './ChatWidget';
 import { InterviewSettings } from './InterviewWidget';
 
 export const origin = () => location.origin;
-const INFO: Record<string, { title: string; path: string; size: string; w: number; h: number; desc: string }> = {
+const INFO: Record<string, { title: string; path: string; size: string; w: number; h: number; desc: string; hint?: string }> = {
   chat: { title: 'Chat en pantalla', path: '/widget/chat', size: '600×900', w: 600, h: 900, desc: 'El chat de Twitch y YouTube juntos, con tu estilo. Ideal para la escena de solo cámara.' },
   latest: { title: 'Últimos', path: '/widget/latest', size: '1400×200', w: 1400, h: 260, desc: 'El último seguidor, sub, bits… de cada tipo que marques.' },
   ticker: { title: 'Ticker', path: '/widget/ticker', size: '1920×64', w: 1920, h: 120, desc: 'Una banda que recorre los apoyos más recientes de los tipos que elijas.' },
@@ -26,6 +26,9 @@ const INFO: Record<string, { title: string; path: string; size: string; w: numbe
   rotator: { title: 'Mensajes en pantalla', path: '/widget/rotator', size: '1200×120', w: 1200, h: 120, desc: 'Una lista de mensajes que van rotando en pantalla cada cierto tiempo, en orden o al azar. Son distintos de los mensajes programados del chat.' },
   socials: { title: 'Redes sociales', path: '/widget/socials', size: '1600×80', w: 1600, h: 80, desc: 'Tus redes sociales en una barra: el icono de cada plataforma con tu nick.' },
   thanks: { title: 'Agradecimientos', path: '/widget/thanks', size: '900×200', w: 900, h: 200, desc: 'Agradece a quienes te siguieron mientras antena estaba cerrada.' },
+  nowplaying: { title: 'Ahora suena', path: '/widget/nowplaying', size: '1920×1080', w: 1920, h: 1080,
+    desc: 'Portada y datos de la canción en una fuente transparente para Meld.',
+    hint: 'Posición y tamaño: ajusta la fuente en Meld. Dentro de un overlay propio, manda el rectángulo de su hueco.' },
   interview: { title: 'Entrevista', path: '/widget/interview', size: '1920×1080', w: 1920, h: 1080, desc: 'La pregunta de la entrevista a pantalla completa, con su imagen, vídeo, YouTube o post y la fuente.' },
   credits: { title: 'Créditos', path: '/widget/credits', size: '1920×1080', w: 1920, h: 1080, desc: 'Créditos finales con todos los que han apoyado en el directo.' },
 };
@@ -86,6 +89,7 @@ export function Widget({ name }: { name: string }) {
   if (name === 'thanks') form = <ThanksSettings />;
   if (name === 'rotator') form = <RotatorSettings />;
   if (name === 'socials') form = <SocialsSettings />;
+  if (name === 'nowplaying') form = <NowPlayingSettings />;
   if (name === 'interview') form = <InterviewSettings />;
   if (name === 'credits') form = <>
     <div className="row2"><WField w="credits" f="title" label="Título" /><WField w="credits" f="speed" label="Velocidad (px/s)" type="number" min={10} max={300} /></div>
@@ -97,11 +101,56 @@ export function Widget({ name }: { name: string }) {
   return <Slide crumb={<><a href="#/widgets">Widgets</a> › {info.title}</>} title={info.title} desc={info.desc} back="#/widgets" wide
     foot={<SaveBar />}>
     <WidgetLayout
-      source={<BrowserSource url={origin() + info.path} size={info.size} />}
+      source={<BrowserSource url={origin() + info.path} size={info.size} hint={info.hint} />}
       preview={<Stage eyebrow="Vista previa" aside={<span>Datos de ejemplo</span>} src={q(info.path, 'demo')} w={info.w} h={info.h} />}>
       <Panel>{form}</Panel>
     </WidgetLayout>
   </Slide>;
+}
+
+const NOW_PLAYING_SOURCE_LABELS: Record<NowPlayingSource, string> = { off: 'Desactivado', musicbee: 'MusicBee', spotify: 'Spotify' };
+const NOW_PLAYING_SOURCE_OPTIONS = Object.entries(NOW_PLAYING_SOURCE_LABELS) as [NowPlayingSource, string][];
+const NOW_PLAYING_DESIGN_OPTIONS: [NowPlayingDesign, string][] = [
+  ['card', 'A · Tarjeta glow'], ['vinyl', 'B · Portada y vinilo'], ['strip', 'C · Cinta inferior'],
+];
+
+function NowPlayingSettings() {
+  const config = useLive(s => s.config.nowPlaying);
+  const visual = useLive(s => s.config.widgets.nowPlaying);
+  const status = useLive(s => s.status.nowPlaying);
+  const source = config?.source ?? 'off';
+  // Playback status belongs to the saved source; the Spotify account is reported independently.
+  const active = status?.source === source ? status : undefined;
+  const waiting = status ? 'Pendiente de guardar' : 'Comprobando conexión…';
+  const account = status?.account;
+  const spotifyLabel = account ? (active?.error ? 'Sin conexión' : 'Cuenta conectada') : active ? 'No conectada' : waiting;
+  return <>
+    <SegField label="Fuente de reproducción" value={source} options={NOW_PLAYING_SOURCE_OPTIONS}
+      onChange={source => live.patchConfig({ nowPlaying: { source } })} />
+    {source === 'musicbee' && <Box title="MusicBee" aside={<span role="status">
+      <Dot tone={!active ? 'off' : active.error ? 'warn' : 'ok'}>{!active ? waiting : active.error ? 'Sin conexión' : 'Conectado'}</Dot>
+    </span>}>
+      <label>URL de MBXHub <input type="url" spellCheck={false} aria-describedby="nowplaying-mbxhub-help"
+        value={config?.mbxhubUrl ?? 'http://127.0.0.1:8080'}
+        onChange={e => live.patchConfig({ nowPlaying: { mbxhubUrl: e.currentTarget.value } })} /></label>
+      <p className="hint" id="nowplaying-mbxhub-help">Dirección local de MBXHub tal como la ve Antena. Meld no se conecta a esta URL.</p>
+      {active?.error && <p className="lv-cnote is-warn">{active.error} Abre MusicBee, activa MBXHub y revisa la URL.</p>}
+    </Box>}
+    {source === 'spotify' && <Box title="Spotify" aside={<span role="status">
+      <Dot tone={active?.error || (active && !account) ? 'warn' : account ? 'ok' : 'off'}>{spotifyLabel}</Dot>
+    </span>}>
+      {account ? <p className="hint">Cuenta: <strong>{account}</strong></p> : active && <p className="hint">Ninguna cuenta vinculada.</p>}
+      {active?.error && <p className="lv-cnote is-warn">{active.error}</p>}
+      <a className="eg-btn eg-btn--secondary eg-btn--sm" href="#/conexiones/spotify">{account ? 'Gestionar Spotify' : 'Conectar Spotify'}</a>
+    </Box>}
+    <SegField label="Diseño" value={visual?.design ?? 'card'} options={NOW_PLAYING_DESIGN_OPTIONS}
+      onChange={design => patchWidgets({ nowPlaying: { design } })} />
+    <Switch checked={visual?.showAlbum ?? true} onChange={showAlbum => patchWidgets({ nowPlaying: { showAlbum } })}>Mostrar álbum</Switch>
+    <Switch checked={visual?.hidePaused ?? true} onChange={hidePaused => patchWidgets({ nowPlaying: { hidePaused } })}>Ocultar en pausa</Switch>
+    <WField w="nowPlaying" f="css" label="CSS personalizado" type="css" placeholder=".track-title { color: #fff; }" />
+    <p className="css-help">Clases: <code>.root</code> <code>.track</code> <code>.art</code> <code>.artwork</code> <code>.record</code> <code>.kick</code> <code>.track-title</code> <code>.track-artist</code> <code>.track-album</code></p>
+    <p className="hint">El estado de conexión y la vista previa usan los ajustes guardados.</p>
+  </>;
 }
 
 /** Rotating on-screen messages: ordered list editor, cadence, visible time and order. */
@@ -242,6 +291,7 @@ function ThanksList() {
 export function Widgets({ parts }: { parts: string[] }) {
   const goals: GoalConfig[] = useLive(s => s.config.widgets?.goals || []);
   const w = useLive(s => (s.config.widgets || {}) as any);
+  const nowPlayingSource = useLive(s => s.config.nowPlaying?.source ?? 'off');
   const I = useLive(s => s.interactive);
   const interview = useInterview();
   const tp = useLive(s => s.teleprompter);
@@ -257,50 +307,58 @@ export function Widgets({ parts }: { parts: string[] }) {
     return <Card key={id} href={`#/widgets/${id}`} label={`Abrir ${i.title}`} open={open === id} thumb={thumb} title={i.title} aside={<span className="lv-cmeta">{i.size}</span>}
       foot={<>{url(i.path)}<span className="sp" />{action || copyBtn(i.path)}</>}><Tags items={tags} /></Card>;
   };
+  const screens = [
+    fixed('chat', <div className="lv-wchat"><i style={{ width: '62%' }} /><i style={{ width: '80%' }} /><i style={{ width: '48%' }} /><i style={{ width: '72%' }} /><i style={{ width: '56%' }} /></div>,
+      [...((w.chat?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...css(w.chat?.css)]),
+    <Card key="objetivos" href="#/widgets/objetivos" label="Abrir Objetivos" open={open === 'objetivos'} title="Objetivos" aside={<span className="lv-cmeta">1 capa por objetivo</span>}
+      thumb={<div className="lv-wgoal">{(goals.flatMap(g => g.bars).slice(0, 3).length ? goals.flatMap(g => g.bars).slice(0, 3) : [null, null]).map((b, i) => <i key={i}><b style={{ width: [70, 55, 38][i] + '%', background: b && b.visible === false ? '#8a8f98' : undefined }} /></i>)}</div>}
+      foot={<>{url('/widget/goal?id=…')}<span className="sp" /><a className="eg-btn eg-btn--ghost eg-btn--sm" href="#/widgets/objetivos">{goals.length ? 'Ver objetivos' : 'Crear el primero'}</a></>}>
+      <Tags items={goals.length ? [{ t: goals.length === 1 ? '1 objetivo' : `${goals.length} objetivos`, on: true }, { t: `${shownGoals} en pantalla` }, { t: bars === 1 ? '1 barra' : `${bars} barras` }] : [{ t: 'Sin objetivos todavía' }]} />
+    </Card>,
+    fixed('latest', <div className="lv-wbar"><i /><i /><i /></div>,
+      [{ t: (w.latest?.items || []).length ? `${(w.latest.items as string[]).length} tipos de apoyo` : 'Últimos apoyos' }, ...css(w.latest?.css)]),
+    fixed('ticker', <div className="lv-wtick" />,
+      [{ t: w.ticker?.items ? `${(w.ticker.items as string[]).length} tipos propios` : 'Tipos de «Últimos»' }, ...css(w.ticker?.css)]),
+    fixed('viewers', <div className="lv-wbar"><i /><i /></div>,
+      [...((w.viewers?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...(w.viewers?.showTotal === false ? [] : [{ t: 'con total' }]), ...css(w.viewers?.css)]),
+    fixed('thanks', <div className="lv-wcred"><b>GRACIAS</b><i /><i /></div>,
+      [...((w.thanks?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...css(w.thanks?.css)]),
+    fixed('rotator', <div className="lv-wbar"><i /></div>,
+      [{ t: (w.rotator?.messages || []).length ? `${(w.rotator.messages as unknown[]).length} mensajes` : 'Sin mensajes todavía', on: !!(w.rotator?.messages || []).length },
+        { t: w.rotator?.order === 'random' ? 'Aleatorio' : 'En orden' }, ...css(w.rotator?.css)]),
+    fixed('socials', <div className="lv-wbar"><i /><i /><i /><i /></div>,
+      [{ t: (w.socials?.items || []).length ? `${(w.socials.items as unknown[]).length} redes` : 'Sin redes todavía', on: !!(w.socials?.items || []).length }, ...css(w.socials?.css)]),
+    fixed('nowplaying', <div className="lv-wq"><small>Ahora suena</small>Portada y canción</div>,
+      [{ t: NOW_PLAYING_SOURCE_LABELS[nowPlayingSource], on: nowPlayingSource !== 'off' }, ...css(w.nowPlaying?.css)]),
+    fixed('credits', <div className="lv-wcred"><b>GRACIAS</b><i /><i /><i /><i /></div>, [{ t: w.credits?.title || 'Créditos del directo' }, ...css(w.credits?.css)],
+      <button type="button" className="eg-btn eg-btn--secondary eg-btn--sm" onClick={guard(() => post('/api/credits/play'), 'Créditos en marcha')}>Lanzar créditos</button>),
+  ];
+  const direct = [
+    <Card key="preguntas" href="#/preguntas" label="Ir a Preguntas" title="Preguntas" aside={<Dot tone={pend ? 'ok' : 'off'}>{pend ? `${pend} en cola` : 'Cola vacía'}</Dot>}
+      thumb={<div className="lv-wq"><small>Pregunta del chat</small>{I?.questions?.current?.text || '¿Cómo testeáis los hooks?'}</div>}
+      foot={<>{url('/widget/question')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: String(I?.config?.questions?.command || '!pregunta') }]} /></Card>,
+    <Card key="tierlist" href="#/tierlist" label="Ir a Tier list" title="Tier list" aside={<Dot tone={I?.vote ? 'live' : I?.shownTierlist ? 'ok' : 'off'}>{I?.vote ? 'Votando' : I?.shownTierlist ? 'En pantalla' : 'Oculta'}</Dot>}
+      thumb={<div className="lv-wbar col"><i /><i /><i /></div>}
+      foot={<>{url('/widget/tierlist')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: (I?.tierlists || []).length === 1 ? '1 lista' : `${(I?.tierlists || []).length} listas` }]} /></Card>,
+    <Card key="sorteo" href="#/sorteo" label="Ir a Sorteo" title="Sorteo" aside={<Dot tone={I?.giveaway?.open ? 'ok' : 'off'}>{I?.giveaway?.open ? `Abierto · ${I.giveaway.count}` : 'Cerrado'}</Dot>}
+      thumb={<div className="lv-wcred"><b>SORTEO</b><i /><i /></div>}
+      foot={<>{url('/widget/giveaway')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: String(I?.config?.giveaway?.command || '!sorteo') }]} /></Card>,
+    <Card key="entrevista" href="#/entrevista" label="Ir a Entrevista" title="Entrevista" aside={<Dot tone={interview?.current ? 'live' : interview?.active ? 'ok' : 'off'}>{!interview?.active ? 'Sin entrevista activa' : `${interview.current ? 'En pantalla' : 'Lista'} · ${interview.progress.index} / ${interview.progress.total}`}</Dot>}
+      thumb={<div className="lv-wq"><small>Entrevista</small>¿Qué harías distinto?</div>}
+      foot={<>{url('/widget/interview')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: 'Pregunta + media' }, { t: 'YouTube' }, { t: 'Post' }]} /></Card>,
+    <Card key="teleprompter" href="#/teleprompter" label="Ir a Teleprompter" title="Teleprompter" aside={<span className="lv-tag">Solo lo ves tú</span>}
+      thumb={<div className="lv-wchat plain"><i style={{ width: '90%' }} /><i style={{ width: '84%', background: 'rgba(255,255,255,.3)' }} /><i style={{ width: '70%' }} /></div>}
+      foot={<>{url('/widget/teleprompter')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: (tp?.scripts || []).length === 1 ? '1 guion' : `${(tp?.scripts || []).length} guiones` }, ...(tp?.playback?.playing ? [{ t: 'Leyendo', on: true }] : [])]} /></Card>,
+  ];
   return <>
-    <PageHead crumb={`Configurar · ${Object.keys(INFO).length + 5} widgets`} title="Widgets"
-      desc="Cada uno es una fuente de navegador para el programa de emisión (sus URL también están en Fuentes del programa de emisión). Cuando la app trae un widget nuevo, aparece aquí como una tarjeta más." />
+    <PageHead crumb={`Configurar · ${screens.length + direct.length} widgets`} title="Widgets"
+      desc="Copia la URL de cada widget para añadirlo como fuente de navegador en tu programa de emisión." />
     <div className="lv-groups">
-      <CardGroup tour="widgets-catalog" title="Capas de pantalla" count={9} note="Se ajustan aquí y se dejan puestas en el programa de emisión" wide>
-        {fixed('chat', <div className="lv-wchat"><i style={{ width: '62%' }} /><i style={{ width: '80%' }} /><i style={{ width: '48%' }} /><i style={{ width: '72%' }} /><i style={{ width: '56%' }} /></div>,
-          [...((w.chat?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...css(w.chat?.css)])}
-        <Card href="#/widgets/objetivos" label="Abrir Objetivos" open={open === 'objetivos'} title="Objetivos" aside={<span className="lv-cmeta">1 capa por objetivo</span>}
-          thumb={<div className="lv-wgoal">{(goals.flatMap(g => g.bars).slice(0, 3).length ? goals.flatMap(g => g.bars).slice(0, 3) : [null, null]).map((b, i) => <i key={i}><b style={{ width: [70, 55, 38][i] + '%', background: b && b.visible === false ? '#8a8f98' : undefined }} /></i>)}</div>}
-          foot={<>{url('/widget/goal?id=…')}<span className="sp" /><a className="eg-btn eg-btn--ghost eg-btn--sm" href="#/widgets/objetivos">{goals.length ? 'Ver objetivos' : 'Crear el primero'}</a></>}>
-          <Tags items={goals.length ? [{ t: goals.length === 1 ? '1 objetivo' : `${goals.length} objetivos`, on: true }, { t: `${shownGoals} en pantalla` }, { t: bars === 1 ? '1 barra' : `${bars} barras` }] : [{ t: 'Sin objetivos todavía' }]} />
-        </Card>
-        {fixed('latest', <div className="lv-wbar"><i /><i /><i /></div>,
-          [{ t: (w.latest?.items || []).length ? `${(w.latest.items as string[]).length} tipos de apoyo` : 'Últimos apoyos' }, ...css(w.latest?.css)])}
-        {fixed('ticker', <div className="lv-wtick" />,
-          [{ t: w.ticker?.items ? `${(w.ticker.items as string[]).length} tipos propios` : 'Tipos de «Últimos»' }, ...css(w.ticker?.css)])}
-        {fixed('viewers', <div className="lv-wbar"><i /><i /></div>,
-          [...((w.viewers?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...(w.viewers?.showTotal === false ? [] : [{ t: 'con total' }]), ...css(w.viewers?.css)])}
-        {fixed('thanks', <div className="lv-wcred"><b>GRACIAS</b><i /><i /></div>,
-          [...((w.thanks?.platforms || ['twitch', 'youtube']) as string[]).map(p => ({ t: p === 'youtube' ? 'YouTube' : 'Twitch' })), ...css(w.thanks?.css)])}
-        {fixed('rotator', <div className="lv-wbar"><i /></div>,
-          [{ t: (w.rotator?.messages || []).length ? `${(w.rotator.messages as unknown[]).length} mensajes` : 'Sin mensajes todavía', on: !!(w.rotator?.messages || []).length },
-            { t: w.rotator?.order === 'random' ? 'Aleatorio' : 'En orden' }, ...css(w.rotator?.css)])}
-        {fixed('socials', <div className="lv-wbar"><i /><i /><i /><i /></div>,
-          [{ t: (w.socials?.items || []).length ? `${(w.socials.items as unknown[]).length} redes` : 'Sin redes todavía', on: !!(w.socials?.items || []).length }, ...css(w.socials?.css)])}
-        {fixed('credits', <div className="lv-wcred"><b>GRACIAS</b><i /><i /><i /><i /></div>, [{ t: w.credits?.title || 'Créditos del directo' }, ...css(w.credits?.css)],
-          <button type="button" className="eg-btn eg-btn--secondary eg-btn--sm" onClick={guard(() => post('/api/credits/play'), 'Créditos en marcha')}>Lanzar créditos</button>)}
+      <CardGroup tour="widgets-catalog" title="Capas de pantalla" count={screens.length} note="Se ajustan aquí y se dejan puestas en el programa de emisión" wide>
+        {screens}
       </CardGroup>
-      <CardGroup title="Se manejan en directo" count={5} note="Pulsa una tarjeta para abrir su página" wide>
-        <Card href="#/preguntas" label="Ir a Preguntas" title="Preguntas" aside={<Dot tone={pend ? 'ok' : 'off'}>{pend ? `${pend} en cola` : 'Cola vacía'}</Dot>}
-          thumb={<div className="lv-wq"><small>Pregunta del chat</small>{I?.questions?.current?.text || '¿Cómo testeáis los hooks?'}</div>}
-          foot={<>{url('/widget/question')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: String(I?.config?.questions?.command || '!pregunta') }]} /></Card>
-        <Card href="#/tierlist" label="Ir a Tier list" title="Tier list" aside={<Dot tone={I?.vote ? 'live' : I?.shownTierlist ? 'ok' : 'off'}>{I?.vote ? 'Votando' : I?.shownTierlist ? 'En pantalla' : 'Oculta'}</Dot>}
-          thumb={<div className="lv-wbar col"><i /><i /><i /></div>}
-          foot={<>{url('/widget/tierlist')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: (I?.tierlists || []).length === 1 ? '1 lista' : `${(I?.tierlists || []).length} listas` }]} /></Card>
-        <Card href="#/sorteo" label="Ir a Sorteo" title="Sorteo" aside={<Dot tone={I?.giveaway?.open ? 'ok' : 'off'}>{I?.giveaway?.open ? `Abierto · ${I.giveaway.count}` : 'Cerrado'}</Dot>}
-          thumb={<div className="lv-wcred"><b>SORTEO</b><i /><i /></div>}
-          foot={<>{url('/widget/giveaway')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: String(I?.config?.giveaway?.command || '!sorteo') }]} /></Card>
-        <Card href="#/entrevista" label="Ir a Entrevista" title="Entrevista" aside={<Dot tone={interview?.current ? 'live' : interview?.active ? 'ok' : 'off'}>{!interview?.active ? 'Sin entrevista activa' : `${interview.current ? 'En pantalla' : 'Lista'} · ${interview.progress.index} / ${interview.progress.total}`}</Dot>}
-          thumb={<div className="lv-wq"><small>Entrevista</small>¿Qué harías distinto?</div>}
-          foot={<>{url('/widget/interview')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: 'Pregunta + media' }, { t: 'YouTube' }, { t: 'Post' }]} /></Card>
-        <Card href="#/teleprompter" label="Ir a Teleprompter" title="Teleprompter" aside={<span className="lv-tag">Solo lo ves tú</span>}
-          thumb={<div className="lv-wchat plain"><i style={{ width: '90%' }} /><i style={{ width: '84%', background: 'rgba(255,255,255,.3)' }} /><i style={{ width: '70%' }} /></div>}
-          foot={<>{url('/widget/teleprompter')}<span className="sp" /><span className="lv-cmeta">Ir a la página →</span></>}><Tags items={[{ t: (tp?.scripts || []).length === 1 ? '1 guion' : `${(tp?.scripts || []).length} guiones` }, ...(tp?.playback?.playing ? [{ t: 'Leyendo', on: true }] : [])]} /></Card>
+      <CardGroup title="Se manejan en directo" count={direct.length} note="Pulsa una tarjeta para abrir su página" wide>
+        {direct}
       </CardGroup>
     </div>
     {open && INFO[open] ? <Widget key={open} name={open} /> : null}

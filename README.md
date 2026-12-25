@@ -172,7 +172,7 @@ Legacy JSON import and preview allow 8 million characters (roughly 8 MB for ASCI
 
 ### Browser layers in the broadcast program
 
-In the panel, the «Fuentes del programa de emisión» page lists all of them with their size and a copy button (it includes one goal per goal you have). Add a browser source in the broadcast program, paste the URL and set the listed width and height. Add each source by hand once; enable its audio for alerts.
+Copy the URL from the widget's page or the panel's «Fuentes del programa de emisión» list (which includes one source per goal). Add a browser source in the broadcast program, paste the URL and set the listed width and height. Add each source by hand once; enable its audio for alerts.
 
 | Layer | URL | Size |
 |---|---|---|
@@ -190,6 +190,7 @@ In the panel, the «Fuentes del programa de emisión» page lists all of them wi
 | Interview | `http://127.0.0.1:4500/widget/interview` | 1920×1080 |
 | On-screen messages | `http://127.0.0.1:4500/widget/rotator` | 1200×120 |
 | Social bar | `http://127.0.0.1:4500/widget/socials` | 1600×80 |
+| Now playing | `http://127.0.0.1:4500/widget/nowplaying` | 1920×1080 |
 
 **Latest and ticker.** They are separate widgets in **Widgets**. «Latest» shows the last supporter of each selected type (follower, sub, bits, raid, Super Chat, member or any event), with an optional label (`widgets.latest.label`; empty shows none, class `.label`). **Show** picks «This stream» (default; starts empty on every stream) or «All streams» (`widgets.latest.scope: "all"`): the last supporter of each type across all your streams, kept apart from sessions; simulated alerts do not count. The ticker scrolls the most recent events of its types instead, so several subs can appear at once. It uses the «Latest» types until you pick its own (`widgets.ticker.items`, same values).
 
@@ -356,7 +357,7 @@ antena.slots.clear('chat'); // clear() removes all without animation
 
 Only named slots change; unmentioned slots keep their state. Names use `a-z0-9_-` (up to 32 characters). Each slot has `widget`, optional `params`, `rect` (canvas pixels `[x,y,w,h]` or `null`), `enter`/`exit` (`none`, `fade`, `left`, `right`, `up`, `down`; default `fade`), `layer` (`above` by default or `below`), `fit` (`slot` by default or `canvas`) and optional extra `css` applied after the widget's own CSS. `slot` makes `.root` fill the rectangle; `canvas` fills the canvas and preserves the page's own positioning and animations. A changed widget or parameters reload its page. Calls return nothing; invalid input is ignored and reported once in the overlay console. For safety, slot CSS rejects resource-loading tokens (`url`, `image-set`, `image(`, `src(`, `@import`, `@namespace`, `@font-face`), CSS escapes and comments: it runs on a trusted same-origin page and must not make requests on the sandbox's behalf.
 
-Allowed: `chat` (`variant`), `viewers` (`layout: 'column'`), `goal` (`id`), `latest` (`items`, `layout: 'column'`), `ticker`, `thanks`, `giveaway`, `question` (`nocount`), `tierlist` (`id`, `nopool`), `interview` (`item`), `credits` (`loop`, `transparent`), `rotator`, `socials`, `alerts` and `custom` (`id` of another overlay). No arbitrary URLs, self-embedding or custom overlays nested inside another embedded overlay. Maximum 12 slots; finite rects, width/height 1–4320 and x/y within ±2 canvas dimensions. Updates are coalesced per animation frame and limited to 20/s. The shell embeds these public pages, so no action permission is needed; it keeps the user frame sandboxed.
+Allowed: `chat` (`variant`), `viewers` (`layout: 'column'`), `goal` (`id`), `latest` (`items`, `layout: 'column'`), `ticker`, `thanks`, `giveaway`, `question` (`nocount`), `tierlist` (`id`, `nopool`), `interview` (`item`), `credits` (`loop`, `transparent`), `rotator`, `socials`, `nowplaying` (`design`: `card`, `vinyl` or `strip`), `alerts` and `custom` (`id` of another overlay). No arbitrary URLs, self-embedding or custom overlays nested inside another embedded overlay. Maximum 12 slots; finite rects, width/height 1–4320 and x/y within ±2 canvas dimensions. Updates are coalesced per animation frame and limited to 20/s. The shell embeds these public pages, so no action permission is needed; it keeps the user frame sandboxed.
 
 Embedded alerts and interviews suppress audio while Page Visibility reports the overlay hidden; hidden YouTube interview media restarts when visible. **Meld's off-air visibility has not been verified**: use one browser source and Duplicator layers in other scenes to prevent duplicated audio even if Meld does not mark sources hidden.
 
@@ -425,6 +426,12 @@ The preview rotates every 5 s with your messages so you can check all of them. C
 - **Label** (for example «Sígueme»; empty hides it) and **custom CSS** with the classes `.root`, `.label`, `.item`, `.item-<platform>`, `.ico` and `.handle`.
 
 Nicks are shown as text, never as markup. The brand icons come from Simple Icons (CC0); X, TikTok and GitHub use a white glyph so they stay visible on dark backgrounds (`.item-x .ico path { fill: … }` changes it). The profiles live in `widgets.socials`, so, like the other widget settings, they travel with saved themes. Custom overlays can embed it as the `socials` slot. Via MCP: `editar_widget` with `widget: "socials"`; the list is replaced as a whole.
+
+### Now playing
+
+In **Widgets › Ahora suena**, choose MusicBee, Spotify or Off, then save. For MusicBee, install the MBXHub plug-in in MusicBee's `Plugins` folder, restart MusicBee, enable the plug-in, and use its HTTP address (default `http://127.0.0.1:8080`). For Spotify, create your own Spotify Developer app with redirect URI `http://127.0.0.1:4500/oauth/spotify`, then save its Client ID and connect your account in **Conexiones › Spotify**.
+
+Copy `/widget/nowplaying` from the widget page into a transparent browser source in Meld, or use a custom overlay slot with `widget: 'nowplaying'` and `params: { design: 'strip' }`. Choose design A (`card`), B (`vinyl`) or C (`strip`), whether to show the album name or hide the layer on pause, and any CSS override. MCP: `ver_widgets` lists the URL and `editar_widget` with `widget: "nowPlaying"` edits the look. See [setup and known limits](docs/now-playing.md).
 
 ### Questions, tier list and giveaway
 
