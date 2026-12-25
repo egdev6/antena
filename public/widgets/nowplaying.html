@@ -83,7 +83,7 @@ body.slot .root{transform-origin:0 0}
 /* C: cinta, con espacio reservado para el artista aunque el título sea largo. */
 .root[data-design="strip"] .track{
   --motion:200ms;--entry:translateX(calc(-12.8 * var(--u)));
-  position:relative;grid-template-columns:calc(44.8 * var(--u)) calc(108.8 * var(--u)) minmax(0,1.22fr) minmax(0,1fr);
+  position:relative;grid-template-columns:calc(44.8 * var(--u)) calc(108.8 * var(--u)) minmax(0,auto) minmax(0,auto);
   align-items:center;gap:calc(12.8 * var(--u));padding-inline:calc(12.8 * var(--u)) calc(64 * var(--u));
   background:linear-gradient(90deg,#0a0a0a 93%,transparent);border-inline-start:calc(3.2 * var(--u)) solid var(--linea);
 }
