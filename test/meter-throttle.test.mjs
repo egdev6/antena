@@ -91,12 +91,17 @@ async function fixture(t) {
     const response = await fetch(`${base}/api/stream?client=dock-meters`, { signal: abort.signal });
     const [, res] = await requested;
     assert.equal(response.status, 200);
+    // Keep reading the body: an unread, unreferenced fetch body can be garbage-collected, which
+    // closes the stream and silently drops the meter watcher mid-test (#237, seen in CI).
+    const reader = response.body.getReader();
+    const drained = (async () => { try { while (!(await reader.read()).done); } catch { /* aborted */ } })();
     await wanted;
     return async () => {
       const closed = once(res, 'close'), dropped = demandIs(false);
       abort.abort();
       await closed;
       await dropped;
+      await drained;
     };
   };
   const choose = async kind => { const applied = demandIs(kind === 'obs'); await select(kind); await applied; };
