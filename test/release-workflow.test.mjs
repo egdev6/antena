@@ -112,7 +112,7 @@ test('el workflow de release es manual, solo desde main y crea un borrador: inst
   assert.match(yml, /pnpm desktop:build:mac/, 'compilación universal de macOS (app + dmg)');
   const firma = pasosDe(jobDe(yml, 'sign-and-release'));
   const borrador = firma.find(p => p.startsWith('Borrador de release')) || '';
-  assert.match(borrador, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" "\$TGZ" "\$TGZ\.sig" latest\.json [^\n]*--draft/, 'el borrador junta Windows y el actualizador de macOS, sin DMG');
+  assert.match(borrador, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" "\$TGZ" "\$TGZ\.sig" latest\.json "\$PLUGIN" --draft/, 'el borrador junta Windows, el actualizador de macOS y el complemento de MusicBee, sin DMG');
   const win = jobDe(yml, 'build-windows') + jobDe(yml, 'sign-and-release');
   // Windows mantiene minisign en lugar de Authenticode. S3 permite Apple solo en los pasos
   // autorizados de macOS, cuya allowlist se prueba en release-security.test.mjs.
@@ -157,11 +157,44 @@ test('release: el borrador de Windows no necesita un DMG ni un artefacto de macO
     const macAssets = status === 'success' ? 'antena.app.tar.gz antena.app.tar.gz.sig ' : '';
     const r = shell('gh() { printf "%s\\n" "$*"; }', run, {
       VERSION: '1.2.3', GITHUB_SHA: 'a'.repeat(40), GITHUB_REPOSITORY: 'egdev6/antena',
-      EXE: 'antena_1.2.3_x64-setup.exe', TGZ: status === 'success' ? 'antena.app.tar.gz' : '', MAC_OK: status,
+      EXE: 'antena_1.2.3_x64-setup.exe', TGZ: status === 'success' ? 'antena.app.tar.gz' : '', MAC_OK: status, PLUGIN: 'mb_AntenaNowPlaying.zip',
     });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stderr, '');
-    assert.equal(r.stdout, `release create v1.2.3 antena_1.2.3_x64-setup.exe antena_1.2.3_x64-setup.exe.sig ${macAssets}latest.json --draft --target ${'a'.repeat(40)} --title antena 1.2.3 --notes-file docs/releases/v1.2.3.md --repo egdev6/antena\n`);
+    assert.equal(r.stdout, `release create v1.2.3 antena_1.2.3_x64-setup.exe antena_1.2.3_x64-setup.exe.sig ${macAssets}latest.json mb_AntenaNowPlaying.zip --draft --target ${'a'.repeat(40)} --title antena 1.2.3 --notes-file docs/releases/v1.2.3.md --repo egdev6/antena\n`);
+  }
+});
+
+test('release: el complemento de MusicBee llega del build a la firma y su ausencia corta la release', () => {
+  const yml = readFileSync(WORKFLOW, 'utf8');
+  const win = pasosDe(jobDe(yml, 'build-windows'));
+  const build = paso(win, 'Compilar el complemento de MusicBee');
+  assert.ok(build > 0 && build < paso(win, 'Conservar el instalador sin firmar'), 'se compila antes de subir el artefacto');
+  assert.equal(runDe(win[build]), 'node integrations/musicbee/build.mjs');
+  const zip = 'integrations/musicbee/build/mb_AntenaNowPlaying.zip';
+  assert.ok(win[paso(win, 'Conservar el instalador sin firmar')].includes(`            ${zip}\n`));
+  const firma = pasosDe(jobDe(yml, 'sign-and-release'));
+  assert.match(firma[paso(firma, 'Conservar los instaladores')], /\$\{\{ steps\.exe\.outputs\.plugin \}\}/);
+  assert.doesNotMatch(firma[paso(firma, 'Manifiesto del updater (latest.json)')], /PLUGIN|MusicBee/i, 'no forma parte del actualizador');
+  const run = runDe(firma[paso(firma, 'Localizar el instalador para firma')]);
+  for (const contents of ['zip', '', null]) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'antena-release-plugin-'));
+    try {
+      const put = (rel, text) => {
+        const file = path.join(dir, 'antena-unsigned', rel);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      };
+      put('src-tauri/target/release/bundle/nsis/antena_1.2.3_x64-setup.exe', 'exe');
+      put('docs/releases/v1.2.3.md', 'notas');
+      if (contents !== null) put(zip, contents);
+      const r = shell('cd "$RUNNER_TEMP"', run, { VERSION: '1.2.3', RUNNER_TEMP: dir.replaceAll('\\', '/'), GITHUB_OUTPUT: 'output' });
+      assert.equal(r.status === 0, contents === 'zip', r.stderr);
+      if (contents !== 'zip') continue;
+      assert.equal(readFileSync(path.join(dir, zip), 'utf8'), 'zip');
+      assert.equal(readFileSync(path.join(dir, 'output'), 'utf8'),
+        `path=src-tauri/target/release/bundle/nsis/antena_1.2.3_x64-setup.exe\nplugin=${zip}\n`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
 

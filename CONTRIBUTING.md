@@ -90,8 +90,9 @@ reviewers and store `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` as environment secrets there, not in the
 repository or workflow. Windows dependencies, fonts, bundled Node and the installer
 are prepared without the environment or signing secrets. A fresh Windows job, gated
-by that environment, receives the unsigned installer and notes plus the macOS updater
-archive if that build succeeds. It signs using the exact Tauri CLI packages verified
+by that environment, receives the unsigned installer, the notes and the MusicBee plugin
+ZIP, plus the macOS updater archive if that build succeeds. The plugin is attached as
+is: it is not code-signed and is not part of the updater manifest. It signs using the exact Tauri CLI packages verified
 against the lockfile SHA-512 pins, without installing or running repository
 dependencies. Keep those pins in sync when updating the CLI. Windows sidecar
 verification in CI supports Windows x64 and fails closed on other platforms; local
