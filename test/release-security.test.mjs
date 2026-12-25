@@ -437,9 +437,10 @@ test('release: el borrador lleva el actualizador de macOS y no lleva el DMG pend
     EXE: '${{ steps.exe.outputs.path }}',
     TGZ: '${{ steps.mac.outputs.tgz }}',
     MAC_OK: '${{ needs.build-macos.result }}',
+    PLUGIN: '${{ steps.exe.outputs.plugin }}',
   });
   // con macOS caído, el borrador sale solo con los archivos de Windows (rama else del if).
-  assert.match(borrador.run, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" latest\.json --draft/);
+  assert.match(borrador.run, /gh release create "v\$VERSION" "\$EXE" "\$EXE\.sig" latest\.json "\$PLUGIN" --draft/);
 });
 
 function signerFixture(mode) {

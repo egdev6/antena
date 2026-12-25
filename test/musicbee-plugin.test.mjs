@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { buildPlugin, compiler } from '../integrations/musicbee/build.mjs';
+import { buildPlugin, compiler, zipPlugin } from '../integrations/musicbee/build.mjs';
 import { NowPlaying } from '../src/now-playing.mjs';
 import { tempDir } from './helpers/temp-dir.mjs';
 
 const exec = promisify(execFile);
 const win = process.platform === 'win32';
 const wsl = process.platform === 'linux' && /microsoft/i.test(release());
+const windows = win ? (process.env.SystemRoot ?? 'C:\\Windows') : '/mnt/c/Windows';
 const probe = wsl && compiler ? spawnSync(compiler, ['/?'], { timeout: 5000 }) : null;
 const supported = win || probe?.status === 0;
 const skip = 'Requires the Windows .NET Framework compiler (csc.exe)';
@@ -70,6 +71,14 @@ test('MusicBee x86 fake host exercises the compiled plug-in and Antena reads it 
   const windowsDir = await convert('-w', dir);
   // .NET Framework can restrict assembly loading from WSL shares.
   assert.equal(buildPlugin(dir), path.join(dir, dll));
+  // The release ZIP holds only the DLL, at its root. Windows' own tar reads it back.
+  const zip = zipPlugin(path.join(dir, dll));
+  assert.equal(zip, path.join(dir, 'mb_AntenaNowPlaying.zip'));
+  const tar = path.join(windows, 'System32', 'tar.exe');
+  const zipPath = await convert('-w', zip);
+  assert.equal((await run(tar, ['-tf', zipPath])).stdout.trim(), dll);
+  const { stdout: unzipped } = await exec(tar, ['-xOf', zipPath, dll], { encoding: 'buffer', timeout: 30_000, windowsHide: true });
+  assert.deepEqual(unzipped, await readFile(path.join(dir, dll)));
   const exe = path.join(dir, 'FakeHost.exe');
   await run(compiler, [
     '/nologo', '/warnaserror+', '/langversion:5', '/platform:x86', '/r:System.Web.Extensions.dll',

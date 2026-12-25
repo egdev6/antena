@@ -2,6 +2,10 @@
 
 Comparte el estado, el título, el artista, el álbum y la portada de la pista actual con **Ahora suena**. Solo acepta lecturas HTTP desde el mismo Windows (`127.0.0.1`); no reproduce audio, no controla MusicBee, no publica rutas de archivos y no se conecta a Internet. Un anfitrión de prueba de 32 bits comprueba el complemento compilado. **Todavía no se ha probado con MusicBee real.**
 
+## Descargar
+
+Descarga `mb_AntenaNowPlaying.zip` en la [página de releases de Antena](https://github.com/egdev6/antena/releases), dentro de **Assets**. Contiene solo la DLL, sin firma de código. Si tu versión no lo incluye, compílalo.
+
 ## Compilar
 
 Desde la raíz del repositorio, en Windows o en WSL, con Node 24:
@@ -10,15 +14,13 @@ Desde la raíz del repositorio, en Windows o en WSL, con Node 24:
 node integrations/musicbee/build.mjs
 ```
 
-El script usa el compilador de .NET Framework incluido en Windows; no necesita SDK ni paquetes. La DLL queda en `integrations/musicbee/build/mb_AntenaNowPlaying.dll`. De momento hay que compilarla; no se ofrece una descarga.
+El script usa el compilador de .NET Framework incluido en Windows; no necesita SDK ni paquetes. La DLL y su ZIP quedan en `integrations/musicbee/build/`.
 
 ## Instalar y configurar
 
-1. Cierra MusicBee y copia solo `mb_AntenaNowPlaying.dll` a su carpeta `Plugins`:
+1. En MusicBee, ve a **Editar › Preferencias › Complementos › Añadir complemento** y elige `mb_AntenaNowPlaying.zip`. Si prefieres copiar la DLL a mano, cierra MusicBee y ponla en su carpeta `Plugins`:
    - **Instalador:** la carpeta `Plugins` del programa, normalmente `C:\Program Files (x86)\MusicBee\Plugins`.
    - **Microsoft Store:** `%LOCALAPPDATA%\Packages\50072StevenMayall.MusicBee_kcr266et74avj\LocalCache\Roaming\MusicBee\Plugins`. Créala si no existe; la carpeta del programa es de solo lectura.
-
-   También puedes comprimir la DLL en un ZIP y elegirlo en **Editar › Preferencias › Complementos › Añadir complemento**.
 2. Abre MusicBee y habilita **Antena Ahora suena** en **Editar › Preferencias › Complementos**.
 3. En Antena (en el mismo Windows), ve a **Widgets › Ahora suena**, elige **MusicBee** y guarda la URL `http://127.0.0.1:8080`. No añadas `/nowplaying`.
 
