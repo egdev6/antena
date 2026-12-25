@@ -253,6 +253,9 @@ internal static class FakeHost
         Notify(plugin, Plugin.NotificationType.TagsChanged);
         throwTags = false;
         Check((string)Read(port)["title"] == title, "Failed callback corrupted the snapshot");
+        title = "Recovered";
+        Notify(plugin, Plugin.NotificationType.TagsChanged);
+        Check((string)Read(port)["title"] == title, "Failed callback prevented the next refresh");
 
         foreach (var image in new[] {
             Tuple.Create("image/jpeg", new byte[] { 0xff, 0xd8, 0xff }),

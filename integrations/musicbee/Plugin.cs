@@ -80,8 +80,8 @@ namespace MusicBeePlugin
 
         private void Start()
         {
-            started = true;
             int port = ReadPort(api.Setting_GetPersistentStoragePath());
+            started = true;
             try { http = new LoopbackHttp(port, () => snapshot); }
             catch (System.Net.Sockets.SocketException)
             {
