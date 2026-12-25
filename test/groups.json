@@ -355,6 +355,7 @@
     "test/mcp-version.test.mjs",
     "test/media-import-origin.test.mjs",
     "test/metrics-export.test.mjs",
+    "test/musicbee-plugin.test.mjs",
     "test/obs-meld-only.test.mjs",
     "test/obs-secret-leak.test.mjs",
     "test/obs-wiring.test.mjs",
