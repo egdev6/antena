@@ -71,7 +71,7 @@ test('la página ofrece una fuente limpia, una demo, los tres diseños, visibili
   assert.equal(radio(off, 'Desactivado'), 'true');
   assert.equal(radio(off, 'MusicBee'), 'false');
   assert.equal(radio(off, 'Spotify'), 'false');
-  lacks(off, 'URL de MBXHub');
+  lacks(off, 'URL del complemento de MusicBee');
   lacks(off, '#/conexiones/spotify');
   assert.equal(radio(off, 'A · Tarjeta glow'), 'true');
   assert.equal(radio(off, 'B · Portada y vinilo'), 'false');
@@ -95,17 +95,20 @@ test('la página ofrece una fuente limpia, una demo, los tres diseños, visibili
 test('MusicBee muestra la URL guardada y distingue una pausa de una pérdida de conexión', () => {
   const connected = render({ source: 'musicbee', playback: status('musicbee', 'paused') });
   assert.equal(radio(connected, 'MusicBee'), 'true');
-  has(connected, 'URL de MBXHub');
+  has(connected, 'URL del complemento de MusicBee');
+  has(connected, 'Dirección local del complemento de Antena para MusicBee. Meld no se conecta a esta URL.');
+  lacks(connected, 'MBXHub');
   has(connected, `value="${MBXHUB}"`);
   has(connected, '>Conectado</span>');
   lacks(connected, '#/conexiones/spotify');
 
   const mbxhubUrl = 'http://192.168.10.5:8081';
-  const error = 'No se pudo conectar con MBXHub.';
+  const error = 'No se pudo conectar con el complemento de MusicBee.';
   const disconnected = render({ source: 'musicbee', mbxhubUrl, playback: status('musicbee', 'idle', error) });
   has(disconnected, `value="${mbxhubUrl}"`);
   has(disconnected, '>Sin conexión</span>');
-  has(disconnected, error);
+  has(disconnected, `${error} Abre MusicBee, activa el complemento de Antena y revisa la URL.`);
+  lacks(disconnected, 'MBXHub');
 });
 
 test('Spotify enlaza a Conexiones y muestra el estado de la cuenta y los errores de lectura', () => {
@@ -114,7 +117,7 @@ test('Spotify enlaza a Conexiones y muestra el estado de la cuenta y los errores
   has(unlinked, 'href="#/conexiones/spotify"');
   has(unlinked, '>No conectada</span>');
   has(unlinked, '>Conectar Spotify</a>');
-  lacks(unlinked, 'URL de MBXHub');
+  lacks(unlinked, 'URL del complemento de MusicBee');
 
   const account = 'Cuenta <local>';
   const linked = render({ source: 'spotify', playback: status('spotify', 'idle', null, account) });

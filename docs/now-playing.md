@@ -2,14 +2,16 @@
 
 **Widgets › Ahora suena** muestra portada, título y artista de MusicBee o Spotify en una capa transparente. Elige una fuente y pulsa **Guardar**. **Desactivado** es el valor inicial: no consulta ningún reproductor. El widget no reproduce audio ni controla la reproducción.
 
-## MusicBee (MBXHub)
+## MusicBee
 
-1. Descarga el complemento MBXHub para MusicBee. Cierra MusicBee, descomprime el paquete si hace falta y coloca la DLL del complemento y los archivos que indique su distribución en la carpeta `Plugins` de MusicBee.
-2. Vuelve a abrir MusicBee. En **Editar › Preferencias › Complementos**, habilita MBXHub y comprueba que esté sirviendo HTTP. La dirección predeterminada en Antena es `http://127.0.0.1:8080`.
-3. En **Widgets › Ahora suena**, escoge **MusicBee**, indica la URL base de MBXHub (sin añadir `/nowplaying`) y guarda. La dirección se interpreta desde el equipo donde corre Antena, no desde Meld. Usa HTTP(S) de loopback o una IP privada de tu LAN, sin credenciales, consulta ni fragmento. No expongas MBXHub a Internet.
-4. Si el panel indica **Sin conexión**, revisa que MusicBee esté abierto, que MBXHub esté activo y que el equipo de Antena pueda acceder a la URL. Una pausa no equivale a una desconexión.
+1. [Compila e instala el complemento de Antena](../integrations/musicbee/README.md). Todavía no se distribuye una DLL para descargar.
+2. En **Editar › Preferencias › Complementos**, habilita **Antena Ahora suena**. El complemento solo escucha en `127.0.0.1` en el mismo Windows que MusicBee.
+3. En Antena, ve a **Widgets › Ahora suena**, escoge **MusicBee**, indica `http://127.0.0.1:8080` (o el puerto que hayas configurado) y guarda. No añadas `/nowplaying`. La conexión la abre Antena, no Meld.
+4. Si el panel indica **Sin conexión**, comprueba que MusicBee esté abierto, que el complemento esté activo y que la URL tenga el puerto correcto. Una pausa no equivale a una desconexión.
 
-Antena consulta `/nowplaying` y `/nowplaying/artwork`. Sirve la portada de la pista actual desde su propia ruta `/api/nowplaying/artwork`; Meld no consulta MBXHub.
+Antena consulta `/nowplaying` y `/nowplaying/artwork`. Meld recibe la portada desde Antena, en `/api/nowplaying/artwork`.
+
+Si ya usabas MBXHub, puedes conservar la URL y el complemento. Antena sigue aceptando las direcciones HTTP(S) de loopback o de IP privada de la LAN, sin credenciales, consulta ni fragmento.
 
 ## Spotify
 
@@ -39,5 +41,5 @@ Por MCP, `ver_widgets` devuelve `urls.ahoraSuena`. `editar_widget` con `widget: 
 
 ## Comprobaciones pendientes
 
-- **MBXHub real:** la forma exacta del JSON de `/nowplaying` no se ha verificado con MusicBee. El adaptador se probó con datos simulados (etiquetas planas o dentro de `track`/`currentTrack` y estados de reproducción explícitos o booleanos). Falta confirmar los campos, los estados y el tipo de la respuesta de `/nowplaying/artwork` con el complemento real.
+- **MusicBee real:** el complemento de Antena se ha probado compilado con un anfitrión de prueba de 32 bits, no con MusicBee real. Queda pendiente comprobar la carga, los cambios de pista, la pausa y las portadas en MusicBee. La compatibilidad con MBXHub se comprueba con respuestas simuladas.
 - **Spotify real:** no se han verificado el consentimiento y la reproducción con una cuenta real ni que el alcance baste para una app nueva bajo las restricciones actuales del modo de desarrollo, tipo de cuenta y cuota. Las respuestas HTTP se prueban con simulaciones; los límites concretos de Spotify dependen del modo de la app y no se garantizan.

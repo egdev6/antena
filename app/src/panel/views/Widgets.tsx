@@ -130,11 +130,11 @@ function NowPlayingSettings() {
     {source === 'musicbee' && <Box title="MusicBee" aside={<span role="status">
       <Dot tone={!active ? 'off' : active.error ? 'warn' : 'ok'}>{!active ? waiting : active.error ? 'Sin conexión' : 'Conectado'}</Dot>
     </span>}>
-      <label>URL de MBXHub <input type="url" spellCheck={false} aria-describedby="nowplaying-mbxhub-help"
+      <label>URL del complemento de MusicBee <input type="url" spellCheck={false} aria-describedby="nowplaying-mbxhub-help"
         value={config?.mbxhubUrl ?? 'http://127.0.0.1:8080'}
         onChange={e => live.patchConfig({ nowPlaying: { mbxhubUrl: e.currentTarget.value } })} /></label>
-      <p className="hint" id="nowplaying-mbxhub-help">Dirección local de MBXHub tal como la ve Antena. Meld no se conecta a esta URL.</p>
-      {active?.error && <p className="lv-cnote is-warn">{active.error} Abre MusicBee, activa MBXHub y revisa la URL.</p>}
+      <p className="hint" id="nowplaying-mbxhub-help">Dirección local del complemento de Antena para MusicBee. Meld no se conecta a esta URL.</p>
+      {active?.error && <p className="lv-cnote is-warn">{active.error} Abre MusicBee, activa el complemento de Antena y revisa la URL.</p>}
     </Box>}
     {source === 'spotify' && <Box title="Spotify" aside={<span role="status">
       <Dot tone={active?.error || (active && !account) ? 'warn' : account ? 'ok' : 'off'}>{spotifyLabel}</Dot>
