@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
-test('activating a legacy look fills missing widget blocks with defaults in widgets and state', async t => {
+test('activating a look saved before «Ahora suena» fills only its block; other missing blocks stay as before', async t => {
   const dataDir = await tempDir('antena-themes-legacy-');
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   t.after(async () => { await app.closeHttp(); await settleApp(app); });
@@ -44,8 +44,11 @@ test('activating a legacy look fills missing widget blocks with defaults in widg
   assert.deepEqual(await call('POST', `/api/themes/${theme.id}/activate`), { theme: { ...theme, active: true } });
   const { widgets } = await call('GET', '/api/widgets');
   const state = await call('GET', '/api/state');
+  // nowPlaying gets its defaults (#465); an older missing block (interview) stays absent, exactly as on main.
+  const expected = { nowPlaying: defaults.nowPlaying, interview: undefined, viewers: defaults.viewers };
   assert.deepEqual({ widgets: relevant(widgets), state: relevant(state.widgets.widgets), config: relevant(state.config.widgets) },
-    { widgets: relevant(defaults), state: relevant(defaults), config: relevant(defaults) });
+    { widgets: expected, state: expected, config: expected });
+  assert.equal(Object.hasOwn(widgets, 'interview'), false);
 
   await call('POST', '/api/themes/normal/activate');
   assert.deepEqual((await call('GET', '/api/widgets')).widgets, customized, 'switching back restores present blocks unchanged');
