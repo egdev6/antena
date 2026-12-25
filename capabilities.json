@@ -1,8 +1,8 @@
 {
   "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
-  "version": "0.28.0",
-  "commit": "1d8090bb4c5a41ba1cce5b387f49867420c7ed2b",
+  "version": "0.29.0",
+  "commit": "078eabec696aad568c3ca291eb5bdc5da5e2dab0",
   "capabilities": [
     {
       "id": "api.actions",
@@ -2318,7 +2318,7 @@
           ]
         }
       },
-      "since": "0.24.0"
+      "since": "0.29.0"
     },
     {
       "id": "mcp_tool.ejecutar_acciones",
@@ -4216,7 +4216,7 @@
       "limits": {
         "readOnly": true
       },
-      "since": "0.24.0"
+      "since": "0.29.0"
     },
     {
       "id": "mcp_tool.vista_previa_chat",
@@ -4924,7 +4924,7 @@
           "strip"
         ]
       },
-      "since": "0.28.0"
+      "since": "0.29.0"
     },
     {
       "id": "widget.question",

@@ -2,7 +2,7 @@
   "$schema": "../vendor/kede/schema/scenarios.v1.schema.json",
   "app": "antena",
   "nombre": "Antena",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "instalar": [
     "pnpm",
     "install",
