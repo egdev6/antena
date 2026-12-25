@@ -136,14 +136,14 @@ class MbxhubError extends Error {}
 
 function createMbxhub({ config, fetch }) {
   const base = mbxhubBase(config.nowPlaying.mbxhubUrl);
-  if (!base) throw new MbxhubError('La URL de MBXHub no es local ni de la LAN privada.');
+  if (!base) throw new MbxhubError('La URL del complemento de MusicBee no es local ni de la LAN privada.');
   async function get(suffix, signal) {
     let response;
     try { response = await fetch(`${base}/nowplaying${suffix}`, { method: 'GET', redirect: 'error', signal }); }
-    catch { throw new MbxhubError('No se pudo conectar con MBXHub.'); }
+    catch { throw new MbxhubError('No se pudo conectar con el complemento de MusicBee.'); }
     if (!response.ok && !(suffix && response.status === 404)) {
       discard(response);
-      throw new MbxhubError(`MBXHub devolvió HTTP ${response.status}.`);
+      throw new MbxhubError(`El complemento de MusicBee devolvió HTTP ${response.status}.`);
     }
     return response;
   }
@@ -156,7 +156,7 @@ function createMbxhub({ config, fetch }) {
         if (body === null) return { state: 'idle' };
         if (record(body)) return parseMbxhub(body);
       } catch { /* Invalid response or interrupted body. */ }
-      throw new MbxhubError('MBXHub devolvió datos de reproducción no válidos.');
+      throw new MbxhubError('El complemento de MusicBee devolvió datos de reproducción no válidos.');
     },
     async readArtwork(_reading, { signal }) {
       return readArtworkResponse(await get('/artwork', signal));
