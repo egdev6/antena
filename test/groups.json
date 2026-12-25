@@ -296,6 +296,7 @@
   "platform": [
     "test/acerca-updater-config.test.mjs",
     "test/baseline-coverage.test.mjs",
+    "test/baseline-watchdog.test.mjs",
     "test/baseline-workflow.test.mjs",
     "test/baseline.test.mjs",
     "test/channel-totals-hardening.test.mjs",
