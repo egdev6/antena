@@ -26,6 +26,7 @@ import { THEME_RULES, THEME_RANGES, themeFieldError, themeIconError, keepValidIc
 import { DOCK_LAYOUTS } from './dock-layout.mjs';
 import { validScheduleCalendarUrl, SCHEDULE_CALENDAR_URL_ERROR } from './schedule-calendar.mjs';
 import { validCursorLoggerFolder } from './cursor-logger.mjs';
+import { NOW_PLAYING_SOURCES, validMbxhubUrl } from './now-playing.mjs';
 // #130: animaciones de los mensajes del chat en pantalla, las mismas para entrar y para salir;
 // fuente única compartida con el widget y el panel.
 import { CHAT_ANIMS } from '../public/widgets/chat-anims.js';
@@ -206,6 +207,13 @@ const PROGRAM_SCHEMA = {
   cursorLogger: CURSOR_LOGGER_SCHEMA,
 };
 const OBS_SCHEMA = { url: { kind: 'wsurl' }, password: str, passwordSet: bool };
+const NOW_PLAYING_SCHEMA = { source: { ...en(NOW_PLAYING_SOURCES), rejectNull: true }, mbxhubUrl: { kind: 'mbxhuburl' } };
+const SPOTIFY_SCHEMA = { clientId: { ...str, rejectNull: true } };
+const NOW_PLAYING_WIDGET_FIELDS = {
+  design: { ...en(['card', 'vinyl', 'strip']), rejectNull: true },
+  showAlbum: { ...bool, rejectNull: true }, hidePaused: { ...bool, rejectNull: true }, css: { ...str, rejectNull: true },
+};
+const NOW_PLAYING_SECTIONS = new Set([NOW_PLAYING_SCHEMA, SPOTIFY_SCHEMA, NOW_PLAYING_WIDGET_FIELDS]);
 
 export const CONFIG_SCHEMA = {
   configVersion: num({ int: true, min: 0, rejectNull: true }),
@@ -216,6 +224,8 @@ export const CONFIG_SCHEMA = {
   twitch: { clientId: str },
   discord: { enabled: { ...bool, rejectNull: true }, webhookUrl: str, webhookUrlSet: bool, emojiTwitch: str, emojiYoutube: str },
   scheduleCalendar: { enabled: { ...bool, rejectNull: true }, url: { kind: 'scheduleurl' }, token: str, tokenSet: bool },
+  nowPlaying: NOW_PLAYING_SCHEMA,
+  spotify: SPOTIFY_SCHEMA,
   youtube: {
     apiKey: str, channelId: str, video: str,
     pollSeconds: num({ int: true, min: 5, max: 60 }),   // la UI ya acota 5–60
@@ -334,6 +344,7 @@ export const CONFIG_SCHEMA = {
     thanks: THANKS_FIELDS,
     rotator: ROTATOR_FIELDS,
     socials: SOCIALS_FIELDS,
+    nowPlaying: NOW_PLAYING_WIDGET_FIELDS,
     interview: { css: str },
   },
 };
@@ -432,7 +443,11 @@ function checkNode(node, value, path, errors) {
       errors.push({ path, message: `${path}: se esperaba una ruta absoluta local de Windows o un valor vacío` });
     return;
   }
-  if (node === PROGRAM_SCHEMA || node === CURSOR_LOGGER_SCHEMA) {
+  if (node?.kind === 'mbxhuburl' && value !== undefined) {
+    if (!validMbxhubUrl(value)) errors.push({ path, message: `${path}: se esperaba una URL http:// o https:// de loopback o de una dirección IP privada de la LAN, sin credenciales, consulta ni fragmento` });
+    return;
+  }
+  if (node === PROGRAM_SCHEMA || node === CURSOR_LOGGER_SCHEMA || NOW_PLAYING_SECTIONS.has(node)) {
     if (value !== undefined) checkObject(node, value, path, errors);
     return;
   }
@@ -643,7 +658,7 @@ export function validateImportedChatVariants(previous, next, defaultChat) {
 /** Tramos de ruta que llegarían al prototipo de los objetos: nunca se leen ni se escriben. */
 export const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 /** Hojas con un valor simple: por debajo no hay nada que guardar (lo convertiría en objeto). */
-const HOJAS = new Set(['num', 'str', 'bool', 'enum', 'arrStr', 'theme', 'wsurl', 'scheduleurl', 'cursorfolder']);
+const HOJAS = new Set(['num', 'str', 'bool', 'enum', 'arrStr', 'theme', 'wsurl', 'scheduleurl', 'cursorfolder', 'mbxhuburl']);
 
 /** Valida el valor de una ruta con puntos («overlay.queueMax», «widgets.goals.0.target»).
  *  Las rutas sin esquema (claves nuevas) se aceptan, pero nunca las que tocan el prototipo,
@@ -704,7 +719,7 @@ export function sanitizeConfig(config, defaults) {
     for (const [k, node] of Object.entries(schema)) {
       const path = `${prefix}.${k}`;
       const v = value?.[k], d = def?.[k];
-      if (node === PROGRAM_SCHEMA || node === OBS_SCHEMA || node === CURSOR_LOGGER_SCHEMA) {
+      if (node === PROGRAM_SCHEMA || node === OBS_SCHEMA || node === CURSOR_LOGGER_SCHEMA || NOW_PLAYING_SECTIONS.has(node)) {
         if (!v || typeof v !== 'object' || Array.isArray(v)) {
           value[k] = structuredClone(d);
           warnings.push({ path, message: `${path}: valor inválido; uso el valor por defecto` });

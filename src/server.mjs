@@ -41,6 +41,8 @@ import { registerFollowersRoutes } from './routes/followers.mjs';
 import { registerChatVariantsRoutes } from './routes/chat-variants.mjs';
 import { registerMeldRoutes } from './routes/meld.mjs';
 import { registerViewersRoutes } from './routes/viewers.mjs';
+import { NowPlaying, NOW_PLAYING_ARTWORK_PATH } from './now-playing.mjs';
+import { serveNowPlayingArtwork } from './routes/now-playing.mjs';
 import { registerThemeRoutes } from './routes/theme.mjs';
 import { registerThemesRoutes } from './routes/themes.mjs';
 import { registerConfigTransferRoutes } from './routes/config-transfer.mjs';
@@ -100,7 +102,7 @@ const MIME = {
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
   '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
 };
-export const WIDGETS = ['chat', 'goal', 'latest', 'ticker', 'credits', 'question', 'tierlist', 'giveaway', 'teleprompter', 'viewers', 'thanks', 'interview', 'rotator', 'socials'];
+export const WIDGETS = ['chat', 'goal', 'latest', 'ticker', 'credits', 'question', 'tierlist', 'giveaway', 'teleprompter', 'viewers', 'thanks', 'interview', 'rotator', 'socials', 'nowplaying'];
 
 /** Viewer counts for on-screen widgets: only what the widget shows, never settings or errors. */
 export function publicViewers(snap) {
@@ -161,7 +163,8 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   meterTimers = { setTimeout, clearTimeout },
   push = { url: process.env.ANTENA_PUSH_URL, token: process.env.ANTENA_PUSH_TOKEN, mode: process.env.ANTENA_PUSH_MODE },
   pushTimers, pushNow, pushTimeoutMs, configTransferIO, zipUploadLimit, zipExportLimit,
-  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion, teleprompterClock } = {}) {
+  discordFetch, discordRetryDelayMs, discordTimeoutMs, scheduleCalendarTimeoutMs, cursorLoggerOptions, cursorLogDirectory, appVersion, teleprompterClock,
+  nowPlayingFetch, nowPlayingTimers } = {}) {
   // Version announced to overlay pages (#355): a page that reconnects to another version reloads once.
   const buildVersion = appVersion ?? JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
   let notifyPushStatus = () => {}, requestPushReconciliation = () => {}, notifyPushCheckpoint = () => {}, notifyDiscordStatus = () => {}, notifyScheduleStatus = () => {};
@@ -216,6 +219,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     } catch { /* Un diagnóstico nunca debe impedir el arranque. */ }
   }
   const bus = new Bus();
+  const nowPlaying = new NowPlaying({ fetch: nowPlayingFetch, timers: nowPlayingTimers });
   const twitch = new Twitch(store, log);
   const youtube = new YouTube(store, log);
   // Registro en bruto de todo lo que envían las plataformas (data/raw-events.jsonl).
@@ -371,8 +375,11 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     discord: discord.status(session.data.id),
     scheduleCalendar: scheduleCalendar.status(),
     cursorLogger: cursorLogger.status(),
+    nowPlaying: nowPlaying.status(),
   });
   const pushStatus = () => bus.send('status', status(), ['panel']);
+  nowPlaying.on('status', pushStatus);
+  nowPlaying.on('change', snapshot => bus.send('nowPlaying', snapshot, ['widget']));
   notifyPushStatus = pushStatus;
   notifyDiscordStatus = pushStatus;
   notifyScheduleStatus = pushStatus;
@@ -555,7 +562,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   // #351: sections the panel edits that only reach it through this event. Once one changes
   // outside the panel (MCP, another window, generic config API, import), it travels in every
   // later config event too, so an open form never keeps a stale value to save back.
-  const PANEL_CONFIG_SECTIONS = ['overlay', 'commands', 'timers', 'filters', 'tts', 'meld', 'youtube', 'twitch', 'panel', 'sessions'];
+  const PANEL_CONFIG_SECTIONS = ['overlay', 'commands', 'timers', 'filters', 'tts', 'meld', 'youtube', 'twitch', 'panel', 'sessions', 'nowPlaying', 'spotify'];
   const includedSections = new Set();
   const pushPanelConfig = () => {
     const config = store.publicConfig();
@@ -606,7 +613,9 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     const programChanged = !!(patch.meld || patch.program || patch.obs);
     if (programChanged) includeProgramConfig = true;
     if (patch.program || patch.all) observeCursorLogger(program.status);
-    const panelSections = PANEL_CONFIG_SECTIONS.filter(key => patch[key] || patch.all);
+    // Imports already identify changed connection sections. Keep the legacy patch.all
+    // snapshot for unchanged connections until they are explicitly included once.
+    const panelSections = PANEL_CONFIG_SECTIONS.filter(key => patch[key] || (patch.all && key !== 'nowPlaying' && key !== 'spotify'));
     for (const key of panelSections) includedSections.add(key);
     if (patch.prompter || patch.chat || patch.alerts || patch.dock || patch.shortcuts || patch.themes || programChanged || panelSections.length || patch.all) pushPanelConfig();
   });
@@ -1355,6 +1364,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   const ssePings = new Set();
   const stopAdmission = () => {
     closing = true;
+    nowPlaying.stop();
     if (!idlePromise) idlePromise = whenIdle();
     return idlePromise;
   };
@@ -1406,6 +1416,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     if (kind === 'widget') res.write(`event: interview\ndata: ${JSON.stringify({ item: interviews.activeItem() })}\n\n`);
     // Espectadores: solo las cifras públicas, para los widgets y los overlays propios que cargan tarde (S6).
     if (kind === 'widget') res.write(`event: viewers\ndata: ${JSON.stringify(publicViewers(viewers.snapshot()))}\n\n`);
+    if (kind === 'widget') res.write(`event: nowPlaying\ndata: ${JSON.stringify(nowPlaying.snapshot())}\n\n`);
     // Versiones de los overlays propios: la shell recarga su iframe al cambiar la suya.
     if (kind === 'widget') res.write(`event: customOverlayVersions\ndata: ${JSON.stringify(customOverlays.versions())}\n\n`);
     // Valores de los campos de cada overlay propio (#344): la shell entrega los suyos al marco.
@@ -1448,9 +1459,15 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
       const isSd = url.pathname.startsWith('/sd/');
       const mutating = (req.method !== 'GET' && req.method !== 'HEAD') || isSd;
       if (mutating && !(isSd ? sdRequestAllowed(req) : originAllowed(req))) return json(res, 403, { error: 'Origen no permitido para acciones que cambian el directo.' });
+      const artwork = req.method === 'GET' && url.pathname === NOW_PLAYING_ARTWORK_PATH;
+      if (artwork && !originAllowed(req)) return json(res, 403, { error: 'Origen no permitido' });
       const auth = authorized(req, url, res);
       if (auth === 'redirect') return; // canje de clave: ya respondimos con la redirección
       if (!auth) return json(res, 401, { error: 'Acceso desde la red: abre el enlace con la clave que aparece en el panel (General › Acceso desde el móvil).' });
+      if (artwork) {
+        res.setHeader('Content-Security-Policy', MEDIA_CSP);
+        return serveNowPlayingArtwork(res, nowPlaying);
+      }
       if (req.method === 'POST' && url.pathname === '/api/media/import' && !isLoopback(req.socket.remoteAddress || '')) {
         throw httpError(403, 'Solo desde este PC');
       }
@@ -1599,6 +1616,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   // as the listener stops, rather than waiting for its 'close' event (which needs them gone).
   const closeServer = server.close;
   server.close = function (...args) {
+    nowPlaying.stop();
     const result = closeServer.apply(this, args);
     closeUpgradedConnections();
     return result;
@@ -1679,7 +1697,12 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     return httpClosePromise;
   };
 
-  const app = { latestHistory, server, store, bus, twitch, youtube, chat, meld, program, session, engine, timers, interactive, viewers, channelTotals, followers, refreshFollowers, teleprompter, interviews, customOverlays, mediaDir, port: null, stopAdmission, closeHttp, isHttpClosing, closeUpgradedConnections, beginAckWindow, captureAckWindow, closeAckWindow, ackWindowPhase, waitIdle: whenIdle, beginLayerHideDrain, drainLayerHides, beginAutoSessionDrain, drainAutoSession, drainChatMetrics, settleChatMetrics, closeCursorLogger: cursorLogger.close };
+  const app = { latestHistory, server, store, bus, twitch, youtube, chat, meld, program, session, engine, timers, interactive, viewers, nowPlaying, channelTotals, followers, refreshFollowers, teleprompter, interviews, customOverlays, mediaDir, port: null, stopAdmission, closeHttp, isHttpClosing, closeUpgradedConnections, beginAckWindow, captureAckWindow, closeAckWindow, ackWindowPhase, waitIdle: whenIdle, beginLayerHideDrain, drainLayerHides, beginAutoSessionDrain, drainAutoSession, drainChatMetrics, settleChatMetrics, closeCursorLogger: cursorLogger.close };
+  const syncNowPlaying = () => nowPlaying.start(liveStore.config);
+  server.on('listening', () => { if (!closing) syncNowPlaying(); });
+  liveStore.on('change', patch => {
+    if ((patch.nowPlaying || patch.spotify || patch.all) && server.listening && !closing) syncNowPlaying();
+  });
   // Warm from saved config on the first successful bind, not on relistens.
   server.once('listening', () => observeCursorLogger(program.status));
   return app;

@@ -15,6 +15,7 @@ import { validScheduleCalendarToken } from './schedule-calendar.mjs';
 import { DEFAULT_ALERTS } from './alerts.mjs';
 import { DEFAULT_FILTERS } from './filters.mjs';
 import { DEFAULT_VIEWERS } from './viewers.mjs';
+import { DEFAULT_NOW_PLAYING } from './now-playing.mjs';
 import { DEFAULT_INTERACTIVE_CONFIG } from './interactive.mjs';
 import { DEFAULT_TELEPROMPTER } from './teleprompter.mjs';
 import { DEFAULT_THEME } from './theme.mjs';
@@ -33,6 +34,8 @@ export const DEFAULT_CONFIG = {
   twitch: { clientId: '' },
   discord: { enabled: false },
   scheduleCalendar: { enabled: false, url: '' },
+  nowPlaying: DEFAULT_NOW_PLAYING,
+  spotify: { clientId: '' },
   youtube: { apiKey: '', channelId: '', video: '', pollSeconds: 8, subscriberPollSeconds: 120, subscriberCountAlert: true, streakAlert: true, streakMinSessions: 3, clientId: '', clientSecret: '' },  // clientId/Secret: app OAuth «de escritorio» para escribir en el chat
   chat: { twitchChannel: '', sendTo: 'twitch' },   // sendTo: twitch | youtube | both (desde dónde escribes por defecto)        // vacío = tu propio canal al conectar Twitch
   overlay: { volume: 0.6, gapMs: 700, css: '', queueMax: 20 },   // css: común a todas las alertas; queueMax (#66): tope de la cola del overlay, 0 = sin tope
@@ -68,6 +71,7 @@ export const DEFAULT_CONFIG = {
     rotator: { label: 'Mensaje', messages: [], intervalSec: 240, durationSec: 12, order: 'sequential', css: '' },  // mensajes en pantalla que rotan (independientes de los mensajes programados del chat)
     socials: { label: '', items: [], css: '' },   // barra de redes sociales: icono de plataforma + nick
     interview: { css: '' },
+    nowPlaying: { design: 'card', showAlbum: true, hidePaused: true, css: '' },
     credits: { title: 'Gracias por estar', subtitle: 'egdev.es · directos los miércoles a las 19:00', speed: 60, css: '' },
   },
 };
@@ -312,6 +316,10 @@ export class Store extends EventEmitter {
         const url = this.#retainProgramUrl(keys[0], value.url);
         if (url !== value.url) value = { ...value, url };
       }
+    }
+    const section = keys.join('.');
+    if (['nowPlaying', 'spotify', 'widgets.nowPlaying'].includes(section) && value && typeof value === 'object' && !Array.isArray(value)) {
+      value = deepMerge(this.getPath(section, DEFAULT_CONFIG), value);
     }
     // Simular solo las rutas que tocan variantes sobre una copia, usando exactamente la
     // misma lógica de setPath; así se valida el resultado antes de mutar o emitir nada.

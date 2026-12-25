@@ -32,6 +32,10 @@ export function registerWidgetRoutes({ route, store, engine }) {
       const [error] = validatePath('widgets.rotator', patch.rotator);
       if (error) throw httpError(400, error.message);
     }
+    if (Object.hasOwn(patch, 'nowPlaying')) {
+      const [error] = validatePath('widgets.nowPlaying', patch.nowPlaying);
+      if (error) throw httpError(400, error.message);
+    }
     if (Object.hasOwn(patch, 'interview')) {
       const [error] = validatePath('widgets.interview', patch.interview);
       if (error) throw httpError(400, error.message);
