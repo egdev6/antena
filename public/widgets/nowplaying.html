@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>antena · ahora suena</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@500;600&display=swap" rel="stylesheet">
+<link href="/fonts.css" rel="stylesheet"><link href="/widgets/widget.css" rel="stylesheet"><link href="/theme.css" rel="stylesheet" id="eg-theme">
+<style>
+@layer egdev {
+/* Los tres tamaños de la maqueta; el marco del slot puede imponer otro rectángulo. */
+.root{
+  --w:448;--h:112;--linea:var(--red);
+  --edge-x:clamp(0px,(100vw - var(--w) * 1px) / 2,3.333vw);
+  --edge-y:clamp(0px,(100vh - var(--h) * 1px) / 2,5.926vh);
+  inset:auto auto var(--edge-y) var(--edge-x);width:min(100%,var(--w) * 1px);height:min(100%,var(--h) * 1px);
+  display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);container-type:size;transform-origin:0 100%;
+}
+.root[data-design="vinyl"]{--w:336;--h:364;inset:auto var(--edge-x) var(--edge-y) auto;transform-origin:100% 100%}
+.root[data-design="strip"]{--w:848;--h:64}
+body.slot .root{transform-origin:0 0}
+
+.track{
+  --u:min(1px,100cqw / var(--w),100cqh / var(--h));
+  --fade:200ms;--motion:300ms;--ease:cubic-bezier(.2,.8,.2,1);--entry:translateY(calc(9.6 * var(--u)));--move:track-move;
+  display:grid;grid-area:1 / 1;min-width:0;min-height:0;
+  animation:track-in var(--fade) var(--ease) both,var(--move) var(--motion) var(--ease) both;
+}
+.track.leaving{animation:track-out var(--fade) var(--ease) both;transform:var(--exit-transform,none);pointer-events:none}
+@keyframes track-in{from{opacity:0}to{opacity:1}}
+@keyframes track-out{from{opacity:var(--exit-opacity,1)}to{opacity:0}}
+@keyframes track-move{from{transform:var(--entry)}to{transform:none}}
+@keyframes record-reveal{from{transform:translateX(calc(-22.4 * var(--u)))}to{transform:none}}
+
+.art{
+  position:relative;aspect-ratio:1;overflow:hidden;border-radius:calc(9.6 * var(--u));
+  background:linear-gradient(155deg,transparent 65%,#1b1c20 65.5% 68%,transparent 68.5%),
+    radial-gradient(circle at 54% 37%,var(--white) 0 4%,var(--pink) 4.5% 20%,var(--red) 20.5% 23%,transparent 23.5%),
+    repeating-linear-gradient(0deg,transparent 0 8%,color-mix(in srgb,var(--red) 45%,transparent) 8.5% 9.5%,transparent 10% 12%),
+    linear-gradient(145deg,#141518,var(--red-dark));
+  box-shadow:inset 0 0 0 1px #ffffff14;
+}
+.artwork{display:block;width:100%;height:100%;object-fit:cover}
+.record{display:none;animation:record-reveal 560ms var(--ease) both}
+.track-copy{min-width:0;display:grid;align-content:center;gap:calc(3.2 * var(--u))}
+.track .kick{gap:calc(6.4 * var(--u));font:700 calc(12.8 * var(--u))/1.2 var(--f-mono);letter-spacing:.12em}
+.track .kick::before{width:calc(6.4 * var(--u));height:calc(6.4 * var(--u));background:var(--red-2)}
+.track:not(.eg-card) .kick::before{content:none}
+.track-title,.track-meta,.art .track-album{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track-title{color:var(--white);font:800 calc(28.8 * var(--u))/1.16 var(--f-cond)}
+.track-meta{color:var(--grey);font:600 calc(16 * var(--u))/1.3 var(--f-body)}
+.track-meta .track-album{color:var(--muted);font-weight:500}
+.track-artist:not(:empty) + .track-album::before{content:' · '}
+
+/* A: tarjeta con halo, con la portada y los datos uno al lado del otro. */
+.track.eg-card{
+  grid-template-columns:calc(80 * var(--u)) minmax(0,1fr);align-items:center;gap:calc(16 * var(--u));padding:calc(12.8 * var(--u));
+  border-width:min(var(--line-w,2px),2 * var(--u));border-radius:calc(22 * var(--u) * var(--round,1));
+}
+
+/* B: el disco asoma una sola vez; la ficha del álbum está sobre la funda. */
+.root[data-design="vinyl"] .track{
+  --fade:300ms;--move:none;
+  place-content:center;grid-template:calc(264 * var(--u)) calc(100 * var(--u)) / calc(336 * var(--u));
+}
+.root[data-design="vinyl"] .disc-set{position:relative}
+.root[data-design="vinyl"] .record{
+  display:block;position:absolute;inset:calc(12.8 * var(--u)) 0 auto auto;width:calc(230.4 * var(--u));aspect-ratio:1;
+  border:1px solid var(--muted);border-radius:50%;box-shadow:0 8px 24px #0008;
+  background:radial-gradient(circle,#0a0a0a 0 3%,var(--pink) 3.5% 13%,var(--red-dark) 13.5% 32%,transparent 32.5%),
+    conic-gradient(from 25deg,transparent 6%,#ffffff18 15%,transparent 24% 54%,#ffffff18 64%,transparent 76%),
+    repeating-radial-gradient(circle,#0a0a0a 0 3%,#232428 3.2% 4.2%,#0a0a0a 4.4% 5.6%);
+}
+.root[data-design="vinyl"] .art{
+  width:calc(256 * var(--u));border:1px solid #ffffff14;
+  box-shadow:0 8px 24px #0008,0 8px 30px color-mix(in srgb,var(--red) calc(30% * var(--glow)),transparent);
+}
+.art .track-album{
+  position:absolute;inset:auto auto calc(16 * var(--u)) calc(16 * var(--u));max-width:calc(100% - 32 * var(--u));
+  padding:calc(6.4 * var(--u));background:#0a0a0a;color:var(--white);
+  font:800 calc(15 * var(--u))/1.2 var(--f-cond);letter-spacing:.12em;text-transform:uppercase;
+}
+.root[data-design="vinyl"] .track-copy{gap:calc(6.4 * var(--u));padding-inline:calc(12.8 * var(--u)) calc(32 * var(--u));background:linear-gradient(90deg,#0a0a0a 93%,transparent)}
+.root[data-design="vinyl"] .kick::after{content:'';width:calc(51.2 * var(--u));height:calc(2 * var(--u));background:linear-gradient(90deg,var(--red-2),transparent)}
+
+/* C: cinta, con espacio reservado para el artista aunque el título sea largo. */
+.root[data-design="strip"] .track{
+  --motion:200ms;--entry:translateX(calc(-12.8 * var(--u)));
+  position:relative;grid-template-columns:calc(44.8 * var(--u)) calc(108.8 * var(--u)) minmax(0,1.22fr) minmax(0,1fr);
+  align-items:center;gap:calc(12.8 * var(--u));padding-inline:calc(12.8 * var(--u)) calc(64 * var(--u));
+  background:linear-gradient(90deg,#0a0a0a 93%,transparent);border-inline-start:calc(3.2 * var(--u)) solid var(--linea);
+}
+.root[data-design="strip"] .track::after{content:'';position:absolute;inset:auto 0 0;height:calc(2 * var(--u));background:linear-gradient(90deg,var(--linea),transparent)}
+.root[data-design="strip"] .art{border-radius:calc(3.2 * var(--u))}
+.root[data-design="strip"] .track-copy{display:contents}
+.root[data-design="strip"] .track-title{font-size:calc(22.4 * var(--u))}
+.root[data-design="strip"] .track-meta{padding-inline-start:calc(12.8 * var(--u));border-inline-start:1px solid color-mix(in srgb,var(--linea) 50%,transparent)}
+@media (prefers-reduced-motion:reduce){.track,.track.leaving,.record{animation:none}}
+}
+</style></head>
+<body><div class="root" id="root" data-design="card" role="status" aria-atomic="true"></div>
+<template id="track">
+  <div class="track">
+    <div class="disc-set"><div class="record" aria-hidden="true"></div><div class="art"><img class="artwork" alt="" hidden></div></div>
+    <div class="track-copy">
+      <p class="kick"></p>
+      <p class="track-title"></p>
+      <p class="track-meta"><span class="track-artist"></span><span class="track-album" hidden></span></p>
+    </div>
+  </div>
+</template>
+<script type="module">
+// ?design=card|vinyl|strip · ?demo · ?debug · ?slot=1 · ?scale=<number>
+import { connect, DEMO, qs, setCss } from '/widgets/widget.js';
+const root = document.getElementById('root');
+const template = document.getElementById('track');
+const designs = ['card', 'vinyl', 'strip'];
+const queryDesign = qs.get('design');
+const demo = { source: 'musicbee', state: 'playing', title: 'Señal de madrugada', artist: 'Isla Magnética', album: 'Horas de neón', artwork: null, trackKey: 'demo' };
+let track = DEMO ? demo : null, settings = {}, css, shown, outgoing;
+if (DEMO && !qs.has('debug')) document.body.classList.remove('debug');
+
+function createView({ source, trackKey }) {
+  const node = template.content.firstElementChild.cloneNode(true);
+  const find = name => node.querySelector('.' + name);
+  const picture = find('artwork');
+  picture.addEventListener('load', () => { picture.hidden = !picture.naturalWidth; });
+  picture.addEventListener('error', () => { picture.hidden = true; });
+  return { node, source, trackKey, picture, art: find('art'), label: find('kick'), title: find('track-title'), artist: find('track-artist'), album: find('track-album'), meta: find('track-meta') };
+}
+const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+function paint(view, design) {
+  view.node.classList.toggle('eg-card', design === 'card');
+  const albumParent = design === 'vinyl' ? view.art : view.meta;
+  if (view.album.parentNode !== albumParent) albumParent.append(view.album);
+  text(view.label, track.state === 'paused' ? 'En pausa' : 'Ahora suena');
+  text(view.title, track.title || '');
+  text(view.artist, track.artist || '');
+  text(view.album, track.album || '');
+  view.album.hidden = settings.showAlbum === false || !track.album;
+  const artwork = track.artwork || null;
+  if (view.picture.getAttribute('src') !== artwork) {
+    view.picture.hidden = true;
+    if (artwork) view.picture.src = artwork;
+    else view.picture.removeAttribute('src');
+  }
+}
+
+// El elemento anterior sigue debajo del nuevo durante el fundido. Nunca se acumulan más de dos pistas.
+function retire() {
+  if (!shown) return;
+  outgoing?.remove();
+  const old = outgoing = shown.node;
+  shown = null;
+  const style = getComputedStyle(old);
+  old.style.setProperty('--exit-opacity', style.opacity);
+  old.style.setProperty('--exit-transform', style.transform);
+  old.setAttribute('aria-hidden', 'true');
+  old.classList.add('leaving');
+  // También termina si el CSS cancela la animación o el usuario reduce el movimiento.
+  Promise.allSettled(old.getAnimations().map(animation => animation.finished)).then(() => {
+    old.remove();
+    if (outgoing === old) outgoing = null;
+  });
+}
+function render() {
+  if ((settings.css || '') !== css) setCss(css = settings.css || '');
+  const design = [queryDesign, settings.design].find(d => designs.includes(d)) || 'card';
+  if (root.dataset.design !== design) {
+    outgoing?.remove();
+    outgoing = null;
+    root.dataset.design = design;
+  }
+  if (track?.state !== 'playing' && !(track?.state === 'paused' && settings.hidePaused === false)) {
+    retire();
+    return;
+  }
+  const changed = !shown || shown.trackKey !== track.trackKey || shown.source !== track.source;
+  if (changed) {
+    retire();
+    shown = createView(track);
+  }
+  paint(shown, design);
+  if (changed) root.append(shown.node);
+}
+function renderTrack(payload) {
+  if (!DEMO) { track = payload; render(); }
+}
+connect({
+  nowPlaying: renderTrack,
+  widgets: s => { settings = s.widgets?.nowPlaying || {}; render(); },
+});
+render();
+</script></body></html>

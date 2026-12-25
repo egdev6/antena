@@ -189,6 +189,10 @@ export interface ChatPreviewState { on: boolean; until: string | null }
 /** Social bar profile (widgets.socials.items). */
 export interface SocialProfile { id: string; platform: string; handle: string }
 export interface SocialsConfig { label?: string; items?: SocialProfile[]; css?: string }
+export type NowPlayingDesign = 'card' | 'vinyl' | 'strip';
+export interface NowPlayingWidgetConfig extends WidgetSection {
+  design: NowPlayingDesign; showAlbum: boolean; hidePaused: boolean; css: string;
+}
 export interface WidgetsConfig {
   goals?: GoalConfig[];
   chat?: WidgetSection;
@@ -199,6 +203,7 @@ export interface WidgetsConfig {
   thanks?: ThanksConfig;
   rotator?: RotatorConfig;
   socials?: SocialsConfig;
+  nowPlaying?: NowPlayingWidgetConfig;
   interview?: { css: string };
   [k: string]: unknown;
 }
@@ -239,6 +244,8 @@ export interface FiltersConfig {
   [k: string]: unknown;
 }
 export interface TwitchConfig { clientId?: string; [k: string]: unknown }
+export type NowPlayingSource = 'off' | 'musicbee' | 'spotify';
+export interface NowPlayingConfig { source: NowPlayingSource; mbxhubUrl: string }
 export interface YoutubeConfig {
   apiKey?: string;
   channelId?: string;
@@ -278,6 +285,8 @@ export interface Config {
   tts: TtsConfig;
   filters: FiltersConfig;
   twitch: TwitchConfig;
+  nowPlaying?: NowPlayingConfig;
+  spotify?: { clientId?: string };
   discord?: { enabled?: boolean; webhookUrl?: string; webhookUrlSet?: boolean; emojiTwitch?: string; emojiYoutube?: string };
   scheduleCalendar?: { enabled?: boolean; url?: string; token?: string; tokenSet?: boolean };
   youtube: YoutubeConfig;
@@ -309,9 +318,16 @@ export interface YoutubeStatus {
 export interface MeldStatus { state?: string; streaming?: boolean; streamingKnown?: boolean; recording?: boolean; recordingKnown?: boolean; recordingWarning?: string | null; error?: string; [k: string]: unknown }
 export interface PersistenceState { dirty?: Record<string, boolean>; pending?: Record<string, number>; [k: string]: unknown }
 export interface PauseState { paused?: boolean; held?: number; [k: string]: unknown }
+export interface NowPlayingStatus {
+  source: NowPlayingSource;
+  state: 'playing' | 'paused' | 'stopped' | 'idle';
+  error: string | null;
+  account: string | null;
+}
 export interface Status {
   twitch?: TwitchStatus;
   youtube?: YoutubeStatus;
+  nowPlaying?: NowPlayingStatus;
   chat?: { state?: string; channel?: string; [k: string]: unknown };
   meld?: MeldStatus;
   program?: { kind?: 'meld' | 'obs'; capabilities?: string[] };

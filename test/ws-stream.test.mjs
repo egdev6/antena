@@ -127,15 +127,15 @@ test('handshake validates key and version before adding a bus client', async t =
   assert.equal(app.bus.clients.size, 1); ws.socket.destroy(); await ws.closed;
 });
 
-// Initial frames of a widget stream: retry + 7 snapshots (#344 added customOverlaySettings).
-const WIDGET_SNAPSHOTS = 8;
+// Initial frames of a widget stream: retry + 8 snapshots (nowPlaying is last).
+const WIDGET_SNAPSHOTS = 9;
 
 test('widget snapshots and broadcasts are identical to SSE, including retry and frame lengths', async t => {
   const { app, port } = await fixture(t);
   const stream = await sse(port); t.after(stream.close);
   assert.equal(stream.status, 200); assert.match(stream.headers['content-type'], /^text\/event-stream/);
   const expected = []; for (let i = 0; i < WIDGET_SNAPSHOTS; i++) expected.push(await stream.next());
-  assert.deepEqual(expected.map(v => v.match(/^(?:event: (\w+)|retry:)/)?.[1] || 'retry'), ['retry', 'widgets', 'interactive', 'interview', 'viewers', 'customOverlayVersions', 'customOverlaySettings', 'theme']);
+  assert.deepEqual(expected.map(v => v.match(/^(?:event: (\w+)|retry:)/)?.[1] || 'retry'), ['retry', 'widgets', 'interactive', 'interview', 'viewers', 'customOverlayVersions', 'customOverlaySettings', 'theme', 'nowPlaying']);
   const ws = await connect(port); assert.equal(ws.status, 101);
   for (const frame of expected) assert.equal(await text(ws), frame);
   for (const size of [1, 200, 70000]) {
@@ -365,7 +365,7 @@ test('keyed LAN widget upgrades and unkeyed LAN rejection matches HTTP', async t
   await denied.closed; assert.equal(app.bus.clients.size, 0);
   const ws = await connect(port, { target: `/api/stream?client=widget&key=${encodeURIComponent(app.store.config.access.key)}` });
   assert.equal(ws.status, 101); assert.match(ws.headers['set-cookie'], /^egk=.*HttpOnly/);
-  for (const name of ['retry', 'widgets', 'interactive', 'interview', 'viewers', 'customOverlayVersions', 'customOverlaySettings', 'theme']) {
+  for (const name of ['retry', 'widgets', 'interactive', 'interview', 'viewers', 'customOverlayVersions', 'customOverlaySettings', 'theme', 'nowPlaying']) {
     assert.match(await text(ws), new RegExp(`^${name === 'retry' ? 'retry:' : `event: ${name}\\n`}`));
   }
   ws.socket.destroy(); await ws.closed; await until(() => app.bus.clients.size === 0);

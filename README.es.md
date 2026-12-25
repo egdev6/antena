@@ -172,7 +172,7 @@ La importación y vista previa del JSON anterior admiten 8 millones de caractere
 
 ### Capas de navegador en el programa de emisión
 
-En el panel, la página «Fuentes del programa de emisión» lista todas con su tamaño y un botón de copiar (incluye un objetivo por cada uno que tengas). Añade una fuente de navegador en el programa de emisión, pega la dirección y pon el ancho y alto indicados. Añade cada fuente a mano una vez; activa su audio para las alertas.
+Copia la URL desde la página del widget o la lista «Fuentes del programa de emisión» del panel (incluye una fuente por cada objetivo). Añade una fuente de navegador en el programa de emisión, pega la dirección y pon el ancho y alto indicados. Añade cada fuente a mano una vez; activa su audio para las alertas.
 
 | Capa | URL | Tamaño |
 |---|---|---|
@@ -189,6 +189,7 @@ En el panel, la página «Fuentes del programa de emisión» lista todas con su 
 | Agradecimientos | `http://127.0.0.1:4500/widget/thanks` | 900×200 |
 | Entrevista | `http://127.0.0.1:4500/widget/interview` | 1920×1080 |
 | Redes sociales | `http://127.0.0.1:4500/widget/socials` | 1600×80 |
+| Ahora suena | `http://127.0.0.1:4500/widget/nowplaying` | 1920×1080 |
 
 **Últimos y ticker.** Son dos widgets separados en **Widgets**. «Últimos» muestra el último apoyo de cada tipo marcado (seguidor, sub, bits, raid, Super Chat, miembro o cualquier evento), con una etiqueta opcional (`widgets.latest.label`; vacía no se muestra, clase `.label`). Con **Mostrar** eliges «Este directo» (por defecto; empieza vacío en cada directo) o «Histórico» (`widgets.latest.scope: "all"`): el último apoyo de cada tipo de todos tus directos, guardado aparte de las sesiones; las alertas simuladas no cuentan. El ticker, en cambio, recorre los eventos más recientes de sus tipos, así que pueden salir varias subs seguidas. Usa los tipos de «Últimos» hasta que eliges los suyos (`widgets.ticker.items`, mismos valores).
 
@@ -355,7 +356,7 @@ antena.slots.clear('chat'); // clear() borra todos sin animación
 
 Solo cambian los huecos nombrados; los demás conservan su estado. Nombres `a-z0-9_-` (hasta 32 caracteres). Cada hueco admite `widget`, `params` opcional, `rect` (píxeles del lienzo `[x,y,w,h]` o `null`), `enter`/`exit` (`none`, `fade`, `left`, `right`, `up`, `down`; por defecto `fade`), `layer` (`above` por defecto o `below`), `fit` (`slot` por defecto o `canvas`) y `css` adicional tras el CSS propio del widget. `slot` hace que `.root` llene el rectángulo; `canvas` llena el lienzo y conserva posición y animaciones propias. Cambiar widget o parámetros recarga su página. No devuelven nada; los datos inválidos se ignoran y se avisan una vez en la consola del overlay. Por seguridad, el CSS del hueco rechaza tokens de carga de recursos (`url`, `image-set`, `image(`, `src(`, `@import`, `@namespace`, `@font-face`), escapes y comentarios: se ejecuta en una página de confianza y no debe hacer peticiones en nombre del marco aislado.
 
-Permitidos: `chat` (`variant`), `viewers` (`layout: 'column'`), `goal` (`id`), `latest` (`items`, `layout: 'column'`), `ticker`, `thanks`, `giveaway`, `question` (`nocount`), `tierlist` (`id`, `nopool`), `interview` (`item`), `credits` (`loop`, `transparent`), `socials`, `alerts` y `custom` (`id` de otro overlay). Sin URLs arbitrarias, autoinclusión ni overlays propios dentro de otro incrustado. Máximo 12 huecos; rects finitos, ancho/alto 1–4320 y x/y dentro de ±2 dimensiones del lienzo. Las actualizaciones se agrupan por frame y limitan a 20/s. La shell incrusta estas páginas públicas sin permisos de acción y mantiene aislado el marco del usuario.
+Permitidos: `chat` (`variant`), `viewers` (`layout: 'column'`), `goal` (`id`), `latest` (`items`, `layout: 'column'`), `ticker`, `thanks`, `giveaway`, `question` (`nocount`), `tierlist` (`id`, `nopool`), `interview` (`item`), `credits` (`loop`, `transparent`), `socials`, `nowplaying` (`design`: `card`, `vinyl` o `strip`), `alerts` y `custom` (`id` de otro overlay). Sin URLs arbitrarias, autoinclusión ni overlays propios dentro de otro incrustado. Máximo 12 huecos; rects finitos, ancho/alto 1–4320 y x/y dentro de ±2 dimensiones del lienzo. Las actualizaciones se agrupan por frame y limitan a 20/s. La shell incrusta estas páginas públicas sin permisos de acción y mantiene aislado el marco del usuario.
 
 Las alertas y entrevistas incrustadas silencian audio cuando Page Visibility indica que el overlay está oculto; el vídeo YouTube de entrevista se reinicia al volver a verse. **No se ha comprobado la visibilidad fuera de escena en Meld**: usa una sola fuente de navegador y capas Duplicator en las demás escenas para evitar audio duplicado aunque Meld no marque ocultas las fuentes.
 
@@ -403,6 +404,12 @@ Cada 15 s se mira si toca publicar alguno. El panel muestra cuándo sale el sigu
 **Límites:** 500 caracteres en Twitch y 200 en YouTube. Al guardar, el panel avisa si la plantilla ya no cabe. Al enviar, el texto nunca se corta: si no cabe en una plataforma, no se manda ahí y queda como fallo parcial con el motivo; la otra sí lo recibe. Lo mismo vale para las acciones «Escribir en el chat».
 
 El botón de pausa también detiene los mensajes programados, los automáticos y «Enviar ahora». Al reanudar, cada uno vuelve a contar su intervalo completo: lo que venció en pausa no se recupera.
+
+### Ahora suena
+
+En **Widgets › Ahora suena**, elige MusicBee, Spotify o Desactivado y guarda. Para MusicBee, instala el complemento MBXHub en la carpeta `Plugins` de MusicBee, reinicia el reproductor, activa el complemento y usa su dirección HTTP (por defecto, `http://127.0.0.1:8080`). Para Spotify, crea tu propia app de Spotify Developer con la redirección `http://127.0.0.1:4500/oauth/spotify`, guarda su Client ID y conecta tu cuenta en **Conexiones › Spotify**.
+
+Copia `/widget/nowplaying` desde la página del widget para añadirlo como fuente de navegador transparente en Meld, o usa un hueco de overlay propio con `widget: 'nowplaying'` y `params: { design: 'strip' }`. Puedes elegir el diseño A (`card`), B (`vinyl`) o C (`strip`), mostrar el nombre del álbum, ocultar la capa en pausa y sobrescribir su CSS. Por MCP, `ver_widgets` lista la URL y `editar_widget` con `widget: "nowPlaying"` cambia el aspecto. Consulta la [guía y los límites conocidos](docs/now-playing.md).
 
 ### Preguntas, tier list y sorteo
 

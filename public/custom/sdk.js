@@ -26,8 +26,8 @@
  *     left, right, up, down; layer: above (default) or below; fit: slot (default) or canvas.
  *     Allowed widgets/params: chat(variant), viewers(layout=column), goal(id), latest(items,
  *     layout=column), ticker, thanks, rotator, socials, giveaway, question(nocount), tierlist(id,nopool),
- *     interview(item), credits(loop,transparent), alerts, custom(id). No URLs, self-embedding
- *     or nested custom overlays. 12 slots; 20 updates/s; invalid requests warn once. Slot CSS
+ *     interview(item), credits(loop,transparent), nowplaying(design=card|vinyl|strip), alerts, custom(id).
+ *     No URLs, self-embedding or nested custom overlays. 12 slots; 20 updates/s; invalid requests warn once. Slot CSS
  *     rejects resource loads, escapes and comments to prevent untrusted CSS making same-origin requests.
  *     Embedded alerts/interviews follow Page Visibility; Meld off-air visibility is unverified:
  *     use one browser source and Duplicator layers to prevent duplicated audio.

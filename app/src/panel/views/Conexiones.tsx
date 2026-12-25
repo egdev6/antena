@@ -6,7 +6,7 @@ import { isSaving, saveAll, useDraftVersion, useManualSave } from '../../lib/dra
 import { Card, CardGroup, CardSwitch, Dot, PageHead, SaveBar, Slide, usePageTab } from '../../lib/layout';
 import { Icon, PfIcon } from '../../lib/ui';
 import { IC, type IconData } from '../../lib/icons';
-import type { Config } from '../../lib/types';
+import type { Config, Status } from '../../lib/types';
 
 export function stateClass(s?: string) {
   if (s && ['conectado', 'escuchando'].includes(s)) return 'ok';
@@ -17,6 +17,7 @@ export function stateClass(s?: string) {
 
 const tone = (state?: string): 'ok' | 'warn' | 'off' => (stateClass(state) === 'ok' ? 'ok' : stateClass(state) ? 'warn' : 'off');
 const cap = (x?: string) => (x ? x[0].toUpperCase() + x.slice(1) : 'Sin conectar');
+const spotifyStatus = (status: Status & { nowPlaying?: { source: string; account: string | null; error: string | null } }) => status.nowPlaying;
 const PHONE: IconData = [['rect', { x: '7', y: '2', width: '10', height: '20', rx: '2' }], ['path', { d: 'M11 18h2' }]];
 /** Conexiones (v3): el catálogo de servicios en tarjetas, por grupos. Si la app suma uno, entra en su grupo. */
 export function Conexiones({ parts }: { parts: string[] }) {
@@ -69,12 +70,13 @@ export function Conexiones({ parts }: { parts: string[] }) {
   }, []);
   const scenes = useLive(s => s.meld?.session?.scenes || []);
   const access = useLive(s => s.access || { lan: false, urls: [] });
-  const tw = st.twitch || {}, yt = st.youtube || {}, md = st.meld || {};
+  const tw = st.twitch || {}, yt = st.youtube || {}, md = st.meld || {}, sp = spotifyStatus(st);
+  const spotifyError = sp?.source === 'spotify' ? sp.error : null;
   const open = parts[1];
   // Separate accounts, outgoing notices and the optional stream calendar.
   const [tab, setTab] = usePageTab(parts, 'conexiones', ['cuentas', 'webhooks', 'programacion']);
   const twOk = stateClass(tw.state) === 'ok', ytOk = stateClass(yt.state) === 'ok', mdOk = md.state === 'conectado';
-  const nOk = [twOk, ytOk, mdOk, !!access.lan].filter(Boolean).length;
+  const nOk = [twOk, ytOk, !!sp?.account, mdOk, !!access.lan].filter(Boolean).length;
   const ytWrite = !!yt.account && !!yt.liveChatId;
   const meldUrl = c.meld?.url || 'ws://127.0.0.1:13376';
   const obsUrl = c.obs?.url || 'ws://127.0.0.1:4455';
@@ -85,7 +87,7 @@ export function Conexiones({ parts }: { parts: string[] }) {
   const obsActionsEnabled = selectedActive && !live.programSource.dirty();
   const scene = scenes.find((x: any) => x.current);
   return <>
-    <PageHead tour="conexiones-head" crumb={`Ajustes · ${nOk} de 4 conectadas`} title="Conexiones" desc="Conecta tus cuentas una vez; la sesión se guarda en tu PC. Pulsa una tarjeta para ver sus ajustes."
+    <PageHead tour="conexiones-head" crumb={`Ajustes · ${nOk} de 5 conectadas`} title="Conexiones" desc="Conecta tus cuentas una vez; la sesión se guarda en tu PC. Pulsa una tarjeta para ver sus ajustes."
       tabs={[{ id: 'cuentas', label: 'Cuentas' }, { id: 'webhooks', label: 'Webhooks' }, { id: 'programacion', label: 'Programación' }]} tab={tab} onTab={setTab} />
     {tab === 'programacion' ? <div className="lv-groups"><ScheduleConnection /></div> : tab === 'webhooks' ? <div className="lv-groups"><DiscordConnection /></div> : <div className="lv-groups">
       <article className="panel" id="programa-emision">
@@ -105,7 +107,7 @@ export function Conexiones({ parts }: { parts: string[] }) {
         </>}
         {passwordPending && <p className="hint">La contraseña de OBS cambiará al guardar.</p>}
       </article>
-      <CardGroup title="Plataformas" count={2} note="De donde llegan las alertas y el chat" wide>
+      <CardGroup title="Plataformas" count={3} note="Alertas, chat y lo que está sonando" wide>
         <Card tour="conexiones-twitch" className="lv-conn" href="#/conexiones/twitch" label="Abrir Twitch" open={open === 'twitch'} warn={tw.state === 'error' || !!tw.errors?.length || !!tw.streakWarning}
           title={<span className="lv-conn-h"><span className="lv-logo"><PfIcon platform="twitch" /></span><span><b>Twitch</b><small>Alertas, chat y marcas</small></span></span>}
           foot={<><span className="lv-cnote">{tw.device ? 'Esperando el código…' : twOk ? 'Se reconecta solo' : 'Necesita el Client ID'}</span><span className="sp" />
@@ -123,6 +125,14 @@ export function Conexiones({ parts }: { parts: string[] }) {
           <Dot tone={tone(yt.state)}>{cap(yt.state)}{ytOk && !yt.account ? ' · sin permiso para escribir' : ''}</Dot>
           <dl className="lv-kv"><dt>Canal</dt><dd>{c.youtube?.channelId || '—'}</dd><dt>Directo</dt><dd>{yt.title || (c.youtube?.video ? 'El del enlace' : 'Lo busca en tu canal')}</dd><dt>Lecturas</dt><dd>cada {c.youtube?.pollSeconds || 8} s{yt.polls ? ` · ${yt.polls} hechas` : ''}</dd></dl>
           {yt.notice ? <p className="lv-cnote">{yt.notice}</p> : null}
+        </Card>
+        <Card className="lv-conn" href="#/conexiones/spotify" label="Abrir Spotify" open={open === 'spotify'} warn={!!spotifyError}
+          title={<span className="lv-conn-h"><span className="lv-logo"><Icon d={IC.record} /></span><span><b>Spotify</b><small>Música para «Ahora suena»</small></span></span>}
+          foot={<><span className="lv-cnote">Solo lee lo que estás escuchando</span><span className="sp" />
+            {!sp?.account && <a className="eg-btn eg-btn--secondary eg-btn--sm" href="#/conexiones/spotify">Conectar Spotify</a>}</>}>
+          <Dot tone={spotifyError ? 'warn' : sp?.account ? 'ok' : 'off'}>{sp?.account ? 'Conectada' : 'Sin conectar'}</Dot>
+          <dl className="lv-kv"><dt>Cuenta</dt><dd>{sp?.account || '—'}</dd></dl>
+          {spotifyError && <p className="lv-cnote is-warn">{spotifyError}</p>}
         </Card>
       </CardGroup>
       <CardGroup title="Producción y acceso" count={2} note="Lo que controla la app y desde dónde la manejas" wide>
@@ -151,7 +161,7 @@ export function Conexiones({ parts }: { parts: string[] }) {
         </Card>
       </CardGroup>
     </div>}
-    {open === 'twitch' || open === 'youtube' ? <ConexionSlide key={open} which={open} /> : <SaveBar />}
+    {open === 'twitch' || open === 'youtube' || open === 'spotify' ? <ConexionSlide key={open} which={open} /> : <SaveBar />}
   </>;
 }
 function ScheduleConnection() {
@@ -255,14 +265,17 @@ function DiscordConnection() {
       }); }}>Volver a publicar</button>}
   </article>;
 }
-function ConexionSlide({ which }: { which: 'twitch' | 'youtube' }) {
+function ConexionSlide({ which }: { which: 'twitch' | 'youtube' | 'spotify' }) {
   useManualSave();
   const c = useLive(s => s.config);
   const st = useLive(s => s.status);
-  const tw = st.twitch || {}, yt = st.youtube || {};
+  const tw = st.twitch || {}, yt = st.youtube || {}, sp = spotifyStatus(st);
+  const spotifyConfig = c.spotify as { clientId?: string } | undefined;
   const yset = (k: string) => (v: string) => live.patchConfig({ youtube: { [k]: v.trim() } });
-  return <Slide crumb={<><a href="#/conexiones">Conexiones</a> › {which === 'twitch' ? 'Twitch' : 'YouTube'}</>} title={which === 'twitch' ? 'Twitch' : 'YouTube'} back="#/conexiones"
-    head={<span className={cx('state', stateClass(which === 'twitch' ? tw.state : yt.state))}>{which === 'twitch' ? tw.state : yt.state}</span>}
+  const platform = { twitch: 'Twitch', youtube: 'YouTube', spotify: 'Spotify' }[which];
+  const state = which === 'twitch' ? tw.state : which === 'youtube' ? yt.state : sp?.account ? 'conectado' : 'desconectado';
+  return <Slide crumb={<><a href="#/conexiones">Conexiones</a> › {platform}</>} title={platform} back="#/conexiones"
+    head={<span className={cx('state', stateClass(state))}>{state}</span>}
     foot={<SaveBar />}>
     <div className="lv-page">
       {which === 'twitch' && <article className="panel" id="twitch">
@@ -321,6 +334,22 @@ function ConexionSlide({ which }: { which: 'twitch' | 'youtube' }) {
         <div className="row">
           <button className="eg-btn eg-btn--primary" onClick={guard(async () => { await saveAll(); const { url } = await post<{ url: string }>('/api/youtube/auth'); window.open(url, '_blank', 'noopener'); toast('Acepta el permiso en la pestaña de Google'); })}>{yt.account ? 'Volver a conectar' : 'Conectar cuenta'}</button>
           {yt.account && <button className="eg-btn eg-btn--ghost danger" onClick={guard(() => post('/api/youtube/logout'), 'Permiso de YouTube quitado')}>Quitar permiso</button>}
+        </div>
+      </article>}
+      {which === 'spotify' && <article className="panel" id="spotify">
+        <header><h2>Spotify</h2></header>
+        <p className="who">{sp?.account ? <>Cuenta conectada: <b>{sp.account}</b></> : 'Sin conectar.'}</p>
+        <label>Client ID de tu app <LazyInput value={spotifyConfig?.clientId ?? ''} spellCheck={false}
+          onCommit={v => live.patchConfig({ spotify: { clientId: v.trim() } })} /></label>
+        <details className="help"><summary>Cómo crear la app de Spotify (una vez)</summary><ol>
+          <li>En el <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">panel de Spotify para desarrolladores</a>, crea una app y elige Web API.</li>
+          <li>Registra <code>http://127.0.0.1:4500/oauth/spotify</code> como URI de redirección. No uses <code>localhost</code>.</li>
+          <li>Copia el Client ID aquí. Desde el PC donde se ejecuta antena, pulsa «Conectar Spotify». No hace falta el Client secret.</li>
+        </ol></details>
+        {sp?.source === 'spotify' && sp.error && <p className="lv-cnote is-warn">{sp.error}</p>}
+        <div className="row">
+          <button type="button" className="eg-btn eg-btn--primary" onClick={guard(async () => { await saveAll(); const { url } = await post<{ url: string }>('/api/spotify/auth'); window.open(url, '_blank', 'noopener'); toast('Acepta el permiso en la pestaña de Spotify'); })}>{sp?.account ? 'Volver a conectar Spotify' : 'Conectar Spotify'}</button>
+          {sp?.account && <button type="button" className="eg-btn eg-btn--ghost danger" onClick={guard(() => post('/api/spotify/logout'), 'Spotify desconectado')}>Desconectar</button>}
         </div>
       </article>}
     </div>

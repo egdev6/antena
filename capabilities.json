@@ -2292,7 +2292,7 @@
     {
       "id": "mcp_tool.editar_widget",
       "kind": "mcp_tool",
-      "purpose": "Edita un widget. Para chat, admite cambios.hideTimers para ocultar los mensajes programados; está desactivado de serie.",
+      "purpose": "Edita un widget. Para chat, admite cambios.hideTimers para ocultar los mensajes programados; está desactivado de serie. Para nowPlaying, admite design, showAlbum, hidePaused y css; la fuente se elige aparte con cambiar_config en nowPlaying.source.",
       "props": [
         "cambios",
         "tema",
@@ -2313,6 +2313,7 @@
             "thanks",
             "rotator",
             "socials",
+            "nowPlaying",
             "interview"
           ]
         }
@@ -4208,7 +4209,7 @@
     {
       "id": "mcp_tool.ver_widgets",
       "kind": "mcp_tool",
-      "purpose": "Configuración, datos y URLs de los widgets, incluido el ajuste hideTimers del chat en pantalla y de las variantes que lo tengan guardado.",
+      "purpose": "Configuración, datos y URLs de los widgets, incluido el ajuste hideTimers del chat en pantalla y de las variantes que lo tengan guardado. Incluye Ahora suena (/widget/nowplaying).",
       "props": [
         "tema"
       ],
@@ -4900,6 +4901,30 @@
         "recommendedHeight": 200
       },
       "since": "0.9.0"
+    },
+    {
+      "id": "widget.nowplaying",
+      "kind": "widget",
+      "purpose": "Muestra en una capa transparente la portada, el título y el artista de la canción que suena en MusicBee o Spotify.",
+      "props": [
+        "design",
+        "showAlbum",
+        "hidePaused",
+        "css"
+      ],
+      "limits": {
+        "routes": [
+          "GET /widget/nowplaying"
+        ],
+        "recommendedWidth": 1920,
+        "recommendedHeight": 1080,
+        "designs": [
+          "card",
+          "vinyl",
+          "strip"
+        ]
+      },
+      "since": "0.28.0"
     },
     {
       "id": "widget.question",

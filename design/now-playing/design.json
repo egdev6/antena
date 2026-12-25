@@ -1,0 +1,34 @@
+{
+  "title": "Ahora suena · Antena",
+  "brief": "Mostrar portada, título y artista en Meld sobre fondo transparente, independientemente de si la reproducción viene de MusicBee o Spotify. Tres encuadres con cambio de pista y salida limpia, incluida una variante en un slot de overlay personalizado, más la tarjeta de configuración por fuente.",
+  "artboards": [
+    {
+      "file": "01-tarjeta-glow.html",
+      "title": "A · Tarjeta glow compacta",
+      "tradeoff": "Lectura estable junto al chat; el marco de neón tiene más presencia que una cinta.",
+      "width": 1440,
+      "height": 960
+    },
+    {
+      "file": "02-portada-y-vinilo.html",
+      "title": "B · Portada y vinilo",
+      "tradeoff": "La portada tiene protagonismo y el cambio se reconoce por el disco; exige una esquina libre.",
+      "width": 1440,
+      "height": 960
+    },
+    {
+      "file": "03-cinta-inferior.html",
+      "title": "C · Cinta inferior mínima",
+      "tradeoff": "Encaja como slot bajo la pantalla y ocupa poca altura; la portada es pequeña y la cinta necesita espacio horizontal.",
+      "width": 1440,
+      "height": 960
+    },
+    {
+      "file": "04-panel-ahora-suena.html",
+      "title": "Panel · Widgets · Ahora suena",
+      "tradeoff": "Muestra solo los ajustes de la fuente elegida (MBXHub o cuenta de Spotify) y mantiene la conexión fuera de la emisión.",
+      "width": 1440,
+      "height": 960
+    }
+  ]
+}
