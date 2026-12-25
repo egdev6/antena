@@ -237,28 +237,26 @@ test('baseline: el desbordamiento de TAP real solo identifica la hoja activa', a
   const cwd = await fixture(t);
   const receipt = path.join(cwd, 'ready.json');
   const artifact = path.join(cwd, 'baseline.tap');
-  await writeFile(path.join(cwd, DONE), `
-    import { test } from 'node:test';
-    import { existsSync, watch } from 'node:fs';
-    await new Promise(resolve => {
-      const ready = () => {
-        if (existsSync('ready.json')) { watcher.close(); resolve(); }
-      };
-      const watcher = watch('.', ready);
-      ready();
-    });
-    test('finished trace', t => t.diagnostic('x'.repeat(${TAP_LIMIT + 4096})));
-  `);
+  // La hoja que emite la traza ya se habrá completado, sin depender de que
+  // Node reciba el cierre de otro archivo antes del desbordamiento.
   await writeFile(path.join(cwd, HUNG), `
     import { test } from 'node:test';
     import { renameSync, writeFileSync } from 'node:fs';
-    test('outer', async t => {
-      await t.test('finished leaf', () => {});
-      await t.test('live leaf', () => {
-        writeFileSync('ready.tmp', JSON.stringify([process.ppid, process.pid]));
-        renameSync('ready.tmp', 'ready.json');
-        return new Promise(resolve => setTimeout(resolve, 60000));
-      });
+    test('outer', { concurrency: 2 }, async t => {
+      const ready = Promise.withResolvers();
+      // TAP publica en orden de declaración, así que la traza va primero.
+      await Promise.all([
+        t.test('finished leaf', async leaf => {
+          await ready.promise;
+          leaf.diagnostic('x'.repeat(${TAP_LIMIT + 4096}));
+        }),
+        t.test('live leaf', () => {
+          writeFileSync('ready.tmp', JSON.stringify([process.ppid, process.pid]));
+          renameSync('ready.tmp', 'ready.json');
+          ready.resolve();
+          return new Promise(resolve => setTimeout(resolve, 60000));
+        }),
+      ]);
     });
   `);
   let result, running;
