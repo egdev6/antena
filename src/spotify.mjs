@@ -1,6 +1,7 @@
 // Spotify for «Ahora suena»: loopback OAuth with PKCE and read-only playback access.
 import { createHash, randomBytes } from 'node:crypto';
 import { httpError } from './http-util.mjs';
+import { readArtworkResponse } from './now-playing.mjs';
 
 const AUTH = 'https://accounts.spotify.com/authorize';
 const TOKEN = 'https://accounts.spotify.com/api/token';
@@ -177,9 +178,7 @@ export class Spotify {
         // Never follow a CDN redirect or send the playback token to the image host.
         try {
           const response = await fetch(artworkUrl, { method: 'GET', redirect: 'error', signal });
-          const contentType = response.headers.get('content-type');
-          if (!response.ok || !contentType?.toLowerCase().startsWith('image/')) { discard(response); return null; }
-          return { bytes: new Uint8Array(await response.arrayBuffer()), contentType };
+          return await readArtworkResponse(response);
         } catch {
           signal.throwIfAborted();
           return null;

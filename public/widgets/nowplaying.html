@@ -100,7 +100,7 @@ body.slot .root{transform-origin:0 0}
   <div class="track">
     <div class="disc-set"><div class="record" aria-hidden="true"></div><div class="art"><img class="artwork" alt="" hidden></div></div>
     <div class="track-copy">
-      <p class="kick">Ahora suena</p>
+      <p class="kick"></p>
       <p class="track-title"></p>
       <p class="track-meta"><span class="track-artist"></span><span class="track-album" hidden></span></p>
     </div>
@@ -123,13 +123,14 @@ function createView({ source, trackKey }) {
   const picture = find('artwork');
   picture.addEventListener('load', () => { picture.hidden = !picture.naturalWidth; });
   picture.addEventListener('error', () => { picture.hidden = true; });
-  return { node, source, trackKey, picture, art: find('art'), title: find('track-title'), artist: find('track-artist'), album: find('track-album'), meta: find('track-meta') };
+  return { node, source, trackKey, picture, art: find('art'), label: find('kick'), title: find('track-title'), artist: find('track-artist'), album: find('track-album'), meta: find('track-meta') };
 }
 const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
 function paint(view, design) {
   view.node.classList.toggle('eg-card', design === 'card');
   const albumParent = design === 'vinyl' ? view.art : view.meta;
   if (view.album.parentNode !== albumParent) albumParent.append(view.album);
+  text(view.label, track.state === 'paused' ? 'En pausa' : 'Ahora suena');
   text(view.title, track.title || '');
   text(view.artist, track.artist || '');
   text(view.album, track.album || '');

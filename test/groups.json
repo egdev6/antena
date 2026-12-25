@@ -175,7 +175,8 @@
     "test/mcp-widgets-nowplaying.test.mjs",
     "test/now-playing.test.mjs",
     "test/nowplaying-panel.test.mjs",
-    "test/spotify.test.mjs"
+    "test/spotify.test.mjs",
+    "test/themes-legacy-widgets.test.mjs"
   ],
   "browser": [
     "test/acerca-browser.test.mjs",

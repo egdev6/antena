@@ -8,9 +8,22 @@ export const NOW_PLAYING_SOURCES = Object.freeze(['off', 'musicbee', 'spotify'])
 export const DEFAULT_NOW_PLAYING = Object.freeze({ source: 'off', mbxhubUrl: 'http://127.0.0.1:8080' });
 export const NOW_PLAYING_ARTWORK_PATH = '/api/nowplaying/artwork';
 const POLL_MS = 2000, DEADLINE_MS = 5000;
+// 5 MiB per cover, checked against both Content-Length and the actual (possibly decoded) body.
+const MAX_ARTWORK_BYTES = 5 * 1024 ** 2;
 
 function localIpv4(a, b) {
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function localIpv6(host) {
+  if (host === '::1') return true;
+  // URL canonicalizes IPv6, but a short hextet such as "fc" is 0x00fc, not in fc00::/7.
+  const first = Number.parseInt(host.split(':', 1)[0], 16);
+  if ((first & 0xfe00) === 0xfc00) return true;
+  const mapped = /^::ffff:([a-f0-9]+):[a-f0-9]+$/.exec(host);
+  if (!mapped) return false;
+  const high = Number.parseInt(mapped[1], 16);
+  return localIpv4(high >> 8, high & 255);
 }
 
 function mbxhubBase(value) {
@@ -21,11 +34,9 @@ function mbxhubBase(value) {
     const url = new URL(value);
     const host = url.hostname.replace(/^\[|\]$/g, '');
     const ip = isIP(host);
-    const mapped = /^::ffff:([a-f0-9]+):[a-f0-9]+$/.exec(host);
-    const high = mapped ? Number.parseInt(mapped[1], 16) : 0;
-    const local = host === 'localhost' || host === '::1' ||
+    const local = host === 'localhost' ||
       (ip === 4 && localIpv4(...host.split('.').map(Number))) ||
-      (ip === 6 && (/^f[cd]/.test(host) || (mapped && localIpv4(high >> 8, high & 255))));
+      (ip === 6 && localIpv6(host));
     return local ? url.href.replace(/\/+$/, '') : null;
   } catch { return null; }
 }
@@ -84,6 +95,43 @@ function parseMbxhub(body) {
 
 const imageType = value => typeof value === 'string' && /^image\/[a-z\d][a-z\d.+-]*(?:\s*;[^\r\n]*)?$/i.test(value);
 const discard = response => { void response.body?.cancel().catch(() => {}); };
+
+function artworkType(bytes) {
+  const magic = bytes.toString('latin1', 0, 12);
+  if (magic.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (magic.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (magic.startsWith('GIF87a') || magic.startsWith('GIF89a')) return 'image/gif';
+  if (magic.startsWith('RIFF') && magic.slice(8) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+/** Artwork admission shared by MusicBee and Spotify. Upstream Content-Type is not trusted. */
+export async function readArtworkResponse(response) {
+  if (!response.ok || Number(response.headers.get('content-length')) > MAX_ARTWORK_BYTES) {
+    discard(response);
+    return null;
+  }
+  if (!response.body) return null;
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_ARTWORK_BYTES) return null;
+      if (value.byteLength) chunks.push(value);
+    }
+    const bytes = Buffer.concat(chunks, size);
+    const contentType = artworkType(bytes);
+    return contentType ? { bytes, contentType } : null;
+  } finally {
+    // Cancel an unfinished HTTP body without waiting for upstream cleanup.
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 class MbxhubError extends Error {}
 
 function createMbxhub({ config, fetch }) {
@@ -111,10 +159,7 @@ function createMbxhub({ config, fetch }) {
       throw new MbxhubError('MBXHub devolvió datos de reproducción no válidos.');
     },
     async readArtwork(_reading, { signal }) {
-      const response = await get('/artwork', signal);
-      const contentType = response.headers.get('content-type');
-      if (!response.ok || !imageType(contentType)) { discard(response); return null; }
-      return { bytes: Buffer.from(await response.arrayBuffer()), contentType };
+      return readArtworkResponse(await get('/artwork', signal));
     },
   };
 }
@@ -230,6 +275,8 @@ export class NowPlaying extends EventEmitter {
             const image = await run.adapter.readArtwork?.(reading, { signal });
             signal.throwIfAborted();
             if (image?.bytes instanceof Uint8Array && image.bytes.length && imageType(image.contentType)) cover = image;
+          } catch {
+            // A failed artwork request must not discard the playback metadata.
           } finally {
             // Atomically replace the cache for the new track; even a missing cover is cached.
             if (this.#run === run) { run.artworkKey = state.trackKey; this.#artwork = cover; }

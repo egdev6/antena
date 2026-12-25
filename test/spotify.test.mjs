@@ -336,6 +336,35 @@ test('Spotify serves the largest authorized album art, never forwarding credenti
   assert.deepEqual(f.calls.map(r => r.url), [TOKEN, PROFILE, CURRENT, large, CURRENT]);
 });
 
+test('Spotify cancels oversized streamed artwork without Content-Length and keeps the track', async t => {
+  const url = 'https://i.scdn.co/image/oversized';
+  const chunk = new Uint8Array(64 * 1024);
+  chunk.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  let pulled = 0, cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (pulled === 256) { controller.close(); return; }
+      pulled++;
+      controller.enqueue(chunk);
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const f = await fixture(t, { respond: r => {
+    if (r.url === CURRENT) return sample(true, [{ url }]);
+    if (r.url === url) return new Response(body, { headers: { 'content-type': 'image/png' } });
+  } });
+  const widget = await f.stream('widget');
+  await f.connect();
+  await f.save({ nowPlaying: { source: 'spotify' } });
+  const playback = await widget.next('nowPlaying', v => v.state === 'playing');
+  assert.equal(cancelled, true, `upstream was not cancelled after ${pulled} chunks`);
+  assert.equal(pulled, (5 * 1024 ** 2) / chunk.byteLength + 1);
+  assertPlayback(playback, track());
+  assert.deepEqual(await f.call('GET', ARTWORK), { status: 404, body: { error: 'No hay portada disponible' } });
+  assert.deepEqual(await f.nowPlaying(), status('playing'));
+  assert.deepEqual(f.calls.map(r => r.url), [TOKEN, PROFILE, CURRENT, url]);
+});
+
 test('Spotify logout clears the account and cancels refresh without reviving tokens on restart', async t => {
   let refreshReply, resuming = false;
   const f = await fixture(t, { respond: r => {

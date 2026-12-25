@@ -130,14 +130,15 @@ test('nowplaying is listed, has S8 config/status defaults and does not poll whil
 test('MBXHub config accepts loopback and private LAN literals only, rejecting bad changes atomically', async t => {
   const f = await fixture(t);
   const accepted = ['http://localhost:8080', 'https://127.0.0.2:8080', 'http://10.0.0.2', 'http://172.16.0.1', 'http://172.31.0.1',
-    'http://192.168.1.23:8080/relay', 'http://[::1]:8080', 'https://[fd12::2]', 'http://[::ffff:192.168.1.23]:8080'];
+    'http://192.168.1.23:8080/relay', 'http://[::1]:8080', 'https://[fd12::2]', 'http://[::ffff:192.168.1.23]:8080',
+    'http://[fc00::1]', 'http://[FDFF::1]', 'http://[::ffff:127.0.0.1]'];
   for (const mbxhubUrl of accepted) {
     const config = await f.save({ nowPlaying: { mbxhubUrl } });
     assert.deepEqual(config.nowPlaying, { source: 'off', mbxhubUrl });
   }
   const rejected = ['ftp://127.0.0.1:8080', 'http://localhost.example.com', 'https://203.0.113.1', 'http://172.32.0.1',
     'http://169.254.169.254', 'http://[2001:db8::1]', 'http://[::ffff:203.0.113.1]', 'http://name:password@192.168.0.1',
-    'http://127.0.0.1?query', 'http://127.0.0.1#fragment', '', null];
+    'http://127.0.0.1?query', 'http://127.0.0.1#fragment', 'http://[fbff::1]', 'http://[fe00::1]', '', null];
   for (const value of rejected) await assertRejectedUnchanged(f, () => f.set('nowPlaying.mbxhubUrl', value), URL_ERROR);
   await assertRejectedUnchanged(f, () => f.call('PUT', '/api/config', { nowPlaying: { source: 'musicbee', mbxhubUrl: 'https://example.com' } }), URL_ERROR);
   await assertRejectedUnchanged(f, () => f.set('nowPlaying.mbxhubUrl.host', 'example.com'), 'nowPlaying.mbxhubUrl.host: nowPlaying.mbxhubUrl no admite subcampos');
@@ -147,6 +148,17 @@ test('MBXHub config accepts loopback and private LAN literals only, rejecting ba
   assert.deepEqual(f.requests, []);
   assert.equal(f.timers.pending.size, 0);
 });
+
+for (const host of ['fc::1', 'fda::1']) {
+  test(`MBXHub rejects [${host}] as non-ULA without saving or starting a poll`, async t => {
+    const f = await fixture(t);
+    await assertRejectedUnchanged(f, () => f.call('PUT', '/api/config', {
+      nowPlaying: { source: 'musicbee', mbxhubUrl: `http://[${host}]:8080` },
+    }), URL_ERROR);
+    assert.deepEqual(f.requests, []);
+    assert.equal(f.timers.pending.size, 0);
+  });
+}
 
 test('visual options validate through widgets and generic config without affecting existing widget settings', async t => {
   const f = await fixture(t);
@@ -244,6 +256,86 @@ test('MusicBee failures are idle with status errors, with recovery on the next r
   assert.deepEqual(await f.call('GET', ARTWORK), { status: 404, body: NO_ARTWORK });
   await f.timers.next();
   assert.equal(f.requests.filter(r => r.url.endsWith('/artwork')).length, 1, 'absent cover is cached for this track too');
+});
+
+for (const [description, artwork] of [
+  ['HTML mislabeled as PNG', () => new Response('<html>Not an image</html>', { headers: { 'content-type': 'image/png' } })],
+  ['a failed artwork request', () => new Response(null, { status: 500 })],
+]) {
+  test(`MusicBee ignores ${description} without dropping the track`, async t => {
+    const f = await fixture(t, url => url.endsWith('/artwork') ? artwork() : Response.json(tags));
+    const panel = await f.stream('panel');
+    await f.save({ nowPlaying: { source: 'musicbee' } });
+    await panel.next('status', s => s.nowPlaying?.source === 'musicbee' && (s.nowPlaying.state === 'playing' || s.nowPlaying.error));
+    const widget = await f.stream('widget');
+    assertPlayback(await widget.next('nowPlaying'), track('musicbee', 'playing', 'Tema A', 'Artista', 'Disco', 'mb#a'));
+    assert.deepEqual(await f.call('GET', ARTWORK), { status: 404, body: NO_ARTWORK });
+    assert.deepEqual((await f.get('/api/status')).nowPlaying, status('musicbee', 'playing'));
+  });
+}
+
+const artworkLimit = 5 * 1024 ** 2;
+const chunkSize = 64 * 1024;
+for (const [description, contentLength, expectedPulls] of [
+  ['without Content-Length', undefined, artworkLimit / chunkSize + 1],
+  ['with oversized Content-Length', 256 * chunkSize, 0],
+]) {
+  test(`MusicBee cancels oversized streamed artwork ${description} without dropping the track`, async t => {
+    const chunk = new Uint8Array(chunkSize);
+    chunk.set(png);
+    let pulled = 0, cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (pulled === 256) { controller.close(); return; }
+        pulled++;
+        controller.enqueue(chunk);
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const headers = { 'content-type': 'image/png', ...(contentLength && { 'content-length': String(contentLength) }) };
+    const f = await fixture(t, url => url.endsWith('/artwork') ? new Response(body, { headers }) : Response.json(tags));
+    const widget = await f.stream('widget');
+    await f.save({ nowPlaying: { source: 'musicbee' } });
+    const playback = await widget.next('nowPlaying', v => v.state === 'playing');
+    assert.equal(cancelled, true, `upstream was not cancelled after ${pulled} chunks`);
+    assert.equal(pulled, expectedPulls);
+    assertPlayback(playback, track('musicbee', 'playing', 'Tema A', 'Artista', 'Disco', 'mb#a'));
+    assert.deepEqual(await f.call('GET', ARTWORK), { status: 404, body: NO_ARTWORK });
+    assert.deepEqual((await f.get('/api/status')).nowPlaying, status('musicbee', 'playing'));
+  });
+}
+
+for (const [contentType, image, headers] of [
+  ['image/gif', Uint8Array.from(Buffer.from('GIF89a')), {}],
+  ['image/webp', Uint8Array.from(Buffer.from('RIFF\x04\x00\x00\x00WEBP')), { 'content-type': 'text/html' }],
+]) {
+  test(`MusicBee detects ${contentType} even when the signature is split and Content-Type cannot be trusted`, async t => {
+    const f = await fixture(t, url => url.endsWith('/artwork') ? new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(image.subarray(0, 3));
+        controller.enqueue(image.subarray(3));
+        controller.close();
+      },
+    }), { headers }) : Response.json(tags));
+    const widget = await f.stream('widget');
+    await f.save({ nowPlaying: { source: 'musicbee' } });
+    const artwork = `${ARTWORK}?v=mb%23a`;
+    assertPlayback(await widget.next('nowPlaying', v => v.state === 'playing'), track('musicbee', 'playing', 'Tema A', 'Artista', 'Disco', 'mb#a', artwork));
+    await assertArtwork(f, artwork, image, contentType);
+  });
+}
+
+test('MusicBee accepts a PNG exactly at the artwork size limit', async t => {
+  const image = new Uint8Array(artworkLimit);
+  image.set(png);
+  const f = await fixture(t, url => url.endsWith('/artwork') ? new Response(image, {
+    headers: { 'content-type': 'image/png', 'content-length': String(image.byteLength) },
+  }) : Response.json(tags));
+  const widget = await f.stream('widget');
+  await f.save({ nowPlaying: { source: 'musicbee' } });
+  const artwork = `${ARTWORK}?v=mb%23a`;
+  assertPlayback(await widget.next('nowPlaying', v => v.state === 'playing'), track('musicbee', 'playing', 'Tema A', 'Artista', 'Disco', 'mb#a', artwork));
+  await assertArtwork(f, artwork, image, 'image/png');
 });
 
 test('changing config aborts stale polls; off and HTTP stop leave no now-playing timers', async t => {

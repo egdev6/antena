@@ -166,6 +166,10 @@ export function registerThemesRoutes({ route, store, mediaDir, onActivated = () 
     checkLook(current); checkLook(target.look);
     const next = structuredClone(before);
     applyLook(next, target.look);
+    // Las vistas antiguas pueden omitir widgets añadidos después de guardarlas.
+    for (const [widget, defaults] of Object.entries(DEFAULT_CONFIG.widgets)) {
+      if (!Object.hasOwn(next.widgets, widget)) next.widgets[widget] = structuredClone(defaults);
+    }
     next.themes = { activeId: target.id, saved: before.themes.saved.map(t => {
       if (t.id === before.themes.activeId) return { ...t, look: current };
       if (t.id === target.id) { const { look: _look, ...rest } = t; return rest; }

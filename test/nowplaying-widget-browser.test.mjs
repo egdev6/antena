@@ -131,11 +131,16 @@ test('changing tracks animates the replacement; pause, stop and idle follow play
   const noCover = { ...second, title: 'Órbita sin portada', artwork: null, trackKey: 'three' };
   f.push(noCover);
   await waitTrack(c, noCover);
+  const label = textAt(active(), '.kick');
+  assert.equal(await evaluateChrome(c, label), 'Ahora suena');
   const paused = { ...noCover, state: 'paused' };
   f.push(paused);
   await waitDom(c, hidden);
   await f.settings({ hidePaused: false });
   await waitTrack(c, paused);
+  assert.equal(await evaluateChrome(c, label), 'En pausa');
+  f.push(noCover);
+  await waitDom(c, `${label} === 'Ahora suena'`);
   f.push(blank('stopped'));
   await waitDom(c, hidden);
   f.push(first);
