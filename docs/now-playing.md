@@ -5,7 +5,7 @@
 ## MusicBee
 
 1. [Instala el complemento de Antena](../integrations/musicbee/README.md). Si la release incluye `mb_AntenaNowPlaying.zip`, descárgalo; si no, compílalo.
-2. En **Editar › Preferencias › Complementos**, habilita **Antena Ahora suena**. El complemento solo escucha en `127.0.0.1` en el mismo Windows que MusicBee.
+2. En MusicBee, ve a **Editar › Preferencias › Plugins** y habilita **Antena Ahora suena**. El complemento solo escucha en `127.0.0.1` en el mismo Windows que MusicBee.
 3. En Antena, ve a **Widgets › Ahora suena**, escoge **MusicBee**, indica `http://127.0.0.1:8080` (o el puerto que hayas configurado) y guarda. No añadas `/nowplaying`. La conexión la abre Antena, no Meld.
 4. Si el panel indica **Sin conexión**, comprueba que MusicBee esté abierto, que el complemento esté activo y que la URL tenga el puerto correcto. Una pausa no equivale a una desconexión.
 
@@ -41,5 +41,5 @@ Por MCP, `ver_widgets` devuelve `urls.ahoraSuena`. `editar_widget` con `widget: 
 
 ## Comprobaciones pendientes
 
-- **MusicBee real:** el complemento de Antena se ha probado compilado con un anfitrión de prueba de 32 bits, no con MusicBee real. Queda pendiente comprobar la carga, los cambios de pista, la pausa y las portadas en MusicBee. La compatibilidad con MBXHub se comprueba con respuestas simuladas.
+- **MusicBee:** el 25/12/2026 se comprobaron en MusicBee 3.7.1 (edición de Microsoft Store) el título, el artista, el álbum, la portada, los cambios de pista y de álbum, la pausa, la reanudación y el cierre. Queda pendiente probar la edición con instalador. La compatibilidad con MBXHub se comprueba con respuestas simuladas.
 - **Spotify real:** no se han verificado el consentimiento y la reproducción con una cuenta real ni que el alcance baste para una app nueva bajo las restricciones actuales del modo de desarrollo, tipo de cuenta y cuota. Las respuestas HTTP se prueban con simulaciones; los límites concretos de Spotify dependen del modo de la app y no se garantizan.
