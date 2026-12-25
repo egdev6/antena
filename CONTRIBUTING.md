@@ -35,10 +35,26 @@ runs each file with a fresh `TMPDIR` (two at a time by default) and lists what i
 left behind; it exits 1 when anything remains.
 
 `pnpm baseline --group platform` runs the same TAP/JSON/coverage pipeline on a
-subset; the other group names work too. Baseline CI runs the full suite on
-Ubuntu and the `platform` group on Windows, with Node 24 on both. Both jobs
-retain the existing browser-regression and skip gates. New security checks do not
-replace this functional matrix.
+subset; the other group names work too. The TAP artifact contains Node's native
+TAP bytes, truncated only at the unchanged 5 MiB cap. That cap counts only TAP;
+the time limits are unchanged. The reporter records progress synchronously in a
+private temporary file; baseline reads and removes it after the runner closes.
+In the JSON report, `command` remains the equivalent invocation with
+`--test-reporter=tap`; `runner.reporter` records the actual reporter argument.
+
+If the suite hits its time or TAP size limit, baseline stops the runner and
+waits for it to close. The stderr warning and `runner.inFlight` in the JSON
+report list the files and innermost tests observed still in progress. A file
+can be listed without a test if, for example, its tests ended but left a handle
+open. On POSIX, baseline kills the owned process group on either limit. It
+forwards Ctrl-C (`SIGINT`) and `SIGTERM` to that group and waits for the runner
+to close before exiting with the same signal. Processes that create separate
+groups are not covered. On Windows, baseline uses `taskkill /T /F` for either
+limit, but skips it if the root already exited; descendants may then survive.
+
+Baseline CI runs the full suite on Ubuntu and the `platform` group on Windows,
+with Node 24 on both. Both jobs retain the existing browser-regression and skip
+gates. New security checks do not replace this functional matrix.
 
 To opt in to the dependency-free pre-push hook, run `pnpm hooks:install`; it sets
 `core.hooksPath` to `.githooks` and runs `pnpm test:unit` before a push. It is not
