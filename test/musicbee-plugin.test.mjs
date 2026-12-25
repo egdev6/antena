@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -9,20 +8,16 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { buildPlugin, compiler } from '../integrations/musicbee/build.mjs';
 import { NowPlaying } from '../src/now-playing.mjs';
 import { tempDir } from './helpers/temp-dir.mjs';
 
 const exec = promisify(execFile);
 const win = process.platform === 'win32';
 const wsl = process.platform === 'linux' && /microsoft/i.test(release());
-const windows = win ? (process.env.SystemRoot ?? 'C:\\Windows') : '/mnt/c/Windows';
-const framework = path.join(windows, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe');
-const compiler = existsSync(framework) ? framework : path.join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-const probe = wsl && existsSync(compiler) ? spawnSync(compiler, ['/?'], { timeout: 5000 }) : null;
+const probe = wsl && compiler ? spawnSync(compiler, ['/?'], { timeout: 5000 }) : null;
 const supported = win || probe?.status === 0;
-const powershell = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
-const skip = 'Requires the Windows .NET Framework C# compiler (csc.exe)';
-const pluginDir = fileURLToPath(new URL('../integrations/musicbee/', import.meta.url));
+const skip = 'Requires the Windows .NET Framework compiler (csc.exe)';
 const hostSource = fileURLToPath(new URL('./fixtures/musicbee/FakeHost.cs', import.meta.url));
 const dll = 'mb_AntenaNowPlaying.dll';
 const png = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -42,7 +37,7 @@ async function convert(flag, file) {
 
 async function windowsTemp(t) {
   if (win) return tempDir('antena-musicbee-', t);
-  const { stdout } = await run('powershell.exe', [...powershell, '-Command', '[Console]::Write([IO.Path]::GetTempPath())']);
+  const { stdout } = await exec('cmd.exe', ['/d', '/c', 'echo %TEMP%'], { cwd: '/mnt/c', timeout: 30_000 });
   const root = await convert('-u', stdout.trim().replace(/[\\/]$/, ''));
   const dir = await mkdtemp(path.join(root, 'antena-musicbee-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -70,15 +65,11 @@ async function fetchThroughWindows(url, { method, signal }) {
 test('MusicBee x86 fake host exercises the compiled plug-in and Antena reads it over HTTP', {
   timeout: 120_000, skip: supported ? false : skip,
 }, async t => {
-  assert.ok(existsSync(compiler), 'Windows .NET Framework csc.exe must be present on Windows');
+  assert.ok(compiler, 'Windows .NET Framework csc.exe must be present on Windows');
   const dir = await windowsTemp(t);
   const windowsDir = await convert('-w', dir);
   // .NET Framework can restrict assembly loading from WSL shares.
-  const script = path.join(pluginDir, 'build.ps1');
-  assert.ok(existsSync(script), 'missing MusicBee build script');
-  const build = await convert('-w', script);
-  const { stdout } = await run('powershell.exe', [...powershell, '-File', build, '-OutputDirectory', windowsDir]);
-  assert.match(stdout, /mb_AntenaNowPlaying\.dll/);
+  assert.equal(buildPlugin(dir), path.join(dir, dll));
   const exe = path.join(dir, 'FakeHost.exe');
   await run(compiler, [
     '/nologo', '/warnaserror+', '/langversion:5', '/platform:x86', '/r:System.Web.Extensions.dll',

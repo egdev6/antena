@@ -4,16 +4,10 @@ Comparte el estado, el título, el artista, el álbum y la portada de la pista a
 
 ## Compilar
 
-Desde la raíz del repositorio, en Windows:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\musicbee\build.ps1
-```
-
-O desde WSL:
+Desde la raíz del repositorio, en Windows o en WSL, con Node 24:
 
 ```bash
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PWD/integrations/musicbee/build.ps1")"
+node integrations/musicbee/build.mjs
 ```
 
 El script usa el compilador de .NET Framework incluido en Windows; no necesita SDK ni paquetes. La DLL queda en `integrations/musicbee/build/mb_AntenaNowPlaying.dll`. De momento hay que compilarla; no se ofrece una descarga.
