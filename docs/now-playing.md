@@ -4,7 +4,7 @@
 
 ## MusicBee
 
-1. [Descarga e instala el complemento de Antena](../integrations/musicbee/README.md): `mb_AntenaNowPlaying.zip`, adjunto a la release.
+1. [Instala el complemento de Antena](../integrations/musicbee/README.md). Si la release incluye `mb_AntenaNowPlaying.zip`, descárgalo; si no, compílalo.
 2. En **Editar › Preferencias › Complementos**, habilita **Antena Ahora suena**. El complemento solo escucha en `127.0.0.1` en el mismo Windows que MusicBee.
 3. En Antena, ve a **Widgets › Ahora suena**, escoge **MusicBee**, indica `http://127.0.0.1:8080` (o el puerto que hayas configurado) y guarda. No añadas `/nowplaying`. La conexión la abre Antena, no Meld.
 4. Si el panel indica **Sin conexión**, comprueba que MusicBee esté abierto, que el complemento esté activo y que la URL tenga el puerto correcto. Una pausa no equivale a una desconexión.

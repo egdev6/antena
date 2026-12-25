@@ -429,7 +429,7 @@ Nicks are shown as text, never as markup. The brand icons come from Simple Icons
 
 ### Now playing
 
-In **Widgets › Ahora suena**, choose MusicBee, Spotify or Off, then save. For MusicBee, [download and install Antena’s MusicBee plug-in](integrations/musicbee/README.md), enable it in MusicBee, and use its loopback HTTP address (default `http://127.0.0.1:8080`). For Spotify, create your own Spotify Developer app with redirect URI `http://127.0.0.1:4500/oauth/spotify`, then save its Client ID and connect your account in **Conexiones › Spotify**.
+In **Widgets › Ahora suena**, choose MusicBee, Spotify or Off, then save. For MusicBee, [install Antena’s MusicBee plug-in](integrations/musicbee/README.md) (download it if the release includes it, or build it), enable it in MusicBee, and use its loopback HTTP address (default `http://127.0.0.1:8080`). For Spotify, create your own Spotify Developer app with redirect URI `http://127.0.0.1:4500/oauth/spotify`, then save its Client ID and connect your account in **Conexiones › Spotify**.
 
 Copy `/widget/nowplaying` from the widget page into a transparent browser source in Meld, or use a custom overlay slot with `widget: 'nowplaying'` and `params: { design: 'strip' }`. Choose design A (`card`), B (`vinyl`) or C (`strip`), whether to show the album name or hide the layer on pause, and any CSS override. MCP: `ver_widgets` lists the URL and `editar_widget` with `widget: "nowPlaying"` edits the look. See [setup and known limits](docs/now-playing.md).
 

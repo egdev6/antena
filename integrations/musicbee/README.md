@@ -4,7 +4,7 @@ Comparte el estado, el título, el artista, el álbum y la portada de la pista a
 
 ## Descargar
 
-Descarga `mb_AntenaNowPlaying.zip` en la [página de releases de Antena](https://github.com/egdev6/antena/releases), dentro de **Assets**. Contiene solo la DLL, sin firma de código. Si tu versión no lo incluye, compílalo.
+Si la [release de tu versión de Antena](https://github.com/egdev6/antena/releases) incluye `mb_AntenaNowPlaying.zip` en **Assets**, descárgalo; si no, compílalo. Contiene solo la DLL, sin firma de código.
 
 ## Compilar
 
