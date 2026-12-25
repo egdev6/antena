@@ -17,6 +17,7 @@ import { Bus } from './bus.mjs';
 import { acceptWebSocket } from './ws-stream.mjs';
 import { Twitch } from './twitch.mjs';
 import { YouTube } from './youtube.mjs';
+import { Spotify } from './spotify.mjs';
 import { RawEventLog } from './raw-events.mjs';
 import { YouTubeAutoConnect } from './youtube-auto.mjs';
 import { TwitchChat } from './chat.mjs';
@@ -220,6 +221,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   }
   const bus = new Bus();
   const nowPlaying = new NowPlaying({ fetch: nowPlayingFetch, timers: nowPlayingTimers });
+  const spotify = new Spotify(liveStore, { fetch: nowPlayingFetch });
   const twitch = new Twitch(store, log);
   const youtube = new YouTube(store, log);
   // Registro en bruto de todo lo que envían las plataformas (data/raw-events.jsonl).
@@ -361,6 +363,11 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     const video = videoRecording.status();
     return video ? { ...program.status, videoRecording: video } : program.status;
   };
+  const nowPlayingStatus = () => {
+    const playback = nowPlaying.status();
+    // The connection stays visible in the panel even when Spotify is not the selected source.
+    return { ...playback, account: playback.account ?? spotify.account };
+  };
   const status = () => ({
     twitch: twitch.status, youtube: youtube.status, chat: chat.status, meld: meldStatus(),
     program: { kind: selectedProgram, capabilities: [...program.capabilities].sort() },
@@ -375,7 +382,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
     discord: discord.status(session.data.id),
     scheduleCalendar: scheduleCalendar.status(),
     cursorLogger: cursorLogger.status(),
-    nowPlaying: nowPlaying.status(),
+    nowPlaying: nowPlayingStatus(),
   });
   const pushStatus = () => bus.send('status', status(), ['panel']);
   nowPlaying.on('status', pushStatus);
@@ -1170,6 +1177,10 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   // tu cuenta de YouTube (para escribir): Google vuelve a /oauth/youtube en este mismo servidor
   route('POST', '/api/youtube/auth', async (_, __, _url, req) => ({ url: youtube.authUrl(`http://127.0.0.1:${req.socket.localPort}/oauth/youtube`) }));
   route('POST', '/api/youtube/logout', async () => { await youtube.logout(); return youtube.status; });
+  // Spotify requires an IP literal for loopback; the path stays fixed even on another port.
+  const spotifyConnectionChanged = () => { app.nowPlaying.restart(); pushStatus(); };
+  route('POST', '/api/spotify/auth', async (_, __, _url, req) => ({ url: spotify.authUrl(`http://127.0.0.1:${req.socket.localPort}/oauth/spotify`) }));
+  route('POST', '/api/spotify/logout', async () => { await spotify.logout(); spotifyConnectionChanged(); return { ok: true }; });
 
   // ---------- prompter ----------
   route('GET', '/api/prompter', async () => ({ ...prompter, tabs: PROMPTER_TABS, config: store.config.prompter }));
@@ -1481,6 +1492,17 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(`<!doctype html><meta charset="utf-8"><title>antena · YouTube</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#141518;color:#fff;font:16px system-ui;text-align:center">${html}</body>`);
       }
+      if (req.method === 'GET' && url.pathname === '/oauth/spotify') {
+        let html;
+        try {
+          const p = url.searchParams;
+          const account = await spotify.finishAuth(p.get('code'), p.get('state'), p.get('error'));
+          spotifyConnectionChanged();
+          html = `<h1>Spotify conectado</h1><p>${account ? 'Cuenta: <b>' + escapeHtml(account) + '</b>. ' : ''}Ya puedes cerrar esta pestaña y volver a antena.</p>`;
+        } catch (e) { html = `<h1>No se pudo conectar</h1><p>${escapeHtml(publicMessage(e))}</p>`; }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        return res.end(`<!doctype html><meta charset="utf-8"><title>antena · Spotify</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#141518;color:#fff;font:16px system-ui;text-align:center">${html}</body>`);
+      }
       if (url.pathname === '/api/stream') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         res.write('retry: 2000\n\n');
@@ -1698,6 +1720,7 @@ export async function createApp({ dataDir, mediaDir = process.env.ANTENA_MEDIA |
   };
 
   const app = { latestHistory, server, store, bus, twitch, youtube, chat, meld, program, session, engine, timers, interactive, viewers, nowPlaying, channelTotals, followers, refreshFollowers, teleprompter, interviews, customOverlays, mediaDir, port: null, stopAdmission, closeHttp, isHttpClosing, closeUpgradedConnections, beginAckWindow, captureAckWindow, closeAckWindow, ackWindowPhase, waitIdle: whenIdle, beginLayerHideDrain, drainLayerHides, beginAutoSessionDrain, drainAutoSession, drainChatMetrics, settleChatMetrics, closeCursorLogger: cursorLogger.close };
+  app.nowPlaying.registerSource('spotify', ({ config, fetch }) => spotify.adapter({ config, fetch }));
   const syncNowPlaying = () => nowPlaying.start(liveStore.config);
   server.on('listening', () => { if (!closing) syncNowPlaying(); });
   liveStore.on('change', patch => {
