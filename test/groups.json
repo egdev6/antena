@@ -39,6 +39,7 @@
     "test/engine-timer-clear-characterization.test.mjs",
     "test/event-mapping.test.mjs",
     "test/events-contract.test.mjs",
+    "test/fake-meld-close.test.mjs",
     "test/fake-obs.test.mjs",
     "test/followers-independent-regression.test.mjs",
     "test/followers.test.mjs",
