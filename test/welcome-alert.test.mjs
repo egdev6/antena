@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { youtubeChatMessage } from '../src/alerts.mjs';
+import { openEventStream } from './helpers/event-stream.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(read, check, label) {
@@ -164,14 +165,13 @@ test('S1: disconnected overlays do not leave a phantom queue that suppresses lat
   const h = await until(f.history, a => a.length === 6, 'without an overlay no welcomes are queued');
   assert.equal(h[0].text, 'Primera vez de Guest5 hoy');
   assert.equal((await f.get('/api/session/events')).total, 6);
-  const controller = new AbortController();
+  const stream = await openEventStream(f.base + '/api/stream?client=overlay');
   try {
-    const stream = await fetch(f.base + '/api/stream?client=overlay', { signal: controller.signal });
-    assert.equal(stream.status, 200);
+    assert.equal(stream.response.status, 200);
     await f.message('twitch', 'after-connect', 'AfterConnect');
     const connected = await until(f.history, a => a.length === 7, 'the connected overlay must not inherit phantom welcomes');
     assert.equal(connected[0].text, 'Primera vez de AfterConnect hoy');
-  } finally { controller.abort(); }
+  } finally { await stream.close(); }
 });
 
 test('S7: invalid welcome configuration is rejected without changing saved settings or counters', async t => {

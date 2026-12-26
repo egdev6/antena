@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
+import { openEventStream } from './helpers/event-stream.mjs';
 import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,14 +28,14 @@ test('una variación con acciones cambia la escena de Meld cuando el overlay mue
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
   const { app, base, call, close } = await start();
+  let overlay;
   try {
     await call('POST', '/api/meld/connect', { url: `ws://127.0.0.1:${meldSrv.server.address().port}` });
     for (let i = 0; i < 40 && app.meld.status.state !== 'conectado'; i++) await wait(25);
     assert.equal(app.meld.status.state, 'conectado');
     await call('POST', '/api/alerts/raid/variations', { name: 'Grande', conditions: { minAmount: 50 }, overrides: { actions: [{ kind: 'scene', scene: 'Pantalla' }, { kind: 'layer', layer: 'Alertas', seconds: 0 }] } });
     // un overlay abierto: las acciones esperan a que diga que la alerta se ve
-    const ctrl = new AbortController();
-    const ov = await fetch(base + '/api/stream?client=overlay', { signal: ctrl.signal });
+    overlay = await openEventStream(base + '/api/stream?client=overlay');
     const r = await call('POST', '/api/simulate', { type: 'raid', vars: { user: 'midudev', amount: 120 } });
     assert.equal(r.alert.variation.name, 'Grande');
     await wait(50);
@@ -48,8 +49,7 @@ test('una variación con acciones cambia la escena de Meld cuando el overlay mue
     // desde la API también se maneja Meld
     await call('POST', '/api/meld/scene', { scene: 'Cámara' });
     assert.deepEqual(meldSrv.state.calls.at(-1), [10, 's1']);
-    ctrl.abort(); void ov;
-  } finally { await close(); meldSrv.server.close(); }
+  } finally { await overlay?.close(); await close(); meldSrv.server.close(); }
 });
 
 test('pausa: las alertas esperan en cola y salen al reanudar', async () => {
