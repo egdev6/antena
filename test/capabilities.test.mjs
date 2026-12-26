@@ -141,7 +141,8 @@ test('escenarios/escenarios.mjs: cada pantalla usada está declarada en el manif
   assert.deepEqual(sinDeclarar, [], 'pantallas no declaradas en escenarios/manifest.json');
 });
 
-const archivosDeTomas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html'];
+const archivosDeTomas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html',
+  'public/widgets/question.html', 'public/widgets/tierlist.html'];
 const inicioHtml = '<!doctype html>\r\n';
 const restoHtml = '<link href="/fonts.css" rel="stylesheet">\n<p>Captura</p>\n';
 const htmlConCdn = inicioHtml + '\t<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\r\n' +
@@ -234,10 +235,10 @@ test('prepararTomas: no modifica nada si la exportación está incompleta', asyn
   const raiz = await temporalTomas(t);
   const rutas = await crearCaptura(raiz, archivosDeTomas.slice(0, -1));
   await assert.rejects(prepararTomas({ raiz }), {
-    message: 'prepararTomas necesita una exportación desechable de Antena preparada para capturas. Revisa public/widgets/goal.html.',
+    message: 'prepararTomas necesita una exportación desechable de Antena preparada para capturas. Revisa public/widgets/tierlist.html.',
   });
   for (const ruta of rutas) assert.deepEqual(await readFile(ruta), Buffer.from(htmlConCdn), ruta);
-  await assert.rejects(readFile(path.join(raiz, 'public/widgets/goal.html')), { code: 'ENOENT' });
+  await assert.rejects(readFile(path.join(raiz, archivosDeTomas.at(-1))), { code: 'ENOENT' });
 });
 
 test('las herramientas y prompts del catálogo coinciden con el descubrimiento MCP', async t => {

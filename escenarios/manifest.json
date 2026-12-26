@@ -31,7 +31,8 @@
     "personalizados",
     "temas",
     "redes",
-    "mensajes"
+    "mensajes",
+    "alertaMcp"
   ],
   "fuentes": {
     "origen": "motion-kit/assets",
@@ -408,6 +409,30 @@
         "El orden aleatorio.",
         "El widget dentro de OBS o Meld."
       ]
+    },
+    "mcp-alerta-antes": {
+      "descripcion": "Tarjeta de seguidor de muestra de un tema inactivo recién creado por MCP.",
+      "uso": "Mostrar el texto de partida, antes de editar la alerta por MCP.",
+      "condiciones": [
+        "Tema ficticio creado con crear_tema; la alerta se edita con editar_alerta en el servidor MCP real (stdio) de la misma exportación.",
+        "Vista previa quieta del overlay (still=follow) y mismo encuadre en las dos capturas; el tema activo no cambia."
+      ],
+      "no_cubierto": [
+        "Cambios en el tema activo, alertas reales o programas de emisión.",
+        "El cliente de IA que llama a las herramientas."
+      ]
+    },
+    "mcp-alerta-despues": {
+      "descripcion": "La misma tarjeta con el texto editado por MCP, sin activar el tema.",
+      "uso": "Mostrar el efecto de editar_alerta sobre un tema guardado.",
+      "condiciones": [
+        "Tema ficticio creado con crear_tema; la alerta se edita con editar_alerta en el servidor MCP real (stdio) de la misma exportación.",
+        "Vista previa quieta del overlay (still=follow) y mismo encuadre en las dos capturas; el tema activo no cambia."
+      ],
+      "no_cubierto": [
+        "Cambios en el tema activo, alertas reales o programas de emisión.",
+        "El cliente de IA que llama a las herramientas."
+      ]
     }
   },
   "tomas": {
@@ -461,6 +486,32 @@
       "viewport": {
         "width": 600,
         "height": 420
+      }
+    },
+    "widget-pregunta": {
+      "descripcion": "Una pregunta ficticia del chat entra en el widget Pregunta y se destaca; otra queda en cola hasta que la reemplaza.",
+      "uso": "Mostrar cómo entran y se destacan las preguntas del chat.",
+      "no_cubierto": [
+        "Chat, moderación y programas de emisión reales.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 9,
+      "viewport": {
+        "width": 520,
+        "height": 620
+      }
+    },
+    "widget-tierlist": {
+      "descripcion": "Cinco elementos ficticios pasan de la bandeja a sus filas S, A, B, C y D en el widget Tier list.",
+      "uso": "Mostrar cómo se colocan los elementos y se actualiza el contador del tablero.",
+      "no_cubierto": [
+        "Votación del chat y programas de emisión reales.",
+        "Cambios por MCP."
+      ],
+      "duracion_s": 9,
+      "viewport": {
+        "width": 530,
+        "height": 790
       }
     }
   }
