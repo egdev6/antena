@@ -38,6 +38,7 @@
     "test/engine-sent-actions.test.mjs",
     "test/engine-timer-clear-characterization.test.mjs",
     "test/event-mapping.test.mjs",
+    "test/event-stream.test.mjs",
     "test/events-contract.test.mjs",
     "test/fake-meld-close.test.mjs",
     "test/fake-obs.test.mjs",
