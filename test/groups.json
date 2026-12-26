@@ -362,6 +362,7 @@
     "test/obs-meld-only.test.mjs",
     "test/obs-secret-leak.test.mjs",
     "test/obs-wiring.test.mjs",
+    "test/orphan-chrome-browser.test.mjs",
     "test/program-aliases.test.mjs",
     "test/program-wiring.test.mjs",
     "test/push-export-verifier.test.mjs",
