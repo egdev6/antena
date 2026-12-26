@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
+import { settleApp } from './helpers/temp-dir.mjs';
 import { closeAll, closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, buttonByText, clickWhen } from './helpers/react-browser.mjs';
 
 // Los inputs controlados de React necesitan el setter nativo + evento input.
@@ -74,6 +75,9 @@ test('atajos React: crear, editar, probar y borrar un atajo desde el panel', { t
     await waitDom(c, `document.body.textContent.includes('Aún no tienes atajos')`, { timeoutMs: 9000 });
     assert.equal(custom().length, 0, 'el atajo se borró de la configuración del servidor');
   } finally {
-    await closeAll(() => chrome && closeChrome(chrome), () => new Promise(r => app.server.close(r)));
+    await closeAll(() => chrome && closeChrome(chrome), async () => {
+      await new Promise(r => app.server.close(r));
+      await settleApp(app); // a session write landing after the removal would recreate the directory
+    });
   }
 });
