@@ -11,7 +11,7 @@ import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -46,7 +46,7 @@ test('slots compose the real chat, move, exit, re-enter, and reject a URL', { ti
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
   const dataDir = await tempDir('antena-slots-e2e-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -83,7 +83,7 @@ test('slots compose the real chat, move, exit, re-enter, and reject a URL', { ti
     assert.equal(await evaluateChrome(c, `${chat}.contentDocument.body.textContent.includes('real slot message')`), true);
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => meldSrv.server.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -92,7 +92,7 @@ test('un overlay propio recibe la alerta por el SDK dentro del marco opaco', { t
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
   const dataDir = await tempDir('egdev-custom-browser-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -130,7 +130,7 @@ test('un overlay propio recibe la alerta por el SDK dentro del marco opaco', { t
     assert.equal(hit.searchParams.get('title'), 'Nuevo seguidor');
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -139,7 +139,7 @@ test('theme identity and per-overlay CSS reach the sandbox live without reloadin
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
   const dataDir = await tempDir('egdev-custom-theme-browser-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -174,7 +174,7 @@ test('theme identity and per-overlay CSS reach the sandbox live without reloadin
     assert.deepEqual((await api('GET', `/api/custom-overlays/${overlay.id}`)).overlay, overlay);
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -183,7 +183,7 @@ test('SDK theme observers never see mixed identity, look or themed CSS during a 
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
   const dataDir = await tempDir('egdev-custom-atomic-browser-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -219,7 +219,7 @@ test('SDK theme observers never see mixed identity, look or themed CSS during a 
     assert.deepEqual((await api('GET', `/api/custom-overlays/${id}`)).overlay, overlay);
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -230,7 +230,7 @@ test('probar_overlay: la prueba llega al marco de su capa y a ninguna otra', { t
   if (!bin) return t.skip('sin Chrome local; define CHROME_PATH para ejecutar la prueba de navegador');
   const back = await recorder();
   const dataDir = await tempDir('egdev-custom-probar-browser-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -272,7 +272,7 @@ test('probar_overlay: la prueba llega al marco de su capa y a ninguna otra', { t
     assert.equal(seen.searchParams.get('current'), String(current));
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -286,7 +286,7 @@ test('S11b: antena.run aprobado ejecuta la acción y Meld cambia de escena', { t
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
   const dataDir = await tempDir('egdev-custom-action-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -315,7 +315,7 @@ test('S11b: antena.run aprobado ejecuta la acción y Meld cambia de escena', { t
     assert.equal(app.meld.session().scenes.find(s => s.current).name, 'Pantalla');
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(), () => meldSrv.server.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -327,7 +327,7 @@ test('S11b: antena.run sin aprobación rechaza la promesa y no toca Meld', { tim
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
   const dataDir = await tempDir('egdev-custom-action-denied-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -356,7 +356,7 @@ test('S11b: antena.run sin aprobación rechaza la promesa y no toca Meld', { tim
     assert.equal(app.meld.session().scenes.find(s => s.current).name, 'Cámara');
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(), () => meldSrv.server.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });
 
@@ -368,7 +368,7 @@ test('un overlay propio recibe por el SDK la escena al aire y sus cambios', { ti
   const meldSrv = fakeMeld();
   await new Promise(r => meldSrv.server.listen(0, '127.0.0.1', r));
   const dataDir = await tempDir('egdev-custom-scene-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -401,6 +401,6 @@ test('un overlay propio recibe por el SDK la escena al aire y sus cambios', { ti
     assert.ok(sw >= 0 && conf > sw, `sceneSwitch llega antes que scene: ${JSON.stringify(after)}`);
   } finally {
     await closeAll(() => chrome && closeChrome(chrome), () => back.close(), () => meldSrv.server.close(),
-      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); });
+      () => { app.viewers.stop(); app.meld.stop(); app.server.closeAllConnections(); app.server.close(); }, () => settleApp(app));
   }
 });

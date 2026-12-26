@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage, waitDom } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const route = '/api/widgets/chat/variants';
 const q = x => JSON.stringify(x);
@@ -81,7 +81,8 @@ async function fixture(t) {
       app.teleprompter.stop(); app.viewers.stop(); app.meld.stop(); app.timers.stop();
       app.engine.flushScheduledSends(); app.server.closeAllConnections();
     }, () => new Promise(resolve => app.server.close(resolve)),
-    () => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    () => settleApp(app),
+    () => rm(dir, { recursive: true, force: true }));
   });
   await new Promise((resolve, reject) => {
     app.server.once('error', reject); app.server.listen(0, '127.0.0.1', resolve);

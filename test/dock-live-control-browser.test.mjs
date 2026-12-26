@@ -10,7 +10,7 @@ import { createApp } from '../src/server.mjs';
 import { fakeMeld } from './helpers/fake-meld.mjs';
 import { closeChrome, openChromePage, skipIfNoBrowserOrUi, waitDom, buttonByText, clickWhen } from './helpers/react-browser.mjs';
 import { evaluateChrome } from './helpers/chrome-dom.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const LONG_VERTICAL = 'Invitado con la pantalla compartida y el chat encima de la cámara [Vertical]';
 
@@ -53,10 +53,10 @@ async function start(t) {
     app.timers.stop();
     app.interactive.quiesceVoteTimer();
     await app.interactive.drainDraws().catch(() => {});
-    await app.interactive.flush().catch(() => {});
     await new Promise(r => { app.meld.stop(); app.server.closeAllConnections(); app.server.close(r); });
+    await settleApp(app);
     await new Promise(r => meld.server.close(r));
-    await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+    await rm(dataDir, { recursive: true, force: true });
   });
   return { bin, app, base, meld, api };
 }
