@@ -1,11 +1,12 @@
 // Escenarios web de Antena. El arnés proporciona un export compilado, datos temporales,
 // Chromium y el grabador. Se ejecuta la app real; las lecturas externas son ficticias.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants, readFileSync } from 'node:fs';
 import { access, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 export async function arrancar({ raiz, datos }) {
@@ -41,7 +42,7 @@ export async function arrancar({ raiz, datos }) {
       return response.json();
     };
     await api('PUT', '/api/config', { panel: { onboardingDone: true } });
-    return { app, base, api, yt, parar };
+    return { app, base, api, yt, raiz, parar };
   } catch (error) {
     await parar().catch(() => {});
     throw error;
@@ -806,9 +807,125 @@ async function mensajes(S, h) {
   await live.close();
 }
 
+// Servidor MCP real de la exportación, por stdio. El proceso hijo no hereda la guarda de red del
+// arnés: su fetch solo puede llegar a esta instancia, y ANTENA_NO_EMBED impide que arranque otra app.
+const MCP_FETCH = `
+const fetchReal = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  if (new URL(url).origin !== process.env.ANTENA_URL) throw new Error('Origen MCP no permitido');
+  return fetchReal(url, { ...init, redirect: 'error' });
+};`;
+const MCP_TEXTO = 'Alerta editada por MCP';
+const MCP_TARJETA = '.alert-card.on .card';
+
+async function conPlazoMcp(trabajo, paso) {
+  let reloj;
+  try {
+    return await Promise.race([trabajo, new Promise((_, reject) => {
+      reloj = setTimeout(() => reject(new Error(`Se agotó el plazo MCP: ${paso}.`)), 7000);
+    })]);
+  } finally { clearTimeout(reloj); }
+}
+
+async function conMcp(S, h, usar) {
+  h.assert.match(S.base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const { version } = JSON.parse(await readFile(path.join(S.raiz, 'package.json'), 'utf8'));
+  const hijo = spawn(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(MCP_FETCH)}`, 'src/mcp.mjs'], {
+    cwd: S.raiz, env: { ANTENA_URL: S.base, ANTENA_NO_EMBED: '1' }, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const cerrado = once(hijo, 'close');
+  const prematuro = cerrado.then(([code, signal]) => { throw new Error(`MCP se cerró antes de responder (${signal || code}).`); });
+  prematuro.catch(() => {});
+  const lineas = createInterface({ input: hijo.stdout });
+  const respuestas = lineas[Symbol.asyncIterator]();
+  hijo.stdin.on('error', () => {}); // El callback de write informa del error.
+  const enviar = msg => new Promise((resolve, reject) => hijo.stdin.write(
+    JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n', error => error ? reject(error) : resolve()));
+  let id = 0;
+  const rpc = async (method, params) => {
+    const actual = ++id;
+    await conPlazoMcp(enviar({ id: actual, method, params }), method);
+    const { value } = await conPlazoMcp(Promise.race([respuestas.next(), prematuro]), method);
+    h.assert.ok(value, `MCP sin respuesta para ${method}`);
+    const respuesta = JSON.parse(value);
+    h.assert.equal(respuesta.id, actual);
+    h.assert.ok(respuesta.result, respuesta.error?.message);
+    return respuesta.result;
+  };
+  let correcto = false;
+  try {
+    const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'captura', version: '1' } });
+    h.assert.deepEqual(init.serverInfo, { name: 'antena', version });
+    await conPlazoMcp(enviar({ method: 'notifications/initialized' }), 'initialized');
+    await usar(async (name, args) => {
+      const result = await rpc('tools/call', { name, arguments: args });
+      const texto = result.content?.[0]?.text;
+      h.assert.ok(!result.isError && texto, `${name}: ${texto || 'sin contenido'}`);
+      return JSON.parse(texto);
+    });
+    correcto = true;
+  } finally {
+    // Un fallo al cerrar no debe tapar el error original.
+    hijo.stdin.end();
+    try {
+      const [code, signal] = await conPlazoMcp(cerrado, 'cerrar stdio');
+      if (correcto) h.assert.deepEqual([code, signal], [0, null]);
+    } catch (error) {
+      if (correcto) throw error;
+    } finally {
+      if (hijo.exitCode === null && hijo.signalCode === null) hijo.kill('SIGKILL');
+      lineas.close();
+    }
+  }
+}
+
+async function alertaMcp(S, h) {
+  const temaActivo = async () => (await S.api('GET', '/api/themes')).themes.find(t => t.active).id;
+  const activoAntes = await temaActivo();
+  const alertaAntes = (await S.api('GET', '/api/alerts/follow')).config;
+  await conMcp(S, h, async llamar => {
+    const { theme } = await llamar('crear_tema', { nombre: 'Muestra MCP ficticia' });
+    h.assert.equal(theme.active, false);
+    const id = encodeURIComponent(theme.id);
+    const { alert } = await S.api('GET', `/api/themes/${id}/preview?type=follow`);
+    h.assert.notEqual(alert.text, MCP_TEXTO);
+    const ctx = await h.contexto(S.base, { width: 1080, height: 600 });
+    try {
+      const page = await ctx.newPage(), rec = new h.Rec(page, 'mcp');
+      const abrir = async texto => {
+        h.assert.equal((await page.goto(`${S.base}/overlay?still=follow&previewTheme=${id}`)).status(), 200);
+        await page.locator(`${MCP_TARJETA} .alert-name`).getByText(texto, { exact: true }).waitFor();
+        h.assert.equal(await page.locator('html').getAttribute('data-tema'), theme.id);
+        await page.locator(MCP_TARJETA).evaluate(async card => {
+          await document.fonts.ready;
+          await Promise.all(card.getAnimations({ subtree: true })
+            .filter(a => a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime) &&
+              !a.effect.target?.closest?.('.timer')).map(a => a.finished));
+        });
+      };
+      await abrir(alert.text);
+      // El ajuste del texto cambia el alto de la tarjeta: mismo encuadre para poder comparar las dos.
+      const clip = await clipVisible(page, MCP_TARJETA, h, 32);
+      await rec.foto('mcp-alerta-antes', { clip, omitBackground: true, pantalla: 'mcp-alerta-antes',
+        accion: 'Crear un tema inactivo por MCP y abrir su vista previa', resultado: `La alerta de muestra dice «${alert.text}»`,
+        elementos: { tarjeta: MCP_TARJETA } });
+      await llamar('editar_alerta', { tema: theme.id, tipo: 'follow', cambios: { text: MCP_TEXTO } });
+      await abrir(MCP_TEXTO);
+      const box = await page.locator(MCP_TARJETA).boundingBox();
+      h.assert.ok(box && box.x >= clip.x && box.y >= clip.y && box.x + box.width <= clip.x + clip.width &&
+        box.y + box.height <= clip.y + clip.height, 'la tarjeta editada no cabe en el encuadre común');
+      await rec.foto('mcp-alerta-despues', { clip, omitBackground: true, pantalla: 'mcp-alerta-despues',
+        accion: 'Editar por MCP el texto de la alerta de seguidor y volver a abrir la vista previa', resultado: `La alerta de muestra dice «${MCP_TEXTO}»`,
+        elementos: { tarjeta: MCP_TARJETA } });
+      h.assert.equal(await temaActivo(), activoAntes);
+      h.assert.deepEqual((await S.api('GET', '/api/alerts/follow')).config, alertaAntes);
+    } finally { await ctx.close(); }
+  });
+}
+
 export const secciones = {
   dock, atajos, youtube, seguridad, ademas, entrevista, bienvenida, bienvenidaVuelve, racha,
-  regalos, registro, emision, personalizados, temas, redes, mensajes,
+  regalos, registro, emision, personalizados, temas, redes, mensajes, alertaMcp,
 };
 
 // En la exportación de vídeo se usan las fuentes locales y no se solicita su CDN.
@@ -816,7 +933,8 @@ export const secciones = {
 export async function prepararTomas({ raiz }) {
   const noPreparada = 'prepararTomas necesita una exportación desechable de Antena preparada para capturas.';
   const exportacion = await realpath(raiz).catch(cause => { throw new Error(noPreparada, { cause }); });
-  const paginas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html'];
+  const paginas = ['public/overlay.html', 'public/widgets/chat.html', 'public/widgets/goal.html',
+    'public/widgets/question.html', 'public/widgets/tierlist.html'];
   for (let dir = exportacion; ; dir = path.dirname(dir)) {
     // .git puede ser un directorio o un archivo (worktree enlazado).
     const git = await lstat(path.join(dir, '.git')).catch(cause => {
@@ -914,6 +1032,43 @@ const grabaciones = {
       h.assert.equal((await S.api('POST', '/api/chat/simulate', msg)).ok, true);
       await page.locator('.msg .text').filter({ hasText: msg.text }).waitFor({ timeout: 2000 });
     }
+  },
+  async 'widget-pregunta'(S, page, h) {
+    await S.api('PUT', '/api/interactive/config', { questions: { confirmInChat: false, css: FONDO_VIDEO } });
+    await page.goto(S.base + '/widget/question');
+    await page.locator('html[data-tema]').waitFor({ state: 'attached' });
+    const tarjeta = page.locator('#q.on');
+    const preguntar = async (user, platform, text) => {
+      const { ok } = await S.api('POST', '/api/chat/simulate', { user, platform, text: `!pregunta ${text}` });
+      h.assert.equal(ok, true);
+    };
+    const destacar = async text => {
+      await S.api('POST', '/api/questions/show', {});
+      await tarjeta.locator('#text').getByText(text, { exact: true }).waitFor();
+    };
+    const primera = '¿Cómo eliges qué enseñar primero?', segunda = '¿Qué micro usas para el directo?';
+    await h.sleep(1100);
+    await preguntar('Demo Uno', 'twitch', primera);
+    await destacar(primera);
+    await h.sleep(2000);
+    await preguntar('Demo Dos', 'youtube', segunda);
+    await tarjeta.locator('#count').getByText('1 en cola', { exact: true }).waitFor();
+    await h.sleep(1800);
+    await destacar(segunda);
+  },
+  async 'widget-tierlist'(S, page, h) {
+    const puestos = [['Cámara', 's'], ['Micro', 'a'], ['Luz', 'b'], ['Brazo', 'c'], ['Fondo', 'd']];
+    await S.api('PUT', '/api/interactive/config', { tierlist: { css: FONDO_VIDEO } });
+    const { tierlist } = await S.api('POST', '/api/tierlists', { title: 'Mi equipo', items: puestos.map(([item]) => item) });
+    await page.goto(S.base + '/widget/tierlist');
+    const contador = page.locator('#board.on #hint');
+    await contador.getByText('0 / 5 colocados', { exact: true }).waitFor();
+    for (const [item, tier] of puestos) {
+      await h.sleep(1250);
+      await S.api('POST', `/api/tierlists/${encodeURIComponent(tierlist.id)}/place`, { item, tier });
+      await page.locator(`#rows .tier-${tier} .chip`).getByText(item, { exact: true }).waitFor();
+    }
+    await contador.getByText('5 / 5 colocados', { exact: true }).waitFor();
   },
 };
 

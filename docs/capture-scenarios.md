@@ -12,7 +12,8 @@ por captura.
 ## Cobertura
 
 El manifiesto conserva los 32 IDs de captura del perfil de Antena 0.21 de
-Montaje y las cuatro tomas web de 0.21.1.
+Montaje y las cuatro tomas web de 0.21.1. Desde la versión 0.30.0 añade las
+tomas `widget-pregunta` y `widget-tierlist`, y la alerta editada por MCP.
 
 | Escenario | Pantallas |
 | --- | --- |
@@ -24,9 +25,17 @@ Montaje y las cuatro tomas web de 0.21.1.
 | Temas | `apariencia.temas`, `apariencia.temas.activar` |
 | Widgets | `widgets.redes-sociales`, `widget.redes-sociales`, `widgets.mensajes-en-pantalla`, `widget.mensajes-en-pantalla` |
 | Registro | `registro.directos` |
+| Alerta editada por MCP | `mcp-alerta-antes`, `mcp-alerta-despues` |
 
 Las tomas son `alerta-overlay` (8 s), `temas-en-vivo` (10 s),
-`widget-rotador` (9 s) y `chat-demo` (7 s).
+`widget-rotador` (9 s), `chat-demo` (7 s), `widget-pregunta` (9 s) y
+`widget-tierlist` (9 s).
+
+La sección `alertaMcp` arranca el servidor MCP real de la exportación
+(`src/mcp.mjs`, por stdio) contra la instancia del escenario. Crea un tema
+inactivo con `crear_tema`, cambia su alerta de seguidor con `editar_alerta` y
+captura la vista previa antes y después. El proceso MCP solo puede hacer
+peticiones a esa instancia y no arranca otra.
 
 Con el panel de 0.25 se muestra la vista previa en vivo en la tarjeta de
 Personalizados, la pregunta de entrevista sin media sobre fondo transparente
@@ -52,9 +61,10 @@ anidada en otro checkout, como las exportaciones de Montaje bajo `.montaje/`,
 si sus archivos no están rastreados, estén ignorados o no. Si detecta `.git`
 en `raiz` o sus ancestros (incluidos los worktrees enlazados), el hook consulta
 el índice de Git y se detiene si no puede comprobarlo o si está rastreado
-alguno de los tres HTML: `public/overlay.html`, `public/widgets/chat.html` y
-`public/widgets/goal.html`. Sin `.git`, no ejecuta Git. Antes de escribir,
-comprueba que los tres sean archivos regulares sin enlaces, que se puedan leer
+alguno de los cinco HTML: `public/overlay.html`, `public/widgets/chat.html`,
+`public/widgets/goal.html`, `public/widgets/question.html` y
+`public/widgets/tierlist.html`. Sin `.git`, no ejecuta Git. Antes de escribir,
+comprueba que los cinco sean archivos regulares sin enlaces, que se puedan leer
 y que los que vaya a modificar se puedan escribir.
 
 Al editar un escenario, actualiza el manifiesto y su entrada en el contrato.

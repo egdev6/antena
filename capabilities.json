@@ -4617,6 +4617,24 @@
       "since": "0.26.0"
     },
     {
+      "id": "mcp-alerta-antes",
+      "kind": "scenario",
+      "purpose": "Tarjeta de seguidor de muestra de un tema inactivo recién creado por MCP.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.30.0"
+    },
+    {
+      "id": "mcp-alerta-despues",
+      "kind": "scenario",
+      "purpose": "La misma tarjeta con el texto editado por MCP, sin activar el tema.",
+      "limits": {
+        "mode": "web"
+      },
+      "since": "0.30.0"
+    },
+    {
       "id": "overlay.alerta.bienvenida",
       "kind": "scenario",
       "purpose": "Overlay real con la alerta Bienvenida de primera visita y su variación Vuelve.",
@@ -4730,6 +4748,20 @@
       "since": "0.26.0"
     },
     {
+      "id": "widget-pregunta",
+      "kind": "scenario",
+      "purpose": "Una pregunta ficticia del chat entra en el widget Pregunta y se destaca; otra queda en cola hasta que la reemplaza.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 9,
+        "viewport": {
+          "width": 520,
+          "height": 620
+        }
+      },
+      "since": "0.30.0"
+    },
+    {
       "id": "widget-rotador",
       "kind": "scenario",
       "purpose": "La tarjeta animada de Mensajes en pantalla rota entre dos avisos ficticios.",
@@ -4742,6 +4774,20 @@
         }
       },
       "since": "0.26.0"
+    },
+    {
+      "id": "widget-tierlist",
+      "kind": "scenario",
+      "purpose": "Cinco elementos ficticios pasan de la bandeja a sus filas S, A, B, C y D en el widget Tier list.",
+      "limits": {
+        "mode": "web",
+        "durationSeconds": 9,
+        "viewport": {
+          "width": 530,
+          "height": 790
+        }
+      },
+      "since": "0.30.0"
     },
     {
       "id": "widget.entrevista",
