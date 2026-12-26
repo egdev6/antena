@@ -195,6 +195,7 @@ test('persistencia: lo importado y lo activo sobreviven a reiniciar la app', asy
   const { raw, app, dataDir } = await start(t);
   await raw('POST', '/api/interviews/import', VALID);
   await raw('POST', '/api/interviews/select', { id: 'ana-garcia-ia', itemId: 'q2' });
+  await app.session.flush();   // its deferred save must not land under the second app
   const app2 = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), push: {}, log: () => {} });
   await new Promise(r => app2.server.listen(0, '127.0.0.1', r));
   t.after(async () => { await new Promise(r => { app2.teleprompter.stop(); app2.meld.stop(); app2.server.closeAllConnections(); app2.server.close(r); }); await settleApp(app2); });

@@ -12,7 +12,7 @@ import { createApp } from '../src/server.mjs';
 import { observeChromeStartup, chromePortFileDiagnostic, chromeTargetDiagnostic } from './helpers/chrome-startup.mjs';
 import { evaluateChrome, waitChromeDom, chromeDiagnosticEvent } from './helpers/chrome-dom.mjs';
 import { closeAll, closeChrome } from './helpers/react-browser.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 // El panel React requiere app/dist compilado; el servidor ya no tiene panel clásico de repliegue.
 
@@ -23,7 +23,8 @@ async function start() {
   const port = app.server.address().port;
   const close = async () => {
     await new Promise(r => { app.timers.stop(); app.server.closeAllConnections(); app.server.close(r); });
-    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await settleApp(app);
+    await rm(dataDir, { recursive: true, force: true });
   };
   return { app, port, close };
 }
@@ -217,9 +218,9 @@ test('sd/agradecido marca el más antiguo pendiente y salta los ya agradecidos',
 
 test('mutaciones: IPv6 loopback sigue siendo same-origin', async t => {
   const dataDir = await tempDir('egdev-rg6-');
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
-  const close = async () => { app.timers.stop(); app.server.closeAllConnections(); await new Promise(r => app.server.close(() => r())); };
+  const close = async () => { app.timers.stop(); app.server.closeAllConnections(); await new Promise(r => app.server.close(() => r())); await settleApp(app); };
   const up = await new Promise(r => { app.server.once('error', () => r(false)); app.server.listen(0, '::1', () => r(true)); });
   if (!up) { await close().catch(() => {}); t.skip('sin loopback IPv6 en este entorno'); return; }
   const port = app.server.address().port;

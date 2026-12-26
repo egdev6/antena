@@ -9,7 +9,7 @@ import { RawEventLog } from '../src/raw-events.mjs';
 import { YouTube } from '../src/youtube.mjs';
 import { Twitch } from '../src/twitch.mjs';
 import { createApp } from '../src/server.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const tmp = () => tempDir('antena-raw-');
 const lines = async file => (await readFile(file, 'utf8')).trim().split('\n').map(l => JSON.parse(l));
@@ -101,13 +101,12 @@ test('Twitch registra cada notificación con handled según si se normaliza', ()
 
 test('createApp escribe los eventos de plataforma en data/raw-events.jsonl', async t => {
   const dataDir = await tmp();
-  // Windows: the follow also saves the session; retry the cleanup while that write settles
-  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const app = await createApp({ dataDir, mediaDir: path.join(dataDir, 'media'), log: () => {} });
   t.after(async () => {
     await new Promise(r => { app.server.closeAllConnections(); app.server.close(r); });
-    await app.session.flush();
     await app.channelTotals?.flush().catch(() => {});
+    await settleApp(app);   // the follow also saves the session
+    await rm(dataDir, { recursive: true, force: true });
   });
   app.twitch.emitEvent('m1', 'channel.follow', { user_name: 'Ana' });
   await app.twitch.rawLog.flush();
