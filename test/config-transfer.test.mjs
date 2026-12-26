@@ -26,7 +26,13 @@ async function fixture(t, extra = {}) {
   await chmod(config, 0o640);
   await writeFile(credentials, JSON.stringify(seed));
   const app = await createApp({ dataDir, mediaDir, push: {}, log: () => {} });
-  t.after(async () => { app.teleprompter.stop(); app.viewers.stop(); app.timers.stop(); await app.program.quiesceClose(); app.program.dispose(); await app.closeHttp(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => {
+    app.teleprompter.stop(); app.viewers.stop(); app.timers.stop();
+    // A failed close still fails the test, but must not leave a listener that keeps the file alive.
+    try { await app.program.quiesceClose(); } finally {
+      app.program.dispose(); await app.closeHttp(); await rm(root, { recursive: true, force: true });
+    }
+  });
   await listen(app.server);
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const call = async (method, url, body, headers = {}) => {
@@ -423,11 +429,14 @@ test('tema y config se reenvían por SSE tras aplicar', async t => {
 });
 
 for (const kind of ['meld', 'obs']) test(`${kind}: reconecta solo cuando cambia su configuración`, async t => {
-  const fake = kind === 'meld' ? fakeMeld() : fakeObs(); let upgrades = 0;
+  // After hooks run in order: the app closes first, while the peer can still answer. The other
+  // way round, a handshake pending at that moment is rejected and the app's close fails (#237).
+  const f = await fixture(t);
+  const fake = kind === 'meld' ? fakeMeld(undefined, { initDelayMs: 60 }) : fakeObs(); let upgrades = 0;
   const sockets = new Set(); fake.server.on('connection', s => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
   fake.server.on('upgrade', () => upgrades++); await listen(fake.server);
   t.after(async () => { for (const s of sockets) s.destroy(); if (kind === 'obs') await fake.close(); else await new Promise(r => fake.server.close(r)); });
-  const f = await fixture(t), url = `ws://127.0.0.1:${fake.server.address().port}`;
+  const url = `ws://127.0.0.1:${fake.server.address().port}`;
   await f.ok('PUT', '/api/config', kind === 'meld' ? { meld: { enabled: true, url } } : { program: { kind: 'obs' }, obs: { url } });
   await wait(() => upgrades === 1); const file = await exp(f);
   file.config.overlay.volume = 0.8; assert.equal((await apply(f, file)).status, 200);
