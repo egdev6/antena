@@ -27,7 +27,13 @@ async function until(fn, label, ms = 4000) {
   while (Date.now() < end) { const value = await fn(); if (value) return value; await sleep(10); }
   assert.fail(`timeout: ${label}`);
 }
-async function fixture(t, { reply = { code: 200, body: EVENT }, patchOk = true, push = false, timeoutMs = 80 } = {}) {
+async function settle(app) {
+  app.viewers.halt(); await app.youtube.quiescePoll().catch(() => {});
+  await app.drainAutoSession().catch(() => {}); await app.drainChatMetrics().catch(() => {});
+  await app.session.flush().catch(() => {}); app.program.stop(); app.program.dispose();
+  app.server.closeAllConnections(); app.closeUpgradedConnections(); await app.closeHttp().catch(() => {});
+}
+async function fixture(t, { reply = { code: 200, body: EVENT }, patchOk = true, push = false, timeoutMs = 80, create = createApp } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'ant-schedule-'));
   const logs = [], requests = [], youtubeCalls = [], patches = [], pushed = [];
   const meld = fakeMeld();
@@ -43,20 +49,20 @@ async function fixture(t, { reply = { code: 200, body: EVENT }, patchOk = true, 
     pushed.push(JSON.parse(Buffer.concat(chunks).toString()));
     res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"result":"stored"}');
   });
+  // Registered before anything listens, so a setup that fails half-way still releases it all.
+  let app;
+  t.after(async () => {
+    try { if (app) await settle(app); } finally {
+      for (const server of [calendar, meld.server, receiver]) server.closeAllConnections();
+      await Promise.all([meld.close(), ...[calendar, receiver].map(server => new Promise(resolve => server.close(resolve)))]);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   await Promise.all([listen(meld.server), listen(calendar), listen(receiver)]);
   const calendarUrl = `http://127.0.0.1:${calendar.address().port}`;
-  const app = await createApp({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'),
+  app = await create({ dataDir: path.join(root, 'data'), mediaDir: path.join(root, 'media'),
     log: (...args) => logs.push(args.join(' ')), scheduleCalendarTimeoutMs: timeoutMs,
     push: push ? { url: `http://127.0.0.1:${receiver.address().port}`, token: 'synthetic-push' } : {} });
-  t.after(async () => {
-    app.viewers.halt(); await app.youtube.quiescePoll().catch(() => {});
-    await app.drainAutoSession().catch(() => {}); await app.drainChatMetrics().catch(() => {});
-    await app.session.flush().catch(() => {}); app.program.stop(); app.program.dispose();
-    app.server.closeAllConnections(); app.closeUpgradedConnections(); await app.closeHttp().catch(() => {});
-    for (const server of [calendar, meld.server, receiver]) server.closeAllConnections();
-    await Promise.all([calendar, meld.server, receiver].map(server => new Promise(resolve => server.close(resolve))));
-    await rm(root, { recursive: true, force: true });
-  });
   app.youtube.poll = () => {};
   app.youtube.api = async (pathname, params) => {
     youtubeCalls.push({ pathname, params });
@@ -96,6 +102,17 @@ async function fixture(t, { reply = { code: 200, body: EVENT }, patchOk = true, 
   };
   return { app, base, root, calendarUrl, requests, youtubeCalls, patches, pushed, logs, call, ok, enable, start, end, meld };
 }
+
+// #237: a leaked listener keeps this file's process alive after its tests end, and the per-test
+// timeout cannot cut that. A failed setup must therefore close what it had already opened.
+test('fixture: a setup that fails half-way leaves no listener that keeps the file alive', async () => {
+  const listeners = () => process.getActiveResourcesInfo().filter(name => name === 'TCPServerWrap').length;
+  const hooks = [], before = listeners();
+  const create = async () => { assert.equal(listeners(), before + 3); throw new Error('synthetic setup failure'); };
+  await assert.rejects(fixture({ after: hook => hooks.push(hook) }, { create }), /synthetic setup failure/);
+  for (const hook of hooks) await hook();
+  assert.equal(listeners(), before);
+});
 
 test('S2/S6: disabled by default makes no calendar request and preserves YouTube search', async t => {
   const f = await fixture(t); const cfg = await f.ok('GET', '/api/config');

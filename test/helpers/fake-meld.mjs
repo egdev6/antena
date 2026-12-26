@@ -44,7 +44,11 @@ export function fakeMeld(items, options = {}) {
     return true;
   };
   const server = http.createServer();
+  const sockets = new Set();   // upgraded: closeAllConnections() no longer sees them
   server.on('upgrade', (req, sock) => {
+    sockets.add(sock);
+    sock.on('error', () => {});   // the client may vanish at any time
+    sock.on('close', () => sockets.delete(sock));
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     const sendWs = obj => {
@@ -94,6 +98,11 @@ export function fakeMeld(items, options = {}) {
   return {
     server, state,
     goLive: () => {},
+    /** Stop listening and drop every upgraded connection, so none keeps the process alive. */
+    close() {
+      for (const sock of sockets) sock.destroy();
+      return new Promise(resolve => server.close(() => resolve()));
+    },
     /** Publish a streaming property update through the same WebChannel as Meld. */
     setStreaming(value) {
       state.streaming = !!value;
