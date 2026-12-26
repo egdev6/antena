@@ -71,7 +71,9 @@ export function fakeMeld(items, options = {}) {
         buf = buf.subarray(off + 4 + len);
         if (op === 8) { sock.end(); return; }
         const m = JSON.parse(payload.toString());
-        if (m.type === 3) sendWs({ type: 10, id: m.id, data: { meld: { methods, signals, properties: [
+        // options.initDelayMs: a slow Meld, whose handshake is still pending meanwhile.
+        const reply = obj => options.initDelayMs ? setTimeout(() => { if (!sock.destroyed) sendWs(obj); }, options.initDelayMs) : sendWs(obj);
+        if (m.type === 3) reply({ type: 10, id: m.id, data: { meld: { methods, signals, properties: [
           [1, 'session', ['sessionChanged', 5], state.session], [2, 'isStreaming', ['isStreamingChanged', 6], state.streaming], [3, 'version', [], 2],
         ] } } });
         if (m.type === 6) {
