@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { observeChromeStartup, chromePortFileDiagnostic, chromeTargetDiagnostic } from './helpers/chrome-startup.mjs';
 import { evaluateChrome, waitChromeDom, chromeDiagnosticEvent } from './helpers/chrome-dom.mjs';
-import { closeAll, closeChrome } from './helpers/react-browser.mjs';
+import { EXIT_WITH_PARENT, closeAll, closeChrome } from './helpers/react-browser.mjs';
 import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 // El panel React requiere app/dist compilado; el servidor ya no tiene panel clásico de repliegue.
@@ -305,11 +305,12 @@ async function openPrompter(bin, url) {
   const chrome = { profile };
   const diagnose = true; // stderr acotado también en Windows, sin relajar sandbox.
   try {
-    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--disable-gpu', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], {
-      stdio: diagnose ? ['ignore', 'ignore', 'pipe'] : 'ignore',
+    const child = chrome.child = spawn(bin, ['--headless=new', '--remote-debugging-port=0', EXIT_WITH_PARENT.arg, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--disable-gpu', '--mute-audio', '--host-resolver-rules=MAP * 127.0.0.1, EXCLUDE 127.0.0.1', 'about:blank'], {
+      stdio: ['ignore', 'ignore', diagnose ? 'pipe' : 'ignore', ...EXIT_WITH_PARENT.stdio],
       // Keep Chrome's own POSIX temp entries inside the profile closeChrome removes.
       env: process.platform === 'win32' ? process.env : { ...process.env, TMPDIR: profile },
     });
+    EXIT_WITH_PARENT.hold(child);
     const startup = diagnose ? observeChromeStartup(child, profile) : null;
     const portFile = path.join(profile, 'DevToolsActivePort'); let port; let page;
     let discovery = { attempted: false }, targets = [];
