@@ -255,6 +255,7 @@
     "test/platform-warning-browser.test.mjs",
     "test/preview-stream.test.mjs",
     "test/prompter-eventos-browser.test.mjs",
+    "test/question-widget-browser.test.mjs",
     "test/react-cards.test.mjs",
     "test/react-date-formats.test.mjs",
     "test/react-dock.test.mjs",
