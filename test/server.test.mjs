@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { createApp } from '../src/server.mjs';
 import { launchSignalChild as launchNativeSignalChild, interruptSignalChild, windowsTimeout } from './helpers/signal-child.mjs';
 import { HELD_RECOVERY_BLOCKED, withoutHeldRecoveryWarning } from './helpers/held-recovery-warning.mjs';
-import { tempDir } from './helpers/temp-dir.mjs';
+import { settleApp, tempDir } from './helpers/temp-dir.mjs';
 
 const SERVER_MODULE_URL = new URL('../src/server.mjs', import.meta.url).href;
 
@@ -93,6 +93,7 @@ async function start() {
   const base = `http://127.0.0.1:${app.server.address().port}`;
   return { app, base, dataDir, close: async () => {
     await new Promise(r => { app.server.closeAllConnections(); app.server.close(r); });
+    await settleApp(app);   // the deferred session save must not land during or after the removal (#237)
     await rm(dataDir, { recursive: true, force: true });
   } };
 }
