@@ -107,6 +107,38 @@ for (const design of ['card', 'vinyl', 'strip']) {
   });
 }
 
+test('strip only cuts the album or title when the text does not fit', { timeout: 90000 }, async t => {
+  const bin = await findChrome();
+  if (!bin) return t.skip('sin Chrome local');
+  const f = await fixture(t, bin);
+  await f.settings({ design: 'strip', showAlbum: true });
+  const c = await f.open();
+  const longAlbum = 'Canciones para cruzar la ciudad de madrugada sin mirar atrás ni una sola vez hasta que amanezca';
+  const cases = [
+    { name: 'short album', track: { ...first, trackKey: 'short' }, titleCut: false, metaCut: false },
+    { name: 'long album', track: { ...first, album: longAlbum, trackKey: 'album' }, titleCut: false, metaCut: true },
+    { name: 'long title', track: { ...longTrack, trackKey: 'title' }, titleCut: true, metaCut: false },
+    { name: 'long title and album', track: { ...longTrack, album: longAlbum, trackKey: 'both' }, titleCut: true, metaCut: true },
+  ];
+  for (const [width, height] of [[1920, 1080], [480, 270]]) {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await waitDom(c, `innerWidth === ${width}`);
+    for (const { name, track, titleCut, metaCut } of cases) {
+      f.push(track);
+      await waitTrack(c, track);
+      const shown = await evaluateChrome(c, `document.fonts.ready.then(() => {
+        const box = ${active()}, title = box.querySelector('.track-title'), meta = box.querySelector('.track-meta');
+        const cut = el => el.scrollWidth > el.clientWidth;
+        const edge = box.getBoundingClientRect().right - parseFloat(getComputedStyle(box).paddingRight);
+        return { titleCut: cut(title), metaCut: cut(meta), ellipsis: getComputedStyle(meta).textOverflow,
+          inside: meta.getBoundingClientRect().right <= edge + 1,
+          artist: meta.querySelector('.track-artist').getBoundingClientRect().right <= meta.getBoundingClientRect().right };
+      })`);
+      assert.deepEqual(shown, { titleCut, metaCut, ellipsis: 'ellipsis', inside: true, artist: true }, `${name} at ${width}px`);
+    }
+  }
+});
+
 test('changing tracks animates the replacement; pause, stop and idle follow playback settings', { timeout: 90000 }, async t => {
   const bin = await findChrome();
   if (!bin) return t.skip('sin Chrome local');
