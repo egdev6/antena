@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { createPushExport } from '../src/push-export.mjs';
 import { createApp } from '../src/server.mjs';
+import { settleApp } from './helpers/temp-dir.mjs';
 
 const TOKEN = 'SYNTHETIC-TOKEN-1Q9';
 const initial = (id = 'synthetic-136') => ({ id, title: '', startedAt: '2026-01-01T00:00:00.000Z',
@@ -49,18 +50,21 @@ async function fixture(t, receiver, { push = { url: receiver.url, token: TOKEN }
       log: (...args) => logs.push(args.join(' ')), pushTimers, pushTimeoutMs: 3000 });
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   }
+  // A closed app still owns a deferred session save (300 ms). Let it finish before anything else
+  // uses or removes the directory: on a fast runner it landed in the middle of the removal (#237).
+  async function stop() {
+    app.viewers.halt();
+    await app.closeHttp();
+    await settleApp(app);
+  }
   t.after(async () => {
-    if (app) {
-      app.viewers.halt();
-      await app.session.flush().catch(() => {});
-      await app.closeHttp().catch(() => {});
-    }
-    await fs.rm(root, { recursive: true, force: true });
+    try { if (app) await stop(); }
+    finally { await fs.rm(root, { recursive: true, force: true }); }
   });
   await start();
   return {
     data, logs, get app() { return app; },
-    async restart(nextPush = push) { await app.closeHttp(); push = nextPush; await start(); },
+    async restart(nextPush = push) { await stop(); push = nextPush; await start(); },
     async request(method, url, body = {}) {
       const response = await fetch(`http://127.0.0.1:${app.server.address().port}${url}`, {
         method, headers: { 'content-type': 'application/json' },
@@ -392,6 +396,19 @@ test('S8: an undurable first enqueue stays owed through a disabled restart', asy
   held.end('{"result":"stored"}');
   await until(async () => (await pushStatus(f)).pending === 0, 'delivery completed');
   assert.ok(!JSON.stringify(await pushStatus(f)).includes(TOKEN));
+});
+
+test('#237: a replaced app writes nothing more to the directory it shared', async t => {
+  const f = await fixture(t, await fake(t), { push: {} });
+  assert.equal((await f.request('PUT', '/api/session', { title: 'synthetic pending save' })).status, 200);
+  const replaced = f.app;
+  await f.restart();
+  let writes = 0;
+  const flush = replaced.session.flush;
+  replaced.session.flush = function () { writes++; return flush.call(this); };
+  await sleep(replaced.session.debounceMs + 100);   // its deferred save would be due by now
+  assert.equal(writes, 0, 'the deferred save of the replaced app ran after it was closed');
+  assert.equal((await f.request('GET', '/api/session')).body.title, 'synthetic pending save');
 });
 
 test('S8: retention protects an unqueued archive through a full queue, restart and checkpoint failure', async t => {
