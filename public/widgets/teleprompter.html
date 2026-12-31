@@ -67,7 +67,13 @@ function position() {
 // Notas con tipo: [VOZ: …], [GESTO: …] y [MIRA: …]. Solo cambia cómo se pintan: para el avance,
 // el conteo y los guiones guardados siguen siendo notas, y las que no llevan tipo salen como siempre.
 const CUE = /^(voz|gesto|mira)\s*:\s*(\S.*)$/isu;
-const LOOK = /^(izquierda|derecha|arriba)(?!\p{L})/iu;
+// Un lado (izquierda, derecha, arriba, abajo) o una diagonal: «arriba izquierda», «arriba a la izquierda»
+// o «izquierda arriba», también con guion. Una coma u otra palabra acaba la dirección.
+const LOOK = /^(?:(arriba|abajo)(?:[\s-]+(?:a[\s-]+la[\s-]+)?(izquierda|derecha))?|(izquierda|derecha)(?:[\s-]+(arriba|abajo))?)(?!\p{L})/iu;
+function lookDir(text) {
+  const [, v1, h1, h2, v2] = LOOK.exec(text) || [];
+  return [v1 || v2, h1 || h2].filter(Boolean).join('-').toLowerCase() || undefined;
+}
 const svg = (body, cls = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"${cls && ` class="${cls}"`}>${body}</svg>`;
 const CUE_ICON = {
   voz: svg('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3"/>'),
@@ -79,11 +85,16 @@ const LOOK_ARROW = {
   izquierda: svg('<path d="M21 12H4"/><path d="m11 5-7 7 7 7"/>', 'cue-dir'),
   derecha: svg('<path d="M3 12h17"/><path d="m13 5 7 7-7 7"/>', 'cue-dir'),
   arriba: svg('<path d="M12 21V4"/><path d="m5 11 7-7 7 7"/>', 'cue-dir'),
+  abajo: svg('<path d="M12 3v17"/><path d="m5 13 7 7 7-7"/>', 'cue-dir'),
+  'arriba-izquierda': svg('<path d="M19 19 5 5"/><path d="M5 15V5h10"/>', 'cue-dir'),
+  'arriba-derecha': svg('<path d="M5 19 19 5"/><path d="M9 5h10v10"/>', 'cue-dir'),
+  'abajo-izquierda': svg('<path d="M19 5 5 19"/><path d="M5 9v10h10"/>', 'cue-dir'),
+  'abajo-derecha': svg('<path d="M5 5l14 14"/><path d="M19 9v10H9"/>', 'cue-dir'),
 };
 function cueNode(note) {
   const [, word, text] = CUE.exec(note) || [];
   if (!word) return null;
-  const kind = word.toLowerCase(), dir = kind === 'mira' ? LOOK.exec(text)?.[1].toLowerCase() : undefined;
+  const kind = word.toLowerCase(), dir = kind === 'mira' ? lookDir(text) : undefined;
   const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = kind;
   if (dir) el.dataset.dir = dir;
   el.innerHTML = `<span class="cue-h">${CUE_ICON[kind]}<b class="cue-k">${kind.toUpperCase()}</b>${dir ? LOOK_ARROW[dir] : ''}</span> <span class="cue-t"></span>`;

@@ -176,3 +176,44 @@ test('teleprompter widget: the row being read stays on the line when the font ar
     }
   } finally { release(); await closeAll(() => page && closeChrome(page), close); }
 });
+
+// Gaze arrows: the four sides and the four diagonals, in every accepted way of writing them.
+test('teleprompter widget: gaze notes point to each side and diagonal, also mirrored', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  // text of the note → where the arrow points on the page, as [x, y]; null means no arrow
+  const cases = [
+    ['izquierda', [-1, 0]], ['Derecha, al gráfico', [1, 0]], ['arriba', [0, -1]], ['arriba del todo', [0, -1]],
+    ['abajo', [0, 1]], ['ABAJO, a las notas', [0, 1]],
+    ['arriba izquierda', [-1, -1]], ['arriba derecha', [1, -1]], ['abajo izquierda', [-1, 1]], ['abajo derecha', [1, 1]],
+    ['arriba a la izquierda', [-1, -1]], ['Arriba a la Derecha, al reloj', [1, -1]], ['abajo a la izquierda', [-1, 1]], ['abajo a la derecha', [1, 1]],
+    ['izquierda arriba', [-1, -1]], ['derecha arriba', [1, -1]], ['IZQUIERDA ABAJO', [-1, 1]], ['derecha abajo', [1, 1]],
+    ['arriba-izquierda', [-1, -1]], ['derecha - abajo', [1, 1]],
+    // a comma or another word ends the direction: the first one counts, as before
+    ['izquierda, arriba del todo', [-1, 0]], ['arriba y luego derecha', [0, -1]], ['arriba derechazo', [0, -1]], ['izquierda derecha', [-1, 0]],
+    ['a cámara', null], ['al público de arriba', null], ['derechazo', null], ['abajofirmante', null], ['diagonal', null],
+  ];
+  try {
+    await call('POST', '/api/teleprompter/scripts', { title: 'Miradas', blocks: [{ title: 'A', text: cases.map(([note]) => `[MIRA: ${note}]`).join('\n') + '\nfin' }] });
+    page = await openChromePage(ctx.bin, `${base}/widget/teleprompter`);
+    const c = page.cdp;
+    await waitChromeDom(c, `document.querySelectorAll('.cue').length === ${cases.length}`, { timeoutMs: 15000 });
+    const read = () => dom(c, `[...document.querySelectorAll('.cue')].map(cue => {
+      const p = cue.querySelector('.cue-dir path'), text = cue.querySelector('.cue-t').textContent;
+      if (!p) return [text, null];
+      const m = p.getScreenCTM(), at = n => p.getPointAtLength(n).matrixTransform(m), a = at(0), b = at(p.getTotalLength());
+      return [text, [Math.sign(Math.round(b.x - a.x)), Math.sign(Math.round(b.y - a.y))]];
+    })`);
+    assert.deepEqual(await read(), cases);
+    await call('PUT', '/api/teleprompter/settings', { mirror: true });
+    await waitChromeDom(c, `document.body.classList.contains('mirror')`);
+    assert.deepEqual(await read(), cases.map(([note, way]) => [note, way && [way[0] ? -way[0] : 0, way[1]]]), 'flipped left to right with the text');
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});
