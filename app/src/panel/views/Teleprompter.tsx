@@ -243,7 +243,7 @@ function GuionSlide({ id }: { id: string }) {
       </div>
       <aside className="lv-col"><Box title="Notas"><p className="hint">Lo que va entre [corchetes] sale en amarillo y no se lee: son notas para ti. Los cambios llegan al teleprompter al pulsar Guardar.</p>
         <p className="hint">Si la nota empieza por su tipo y dos puntos, sale en su propia línea, con su color y su icono:</p>
-        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha o arriba (tu lado al leer)</li></ul><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
+        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li></ul><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
     </div>
   </Slide>;
 }
