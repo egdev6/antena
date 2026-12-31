@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { closeAll, closeChrome, findChrome, openChromePage } from './helpers/react-browser.mjs';
 import { evaluateChrome, waitChromeDom } from './helpers/chrome-dom.mjs';
+import { tinyFont } from './helpers/tiny-font.mjs';
 
 const dom = (c, expr) => evaluateChrome(c, expr);
 
@@ -128,4 +129,50 @@ test('teleprompter widget: voice, gesture and gaze notes are told apart and unty
     await waitChromeDom(c, `document.body.classList.contains('mirror')`);
     assert.deepEqual(await dom(c, arrows), [[1, 0], [-1, 0], [0, -1]], 'flipped together with the text, so the glass turns both back');
   } finally { await closeAll(() => page && closeChrome(page), close); }
+});
+
+// #489: the page can measure its rows before the font arrives; the font then wraps the text differently.
+test('teleprompter widget: the row being read stays on the line when the font arrives late', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { app, base, close } = ctx;
+  let page = null, held = [];
+  const release = () => { for (const res of held) res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'no-store' }).end(tinyFont()); held = []; };
+  // hold every font request until the test releases it
+  const listeners = app.server.listeners('request');
+  app.server.removeAllListeners('request');
+  app.server.on('request', (req, res) => { if (req.url.startsWith('/fonts/')) held.push(res); else for (const listener of listeners) listener.call(app.server, req, res); });
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  try {
+    const { script } = await call('POST', '/api/teleprompter/scripts', { title: 'Fuente tardía', blocks: [
+      { title: 'Uno', text: 'Muy buenas a todos y bienvenidos al directo de hoy, que viene con muchas cosas nuevas para enseñar con calma.' },
+      { title: 'Dos', text: '[VOZ: baja el tono, con calma y sin prisa]\nHoy abrimos el proyecto y vemos cómo trabaja con varios agentes a la vez.' },
+    ] });
+    await call('POST', '/api/teleprompter/control', { action: 'block', arg: '1' });
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    const first = `document.querySelector('.w[data-i="${script.blocks[1].start}"]')`;
+    const state = () => dom(c, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const row = ${first}.getBoundingClientRect();
+      done({ off: Math.abs((row.top + row.bottom) / 2 - innerHeight * 0.46), top: ${first}.offsetTop });
+    })))`);
+    for (const [width, height, size] of [[390, 844, 30], [1280, 720, 38]]) {
+      const where = `${width}x${height}, size ${size}`;
+      await call('PUT', '/api/teleprompter/settings', { size });
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await c.send('Page.navigate', { url: `${base}/widget/teleprompter?late=${width}` });
+      await waitChromeDom(c, `!!${first} && document.fonts.status === 'loading'`, { timeoutMs: 15000 });
+      const before = await state();
+      assert.ok(before.off <= 2, `${where}: on the line with the fallback font (${before.off} px off)`);
+      release();
+      await waitChromeDom(c, `document.fonts.status === 'loaded' && document.fonts.check('600 20px "EG Barlow"')`);
+      const after = await state();
+      assert.notEqual(after.top, before.top, `${where}: the font moves the row, so the case is real`);
+      assert.ok(after.off <= 2, `${where}: still on the line once the font arrives (${after.off} px off)`);
+    }
+  } finally { release(); await closeAll(() => page && closeChrome(page), close); }
 });
