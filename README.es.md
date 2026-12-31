@@ -425,7 +425,8 @@ Están en **Widgets** y cada uno tiene su capa de navegador. Su estado (pregunta
 
 **Widgets › Teleprompter.** Tu guion de directo, por bloques, que avanza solo a las palabras por minuto que elijas. **Solo lo ves tú**: ábrelo en el monitor que tienes junto a la cámara (botón «Abrir en ventana») o en una capa del programa de emisión que no se emita. El servidor manda el mismo avance a la ventana, el panel, el Stream Deck y el MCP, así que todos van a la vez.
 
-- Escribe cada bloque con su texto; lo que va entre **[corchetes] son notas** para ti: salen en amarillo, no se leen y (si activas «Pausar en los [corchetes]») el avance se para justo antes de cada una.
+- Escribe cada bloque con su texto; lo que va entre **[corchetes] son notas** para ti: salen en amarillo, no se leen y (si activas «Pausar en los [corchetes]») el avance se para justo antes de cada una (varias seguidas son una sola pausa).
+- Si la nota empieza por su tipo, sale en su propia línea, con color, icono y palabra: **[VOZ: baja el tono]** en amarillo, **[GESTO: abre las manos]** en verde y **[MIRA: izquierda]** en azul, con flecha si empieza por izquierda, derecha o arriba (tu lado al leer, también con «Espejo»).
 - Control: empezar, parar, bloque anterior/siguiente, volver al principio, más rápido o más lento (teclado en el panel: espacio, ←/→, ↑/↓ e Inicio) y una cuenta atrás al empezar. Con «Línea de lectura» ves una línea roja fija y el texto sube; con «Espejo», invertido para el reflejo del prompter.
 - Guardas varios guiones (hasta 50, con un tope total de tamaño) y eliges cuál está activo. Un guion de ejemplo viene de serie.
 - En la app de escritorio, «Abrir en ventana» (o el desplegable **Pantalla**) abre el teleprompter a pantalla completa en la pantalla que elijas; **«La principal» es el monitor primario** del sistema. En navegador abre una ventana popup.
