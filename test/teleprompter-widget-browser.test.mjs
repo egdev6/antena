@@ -69,3 +69,63 @@ test('widget teleprompter: párrafos múltiples renderizan todas las palabras, u
     assert.deepEqual(errores, [], 'sin errores de página capturados');
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });
+
+// Note types: [VOZ: …], [GESTO: …] and [MIRA: …] get their own line; any other note stays as it was.
+test('teleprompter widget: voice, gesture and gaze notes are told apart and untyped notes do not change', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  try {
+    await call('POST', '/api/teleprompter/scripts', { title: 'Tipos', blocks: [
+      { title: 'Tres', text: '[VOZ: baja el tono]\n[GESTO: abre las manos]\n[MIRA: izquierda, al gráfico]\nuno dos' },
+      { title: 'Lados', text: '[mira: Derecha] tres [MIRA: arriba] cuatro [MIRA: a cámara] cinco [MIRA: derechazo] seis' },
+      { title: 'Antiguas', text: '[mira a cámara] siete [PAUSA · enseñar] ocho [VOZ] nueve [VOZ: ] diez [Nota: VOZ: no] once' },
+    ] });
+    page = await openChromePage(ctx.bin, `${base}/widget/teleprompter`);
+    const c = page.cdp;
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 11`, { timeoutMs: 15000 });
+    const cues = await dom(c, `[...document.querySelectorAll('.cue')].map(el => ({
+      kind: el.dataset.kind, label: el.querySelector('.cue-k').textContent, text: el.querySelector('.cue-t').textContent,
+      dir: el.dataset.dir ?? null, icons: el.querySelectorAll('svg').length, color: getComputedStyle(el).color }))`);
+    const voz = 'rgb(255, 178, 36)', gesto = 'rgb(45, 226, 196)', mira = 'rgb(138, 180, 255)';
+    assert.deepEqual(cues, [
+      { kind: 'voz', label: 'VOZ', text: 'baja el tono', dir: null, icons: 1, color: voz },
+      { kind: 'gesto', label: 'GESTO', text: 'abre las manos', dir: null, icons: 1, color: gesto },
+      { kind: 'mira', label: 'MIRA', text: 'izquierda, al gráfico', dir: 'izquierda', icons: 2, color: mira },
+      { kind: 'mira', label: 'MIRA', text: 'Derecha', dir: 'derecha', icons: 2, color: mira },
+      { kind: 'mira', label: 'MIRA', text: 'arriba', dir: 'arriba', icons: 2, color: mira },
+      { kind: 'mira', label: 'MIRA', text: 'a cámara', dir: null, icons: 1, color: mira },
+      { kind: 'mira', label: 'MIRA', text: 'derechazo', dir: null, icons: 1, color: mira },
+    ]);
+    assert.deepEqual(await dom(c, `[...document.querySelectorAll('.note')].map(el => el.textContent + ' ' + getComputedStyle(el).color)`),
+      ['[mira a cámara]', '[PAUSA · enseñar]', '[VOZ]', '[VOZ:]', '[Nota: VOZ: no]'].map(x => `${x} rgb(255, 210, 63)`), 'untyped notes look as before');
+
+    // each one alone on its line, with no blank line before the text that follows
+    const rows = await dom(c, `(() => { const b = document.querySelector('.blk'), h = parseFloat(getComputedStyle(b).fontSize);
+      const r = [...b.querySelectorAll('.cue')].map(el => el.getBoundingClientRect()), w = b.querySelector('.w').getBoundingClientRect();
+      return { stacked: r.every((x, i) => !i || x.top >= r[i - 1].bottom), gap: (w.top - r.at(-1).bottom) / h }; })()`);
+    assert.equal(rows.stacked, true);
+    assert.ok(rows.gap >= 0 && rows.gap < 0.8, `no blank line after the notes (gap ${rows.gap})`);
+
+    // a phone held upright: the text flows under the label instead of being squeezed beside it
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await waitChromeDom(c, `innerWidth === 390`);
+    const tall = await dom(c, `[...document.querySelectorAll('.blk')[0].querySelectorAll('.cue')].map(el => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)))`);
+    assert.ok(tall.every(n => n <= 3), `at most three lines each, even with the wide fallback font, on a phone (${tall})`);
+
+    // which way each arrow points on the page: its path goes from the tail to the tip
+    const arrows = `[...document.querySelectorAll('.cue-dir')].map(svg => { const p = svg.querySelector('path'), m = p.getScreenCTM();
+      const at = n => p.getPointAtLength(n).matrixTransform(m), a = at(0), b = at(p.getTotalLength());
+      return [Math.sign(Math.round(b.x - a.x)), Math.sign(Math.round(b.y - a.y))]; })`;
+    assert.deepEqual(await dom(c, arrows), [[-1, 0], [1, 0], [0, -1]], 'left, right and up as the reader sees them');
+    await call('PUT', '/api/teleprompter/settings', { mirror: true });
+    await waitChromeDom(c, `document.body.classList.contains('mirror')`);
+    assert.deepEqual(await dom(c, arrows), [[1, 0], [-1, 0], [0, -1]], 'flipped together with the text, so the glass turns both back');
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});

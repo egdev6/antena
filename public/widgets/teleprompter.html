@@ -18,6 +18,16 @@ body.mirror .stage{transform:scaleX(-1)}
 .w{transition:opacity .25s;cursor:pointer}
 .w.read{opacity:.35}
 .note{display:inline-block;margin:0 .15em;padding:0 .3em;border-radius:.2em;color:#FFD23F;background:rgba(255,210,63,.1);font-size:.78em;font-weight:600}
+/* notas con tipo: cada una en su línea, con color, icono y palabra (nunca solo el color) */
+.cue{display:block;width:fit-content;max-width:100%;margin:0 0 .22em;padding:.14em .5em .14em .4em;border-left:.16em solid;border-radius:.2em;font-size:min(.82em,6.4vw);line-height:1.2;font-weight:700}
+.cue-h{white-space:nowrap;margin-right:.35em}
+.cue svg{width:1.05em;height:1.05em;vertical-align:-.17em;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.cue .cue-dir{width:1.3em;height:1.3em;margin-left:.3em;vertical-align:-.28em;stroke-width:3.4}
+.cue-k{margin-left:.35em;font-weight:800;letter-spacing:.06em}
+.cue-t{color:#fff;overflow-wrap:break-word}
+.cue[data-kind="voz"]{color:#FFB224;background:rgba(255,178,36,.14)}
+.cue[data-kind="gesto"]{color:#2DE2C4;background:rgba(45,226,196,.14)}
+.cue[data-kind="mira"]{color:#8AB4FF;background:rgba(138,180,255,.16)}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b8f99;font:600 calc(var(--fs) * .7) var(--f-body);text-align:center;padding:0 10%}
 .line{position:absolute;left:0;right:0;top:46%;height:2px;background:var(--red);box-shadow:0 0 12px rgba(255,0,54,.6);opacity:.75;pointer-events:none;z-index:0}
 .line::before{content:"";position:absolute;left:12px;top:-7px;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:12px solid var(--red)}
@@ -54,6 +64,33 @@ function position() {
   return Math.min(v, snap.script.total);
 }
 
+// Notas con tipo: [VOZ: …], [GESTO: …] y [MIRA: …]. Solo cambia cómo se pintan: para el avance,
+// el conteo y los guiones guardados siguen siendo notas, y las que no llevan tipo salen como siempre.
+const CUE = /^(voz|gesto|mira)\s*:\s*(\S.*)$/isu;
+const LOOK = /^(izquierda|derecha|arriba)(?!\p{L})/iu;
+const svg = (body, cls = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"${cls && ` class="${cls}"`}>${body}</svg>`;
+const CUE_ICON = {
+  voz: svg('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  gesto: svg('<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
+  mira: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
+};
+// La flecha no se compensa en modo espejo: se invierte con el texto y el cristal devuelve los dos a su sitio.
+const LOOK_ARROW = {
+  izquierda: svg('<path d="M21 12H4"/><path d="m11 5-7 7 7 7"/>', 'cue-dir'),
+  derecha: svg('<path d="M3 12h17"/><path d="m13 5 7 7-7 7"/>', 'cue-dir'),
+  arriba: svg('<path d="M12 21V4"/><path d="m5 11 7-7 7 7"/>', 'cue-dir'),
+};
+function cueNode(note) {
+  const [, word, text] = CUE.exec(note) || [];
+  if (!word) return null;
+  const kind = word.toLowerCase(), dir = kind === 'mira' ? LOOK.exec(text)?.[1].toLowerCase() : undefined;
+  const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = kind;
+  if (dir) el.dataset.dir = dir;
+  el.innerHTML = `<span class="cue-h">${CUE_ICON[kind]}<b class="cue-k">${kind.toUpperCase()}</b>${dir ? LOOK_ARROW[dir] : ''}</span> <span class="cue-t"></span>`;
+  el.lastElementChild.textContent = text;
+  return el;
+}
+
 function render() {
   const sc = snap.script;
   const key = JSON.stringify([sc.id, sc.blocks.map(b => [b.title, b.tokens.length, b.start]), sc.blocks.map(b => b.tokens.map(t => t.w || t.note || t.br).join('|'))]);
@@ -73,8 +110,14 @@ function render() {
     sec.append(h);
     let p = document.createElement('p'); p.className = 'p';
     sec.append(p);
+    let afterCue = false;   // la nota con tipo ya ocupa su línea: el salto que la sigue no deja otra en blanco
     for (const t of b.tokens) {
-      if (t.w !== undefined) { const w = document.createElement('span'); w.className = 'w'; w.dataset.i = String(t.i); w.textContent = t.w; p.append(w, ' '); }
+      const cue = t.note !== undefined ? cueNode(t.note) : null;
+      const skipBreak = afterCue && t.br === 1;
+      afterCue = !!cue;
+      if (cue) p.append(cue);
+      else if (skipBreak) continue;
+      else if (t.w !== undefined) { const w = document.createElement('span'); w.className = 'w'; w.dataset.i = String(t.i); w.textContent = t.w; p.append(w, ' '); }
       else if (t.note !== undefined) { const n = document.createElement('span'); n.className = 'note'; n.textContent = `[${t.note}]`; p.append(n, ' '); }
       else if (t.br === 2) { p = document.createElement('p'); p.className = 'p'; sec.append(p); }
       else p.append(document.createElement('br'));

@@ -447,7 +447,8 @@ They live in **Widgets** and each one has its browser layer. Their state (questi
 
 **Widgets › Teleprompter.** Your stream script, block by block, that scrolls at the words-per-minute you choose. **Only you see it**: open it on the monitor next to your camera («Open in window» button) or in a broadcast program layer that is not broadcast. The server sends the same scroll position to the window, the panel, the Stream Deck and the MCP, so they all stay in sync.
 
-- Write each block with its text; whatever is inside **[brackets] are notes** for you: they show in yellow, are not read out and (if you enable «Pause on [brackets]») the scroll stops right before each one.
+- Write each block with its text; whatever is inside **[brackets] are notes** for you: they show in yellow, are not read out and (if you enable «Pause on [brackets]») the scroll stops right before each one (several in a row are a single pause).
+- If a note starts with its type, it gets its own line with a color, an icon and the word. The types are written in Spanish: **[VOZ: …]** (voice) in yellow, **[GESTO: …]** (gesture) in green and **[MIRA: …]** (gaze) in blue, with an arrow if it starts with izquierda (left), derecha (right) or arriba (up). Sides are yours while reading, also with «Mirror».
 - Control: start, stop, previous/next block, back to the beginning, faster or slower (keyboard in the panel: space, ←/→, ↑/↓ and Home) and a countdown when starting. With «Reading line» you see a fixed red line and the text scrolls up; with «Mirror», flipped for the prompter reflection.
 - You save several scripts (up to 50, with a total size cap) and choose which one is active. A sample script comes by default.
 - In the desktop app, «Open in window» (or the **Screen** dropdown) opens the teleprompter full screen on the display you choose; **«The main one» is the system's primary monitor**. In a browser it opens a popup window.
