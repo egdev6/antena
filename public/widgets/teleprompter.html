@@ -183,6 +183,8 @@ function apply(s, local = false) {
   $('hud').textContent = `${st.wpm} palabras/min · ${s.playback?.playing ? 'avanzando' : 'parado'}`;
 }
 addEventListener('resize', () => requestAnimationFrame(measure));
+// «ready» puede cumplirse antes de que la fuente empiece a cargar: se vuelve a medir cada vez que llega una.
+document.fonts?.addEventListener('loadingdone', measure);
 document.fonts?.ready?.then(measure);
 
 const control = (action, arg) => DEMO ? demoControl(action, arg) : fetch('/api/teleprompter/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, arg }) });
