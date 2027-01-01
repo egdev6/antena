@@ -1,7 +1,7 @@
 // Teleprompter: troceado del guion, avance por ancla, paradas en notas y control.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Teleprompter, tokenize, compile, playbackStop, DEFAULT_TELEPROMPTER } from '../src/teleprompter.mjs';
+import { Teleprompter, tokenize, compile, DEFAULT_TELEPROMPTER } from '../src/teleprompter.mjs';
 import { FORMATO, recordedScript } from './helpers/recorded-script.mjs';
 
 function setup(tp = {}) {
@@ -68,14 +68,14 @@ test('bloques: siguiente, anterior (primero al inicio del bloque) y por id', () 
 });
 
 test('several notes in a row at the start of a block are one single pause and never count as words', () => {
-  const c = compile({ id: 'n', blocks: [
-    { id: 'a', text: 'uno dos' },
-    { id: 'b', text: '[VOZ: baja]\n[GESTO: manos]\n[MIRA: izquierda]\ntres cuatro' },
-    { id: 'c', text: '[una nota] cinco' },
-  ] });
-  assert.deepEqual(c.blocks.map(b => b.words), [2, 2, 1]);
+  const { T } = setup({ pauseAtNotes: true, activeId: 'n', scripts: [{ id: 'n', title: 'N', blocks: [
+    { id: 'a', title: 'A', text: 'uno dos' },
+    { id: 'b', title: 'B', text: '[VOZ: baja]\n[GESTO: manos]\n[MIRA: izquierda]\ntres cuatro' },
+    { id: 'c', title: 'C', text: '[una nota] cinco' },
+  ] }] });
+  assert.deepEqual(T.script().blocks.map(b => b.words), [2, 2, 1]);
   const stops = [];
-  for (let at = 0; at < c.total;) stops.push(at = playbackStop(c, at, true));
+  for (let at = 0; at < 5;) { stops.push(at = T.nextStop().at); T.control('seek', at); }
   assert.deepEqual(stops, [2, 4, 5], 'three notes, one stop');
 });
 

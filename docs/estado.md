@@ -71,7 +71,7 @@ sigue sin dependencias (Node ≥ 24); React, esbuild y Tauri son solo de compila
   cronología completa de un directo, los registros de cursor, los paquetes de entrevista,
   los guiones y las tomas de vídeo del teleprompter.
 - **Teleprompter:** guiones por bloques que avanzan solos a X palabras/min, con notas entre
-  [corchetes] (con tipo propio las que empiezan por VOZ, GESTO o MIRA) y línea de lectura. Solo lo ves tú (`/widget/teleprompter`, con su propio kind
+  [corchetes] (con tipo propio las que empiezan por VOZ, GESTO o MIRA, y pausas con duración `[CALLA 2,4 s: …]` que siguen solas) y línea de lectura. Solo lo ves tú (`/widget/teleprompter`, con su propio kind
   de cliente SSE: el texto del guion nunca llega a otros widgets). El servidor es la fuente
   de verdad del avance (ancla + reloj) y comparte el estado con panel, ventana, Stream Deck
   (`/sd/teleprompter*`) y MCP (10 herramientas, incluidas las dos de lectura de tomas). «Grabar vídeo»

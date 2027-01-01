@@ -5,7 +5,7 @@ import { lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { writeJson, serialize } from './json-file.mjs';
 import { httpError } from './http-util.mjs';
-import { playbackStop, VIDEO_SCRIPT_FORMAT } from './teleprompter.mjs';
+import { VIDEO_SCRIPT_FORMAT } from './teleprompter.mjs';
 
 const MAX_TAKES = 32;
 const MAX_TAKE_BYTES = 128 * 1024;
@@ -35,7 +35,8 @@ async function readArchive(file) {
     if (used !== st.size) throw invalidArchive();
     const { version, takes } = JSON.parse(buffer.toString('utf8', 0, used));
     if (version !== 1 || !Array.isArray(takes) || takes.length > MAX_TAKES || takes.some(t =>
-      typeof t?.id !== 'string' || !TAKE_ID.test(t.id) || !Array.isArray(t.marks) || size(t) > MAX_TAKE_BYTES)) throw invalidArchive();
+      typeof t?.id !== 'string' || !TAKE_ID.test(t.id) || !Array.isArray(t.marks) ||
+      (t.pauses !== undefined && !Array.isArray(t.pauses)) || size(t) > MAX_TAKE_BYTES)) throw invalidArchive();
     return takes;
   } finally { await fd.close(); }
 }
@@ -49,6 +50,9 @@ export class TeleprompterTakes {
   #observing = false;
   #current = null;
   #plan = null;
+  #pause = null;   // pausa con duración en curso, ya apuntada en la toma
+  #pauseEndsAt = Infinity;
+  #since = 0;      // desde cuándo se confirma la grabación
   #timer = null;
   #dirty = false;
   #writing = null;
@@ -69,7 +73,7 @@ export class TeleprompterTakes {
     }
   }
 
-  list() { return this.#rows.map(({ marks, ...header }) => header); }
+  list() { return this.#rows.map(({ marks, pauses, ...header }) => header); }
   get(id) {
     if (!TAKE_ID.test(id)) throw httpError(400, 'Id de toma de teleprompter no válido');
     const take = this.#rows.find(t => t.id === id);
@@ -110,7 +114,9 @@ export class TeleprompterTakes {
     this.#bytes = size({ ...take, endedAt: Number.MAX_SAFE_INTEGER, truncated: true });
     this.#observing = true;
     this.teleprompter.on('change', this.#onChange);
+    this.#since = snap.playback.serverNow;
     this.#follow(snap, true, { reenter: true });
+    this.#trackPause(snap);
   }
 
   commit() {
@@ -130,8 +136,12 @@ export class TeleprompterTakes {
   observe(confirmedRecording) {
     if (!this.#take || this.#observing === confirmedRecording) return;
     this.#observing = confirmedRecording;
-    if (confirmedRecording) this.#follow(this.teleprompter.snapshot(), false);
-    else this.#suspend(this.now());
+    if (confirmedRecording) {
+      const snap = this.teleprompter.snapshot();
+      this.#since = snap.playback.serverNow;
+      this.#follow(snap, false);
+      this.#trackPause(snap);
+    } else this.#suspend(this.now());
   }
 
   end(confirmedStop) {
@@ -167,14 +177,43 @@ export class TeleprompterTakes {
     if (this.#take !== this.#draft) this.#save();
   }
 
+  /** Apunta la pausa en curso. Su fin queda en null hasta que acaba de verdad. */
+  #trackPause({ script, playback: { pause: current, block: index } }) {
+    this.#pauseEndsAt = current && !current.held ? current.endsAt : Infinity;
+    if (!current || this.#pause || this.#take.truncated) return;
+    const at = Math.max(current.startedAt, this.#since);   // nunca antes de empezar a grabar
+    const { ms, text } = script.pauses[current.index];
+    const row = { scriptId: script.id, blockId: script.blocks[index].id, index, text, planned_ms: ms,
+      start_utc_ms: at, start_elapsed_ms: Math.max(0, at - this.#take.startedAt), end_utc_ms: null, end_elapsed_ms: null, end: null };
+    // Reserva ya el sitio del fin más largo, y el de la lista si es la primera.
+    const bytes = size({ ...row, end_utc_ms: Number.MAX_SAFE_INTEGER, end_elapsed_ms: Number.MAX_SAFE_INTEGER, end: 'manual' })
+      + (this.#take.pauses ? 1 : size({ pauses: [] }) - 1);
+    if (this.#bytes + bytes > MAX_TAKE_BYTES) this.#take.truncated = true;
+    else {
+      this.#bytes += bytes;
+      (this.#take.pauses ??= []).push(row);
+      this.#pause = row;
+    }
+    if (this.#take !== this.#draft) this.#save();
+  }
+  #closePause(at, end) {
+    if (!this.#pause) return;
+    at = Math.max(at, this.#pause.start_utc_ms);
+    Object.assign(this.#pause, { end_utc_ms: at, end_elapsed_ms: Math.max(0, at - this.#take.startedAt), end });
+    this.#pause = null;
+    if (this.#take !== this.#draft) this.#save();
+  }
+
   #onChange = (snap, entry) => {
     if (!this.#observing) return;
+    if (entry?.pauseEnd) this.#closePause(entry.pauseEnd.at, entry.pauseEnd.how);
     this.#crossings(snap.playback.serverNow);
     this.#follow(snap, true, entry);
+    this.#trackPause(snap);
   };
 
   #follow({ script, playback, settings }, markCurrent, { reenter, entryIndex } = {}) {
-    const { block: index, anchorAt, anchorWord, position, playing, serverNow } = playback;
+    const { block: index, anchorAt, anchorWord, playing, serverNow } = playback;
     const c = this.#current, blockId = script.blocks[index]?.id;
     const enteredIndex = entryIndex ?? index;
     if (markCurrent && (reenter || enteredIndex !== index || c?.scriptId !== script.id || c?.index !== index || c?.blockId !== blockId))
@@ -182,14 +221,16 @@ export class TeleprompterTakes {
     // Las siguientes comprobaciones siguen el cursor de reproducción, no la nota
     // seleccionada: cambiar un ajuste no marca otro bloque con la misma posición.
     this.#current = { scriptId: script.id, blockId, index };
-    this.#plan = playing ? { script, next: index + 1, anchorAt, anchorWord, wpm: settings.wpm,
-      stop: playbackStop(script, position, settings.pauseAtNotes) } : null;
+    const stop = playing ? this.teleprompter.nextStop() : null;
+    this.#plan = playing ? { script, next: index + 1, anchorAt, anchorWord, wpm: settings.wpm, stop: stop.at,
+      // una pausa que cierra un bloque retrasa la entrada en el siguiente, aunque compartan palabra
+      last: stop.ms ? stop.block : Infinity } : null;
     this.#schedule();
   }
 
   #nextAt() {
     const p = this.#plan, b = p?.script.blocks[p.next];
-    if (!b || b.start > p.stop) return Infinity;
+    if (!b || b.start > p.stop || (b.start === p.stop && p.next > p.last)) return Infinity;
     return p.anchorAt + Math.ceil((b.start - p.anchorWord) * 60000 / p.wpm);
   }
 
@@ -212,6 +253,8 @@ export class TeleprompterTakes {
   }
 
   #suspend(at) {
+    if (this.#pauseEndsAt <= at) this.#closePause(this.#pauseEndsAt, 'auto');   // ya había acabado, aunque su aviso llegue tarde
+    this.#closePause(at, 'cut');
     this.#crossings(at - 1); // la frontera exacta del cambio de estado ya no es grabación confirmada
     this.#plan = this.#current = null;
     this.#schedule();

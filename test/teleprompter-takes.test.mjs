@@ -27,6 +27,7 @@ function fakeClock() {
     now: () => time,
     setTimeout(fn, delay) { const timer = { at: time + delay, fn, unref() {} }; pending.add(timer); return timer; },
     clearTimeout(timer) { pending.delete(timer); },
+    skip(delta) { time += delta; },   // the clock moves but no timer has run yet
     advance(delta, { late = false } = {}) {
       const target = time + delta;
       if (late) time = target;
@@ -378,4 +379,74 @@ test('S7: retiene 32 tomas, primero las recientes, independientes y con tope de 
   assert.deepEqual(take.marks[0], mark({ id: 'a', title }, 0, false, 0, START + 64));
   assert.deepEqual(take.marks.at(-1), mark({ id: 'a', title }, 0, true, 0, START + 64));
   assert.ok(take.marks.length > 1 && take.marks.length < 341);
+});
+
+test('a take records each timed pause with its real start and end, block and text', async t => {
+  const f = await fixture(t);
+  const blocks = [
+    { id: 'a', title: 'Uno', text: 'uno dos [CALLA 2,4 s: suena el timbre]' },
+    { id: 'b', title: 'Dos', text: '[CALLA 1 s: mira] tres cuatro [CALLA 3 s] cinco' },
+  ];
+  const { activeId: scriptId } = await f.request('POST', '/api/teleprompter/scripts', { title: 'Pausas', blocks });
+  await f.request('PUT', '/api/teleprompter/settings', { wpm: 60, countdownSec: 0 });
+  f.status(AVAILABLE);
+  await f.video('start'); f.status({ recording: true });
+  const { takes: [header] } = await f.get(TAKES);
+  const read = async () => (await f.get(`${TAKES}/${header.id}`)).take;
+  assert.equal(Object.hasOwn(await read(), 'pauses'), false, 'a take without pauses keeps its format');
+  const pause = (block, text, planned_ms, from, to, end) => ({ scriptId, blockId: blocks[block].id, index: block, text, planned_ms,
+    start_utc_ms: START + from, start_elapsed_ms: from, end_utc_ms: to === null ? null : START + to, end_elapsed_ms: to, end });
+  const bell = pause(0, 'suena el timbre', 2400, 2000, 4400, 'auto'), mira = pause(1, 'mira', 1000, 4400, 5400, 'auto');
+  await f.control('play');
+  f.clock.advance(2500);
+  assert.deepEqual((await read()).pauses, [{ ...bell, end_utc_ms: null, end_elapsed_ms: null, end: null }], 'open while it lasts');
+  f.clock.advance(3500, { late: true });   // wakes up late: the times are still the real ones
+  assert.deepEqual((await read()).pauses, [bell, mira]);
+  f.clock.advance(1900);                   // third pause, from 7400
+  await f.control('toggle'); f.clock.advance(10_000); await f.control('toggle');
+  f.clock.advance(100);
+  await f.control('block', 'b'); f.clock.advance(200); await f.control('next');
+  await f.control('block', 'b'); f.clock.advance(300); f.status({ recording: false });
+  const held = pause(1, '', 3000, 7400, 17_900, 'manual'), skipped = pause(1, 'mira', 1000, 18_000, 18_200, 'skip'), cut = pause(1, 'mira', 1000, 18_200, 18_500, 'cut');
+  const take = await read();
+  assert.deepEqual(take.pauses, [bell, mira, held, skipped, cut]);
+  assert.deepEqual(take.marks.map(m => [m.blockId, m.elapsed_ms, m.repeat]), [['a', 0, false], ['b', 4400, false], ['b', 18_000, true], ['b', 18_200, true]],
+    'the next block starts when the pause that closes the previous one ends');
+  const { takes: [listed] } = await f.get(TAKES);
+  assert.deepEqual(listed, { ...header, endedAt: START + 18_500 }, 'the list carries neither marks nor pauses');
+  await f.close(); await f.open();
+  assert.deepEqual(await read(), take, 'read back from disk');
+});
+
+test('a recording that starts in the middle of a pause records it from there', async t => {
+  const f = await fixture(t);
+  await f.request('POST', '/api/teleprompter/scripts', { title: 'P', blocks: [{ id: 'a', title: 'A', text: '[CALLA 2 s: timbre] uno' }] });
+  await f.request('PUT', '/api/teleprompter/settings', { wpm: 60, countdownSec: 0 });
+  await f.control('play'); f.clock.advance(500);
+  f.status(AVAILABLE);
+  await f.video('start'); f.status({ recording: true });
+  f.clock.advance(1500);
+  const { takes: [{ id }] } = await f.get(TAKES);
+  const [pause] = (await f.get(`${TAKES}/${id}`)).take.pauses;
+  assert.deepEqual([pause.start_elapsed_ms, pause.end_elapsed_ms, pause.planned_ms, pause.end], [0, 1500, 2000, 'auto']);
+});
+
+test('a pause never starts before its recording, and one that ran out is not cut by a late stop', async t => {
+  const f = await fixture(t);
+  await f.request('POST', '/api/teleprompter/scripts', { title: 'P', blocks: [{ id: 'a', title: 'A', text: 'uno [CALLA 2 s] dos' }] });
+  await f.request('PUT', '/api/teleprompter/settings', { wpm: 60, countdownSec: 0 });
+  f.status(AVAILABLE);
+  const pauses = async () => { const { takes: [{ id }] } = await f.get(TAKES); return (await f.get(`${TAKES}/${id}`)).take.pauses.map(p => [p.start_elapsed_ms, p.end_elapsed_ms, p.end]); };
+  // the recording starts 10 ms after the word is reached, before the pending timer runs
+  await f.control('play');
+  await f.video('start');
+  f.clock.skip(1010); f.status({ recording: true });
+  f.clock.advance(90); f.status({ recording: false });
+  assert.deepEqual(await pauses(), [[0, 90, 'cut']]);
+  // the recording stops after the pause is over, before its timer runs
+  await f.control('reset');
+  await f.video('start'); f.status({ recording: true });
+  await f.control('play'); f.clock.advance(1000);
+  f.clock.skip(2500); f.status({ recording: false });
+  assert.deepEqual(await pauses(), [[1000, 3000, 'auto']]);
 });
