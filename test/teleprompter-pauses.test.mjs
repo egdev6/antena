@@ -182,3 +182,61 @@ test('replacing the script through the configuration during a pause does not bre
   f.advance(10_000);
   assert.deepEqual([f.at().playing, f.at().position], [false, 2]);
 });
+
+test('a plain note right after a pause still stops, even if the timer wakes up late or the title is edited', () => {
+  const late = setup(['a [CALLA 2 s] [note] b'], { pauseAtNotes: true });
+  late.tp.control('play'); late.advance(1200); late.advance(1810, true);
+  assert.deepEqual([late.at().playing, late.at().position], [false, 1]);
+
+  const edited = setup(['a [CALLA 2 s] [note] b'], { pauseAtNotes: true });
+  edited.tp.control('play'); edited.advance(1500);
+  edited.tp.updateScript('g', { title: 'Z' });
+  edited.advance(1600);
+  assert.deepEqual([edited.at().playing, edited.at().position], [false, 1]);
+  edited.tp.updateScript('g', { title: 'Y' });
+  edited.tp.control('play'); edited.advance(1000);
+  assert.equal(edited.at().position, 2, 'the note already waited for is not repeated');
+});
+
+test('a block, or a whole script, that is only a pause can be entered and played', () => {
+  const last = setup(['a', '[CALLA 2 s]']);
+  last.tp.control('block', 1); last.tp.control('play');
+  assert.equal(last.at().pause?.index, 0);
+  last.advance(2000);
+  assert.deepEqual([last.at().playing, last.at().position], [false, 1]);
+  last.tp.control('play');
+  assert.deepEqual([last.at().playing, last.at().position, last.at().pause], [true, 0, undefined], 'once finished it starts over');
+
+  const only = setup(['[CALLA 2 s]']);
+  for (let i = 0; i < 2; i++) { only.tp.control('play'); assert.equal(only.at().pause?.index, 0); only.advance(2000); assert.equal(only.at().playing, false); }
+});
+
+test('next leaves the pause that closes the script', () => {
+  const f = setup(['a [CALLA 5 s]']);
+  f.tp.control('play'); f.advance(2000); f.tp.control('next'); f.advance(1);
+  assert.deepEqual([f.at().playing, f.at().pause], [false, undefined]);
+});
+
+test('removing an earlier pause on the same word keeps the running one', () => {
+  const f = setup(['a [CALLA 1 s: X] [CALLA 3 s: Y] b']);
+  f.tp.control('play'); f.advance(2500);
+  const { endsAt } = f.at().pause;
+  f.tp.updateScript('g', { blocks: [{ id: 'b0', title: 'B0', text: 'a [CALLA 3 s: Y] b' }] });
+  assert.deepEqual([f.at().pause?.endsAt, f.at().pause?.index], [endsAt, 0]);
+  f.advance(3500);
+  assert.equal(f.at().position, 2);
+});
+
+test('the start of the script includes a first block that is only a pause', () => {
+  const f = setup(['x']);
+  f.tp.createScript({ title: 'N', blocks: [{ title: 'A', text: '[CALLA 2 s]' }, { title: 'B', text: 'uno' }] });
+  f.tp.control('play');
+  assert.deepEqual([f.at().pause?.index, f.at().block], [0, 0]);
+  f.advance(3000);
+  assert.deepEqual([f.at().playing, f.at().position], [false, 1]);
+  f.tp.control('play');
+  assert.equal(f.at().pause?.index, 0, 'and when it starts over');
+  const empty = setup(['[CALLA 1 s]', '']);
+  empty.tp.control('block', 1); empty.tp.control('play');
+  assert.equal(empty.at().pause?.index, 0);
+});

@@ -42,4 +42,11 @@ test('teleprompter panel: a timed pause shows its status, keeps its block and co
   await shown('Bloque 1 de 2 · quedan 0:03');     // held with no limit: only the words are left
   await control('toggle');
   await shown('Bloque 2 de 2');
+  // stopped at a plain note just before the pause that closes the first block: still the first block
+  await call('PUT', '/api/teleprompter/settings', { pauseAtNotes: true });
+  await call('POST', '/api/teleprompter/scripts', { title: 'Frontera', blocks: [
+    { title: 'Uno', text: 'uno [nota] [CALLA 30 s]' }, { title: 'Dos', text: 'dos' }] });
+  await control('play');
+  await waitDom(chrome.cdp, `document.querySelector('main').textContent.includes('Parado') && /^Bloque \\d de 2 · quedan 0:31$/.test(document.querySelector('.tp-left').textContent)`, { timeoutMs: 12000 });
+  assert.equal(await evaluateChrome(chrome.cdp, `document.querySelector('.tp-left').textContent`), 'Bloque 1 de 2 · quedan 0:31');
 });

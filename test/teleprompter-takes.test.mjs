@@ -27,6 +27,7 @@ function fakeClock() {
     now: () => time,
     setTimeout(fn, delay) { const timer = { at: time + delay, fn, unref() {} }; pending.add(timer); return timer; },
     clearTimeout(timer) { pending.delete(timer); },
+    skip(delta) { time += delta; },   // the clock moves but no timer has run yet
     advance(delta, { late = false } = {}) {
       const target = time + delta;
       if (late) time = target;
@@ -428,4 +429,24 @@ test('a recording that starts in the middle of a pause records it from there', a
   const { takes: [{ id }] } = await f.get(TAKES);
   const [pause] = (await f.get(`${TAKES}/${id}`)).take.pauses;
   assert.deepEqual([pause.start_elapsed_ms, pause.end_elapsed_ms, pause.planned_ms, pause.end], [0, 1500, 2000, 'auto']);
+});
+
+test('a pause never starts before its recording, and one that ran out is not cut by a late stop', async t => {
+  const f = await fixture(t);
+  await f.request('POST', '/api/teleprompter/scripts', { title: 'P', blocks: [{ id: 'a', title: 'A', text: 'uno [CALLA 2 s] dos' }] });
+  await f.request('PUT', '/api/teleprompter/settings', { wpm: 60, countdownSec: 0 });
+  f.status(AVAILABLE);
+  const pauses = async () => { const { takes: [{ id }] } = await f.get(TAKES); return (await f.get(`${TAKES}/${id}`)).take.pauses.map(p => [p.start_elapsed_ms, p.end_elapsed_ms, p.end]); };
+  // the recording starts 10 ms after the word is reached, before the pending timer runs
+  await f.control('play');
+  await f.video('start');
+  f.clock.skip(1010); f.status({ recording: true });
+  f.clock.advance(90); f.status({ recording: false });
+  assert.deepEqual(await pauses(), [[0, 90, 'cut']]);
+  // the recording stops after the pause is over, before its timer runs
+  await f.control('reset');
+  await f.video('start'); f.status({ recording: true });
+  await f.control('play'); f.clock.advance(1000);
+  f.clock.skip(2500); f.status({ recording: false });
+  assert.deepEqual(await pauses(), [[1000, 3000, 'auto']]);
 });

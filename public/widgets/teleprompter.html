@@ -126,6 +126,7 @@ function render() {
   if (key === layoutKey) return;
   layoutKey = key;
   const track = $('track');
+  shownPause = null;
   if (!sc.total && !sc.blocks.some(b => b.tokens.length)) {
     const d = document.createElement('div');
     d.className = 'empty';
@@ -157,7 +158,6 @@ function render() {
   track.replaceChildren(frag);
   words = [...track.querySelectorAll('.w')];
   rows = [...track.querySelectorAll('.w,.cue[data-pause]')];
-  shownPause = null;
   lastRead = -1;
   measure();
 }

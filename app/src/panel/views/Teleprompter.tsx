@@ -60,7 +60,8 @@ export function Teleprompter({ parts }: { parts: string[] }) {
   const st = tp.settings, sc = tp.script, pb = tp.playback;
   const script: TpCompiled | null = tp.activeId ? tp.script : null;
   let cur = 0; sc.blocks.forEach((b, i) => { if (b.start <= pos + 1e-6) cur = i; });
-  if (pb.pause) cur = pb.block;   // una pausa que cierra un bloque aún es de ese bloque
+  // dos bloques pueden compartir palabra: mientras no se avance, manda el que dice el servidor
+  if (Math.abs(pos - pb.position) < 1e-6) cur = pb.block;
   const pending = pb.nextPause == null ? [] : sc.pauses?.slice(pb.nextPause) ?? [];
   const left = seconds(Math.max(0, sc.total - pos), st.wpm, pending) + pauseLeft / 1000;
   const status = pb.pause ? (pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';

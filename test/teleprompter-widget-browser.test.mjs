@@ -277,5 +277,14 @@ test('teleprompter widget: a timed pause sits on the line, counts down and goes 
     await control('pause'); await control('block', '1');
     await waitChromeDom(c, `!document.querySelector('.w[data-i="7"]').classList.contains('read')`);
     await onLine(1);
+
+    // leaving a running pause for an empty script
+    await control('play');
+    await waitChromeDom(c, `!!document.querySelector('.cue.on')`);
+    await dom(c, `window.__errors = [], addEventListener('error', e => window.__errors.push(e.message)), true`);
+    await call('POST', '/api/teleprompter/scripts', { title: 'Vacío', blocks: [{ title: 'A', text: '' }] });
+    await waitChromeDom(c, `!!document.querySelector('.empty')`);
+    await dom(c, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+    assert.deepEqual(await dom(c, `window.__errors`), []);
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });

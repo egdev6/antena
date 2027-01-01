@@ -51,6 +51,8 @@ export class TeleprompterTakes {
   #current = null;
   #plan = null;
   #pause = null;   // pausa con duración en curso, ya apuntada en la toma
+  #pauseEndsAt = Infinity;
+  #since = 0;      // desde cuándo se confirma la grabación
   #timer = null;
   #dirty = false;
   #writing = null;
@@ -112,8 +114,9 @@ export class TeleprompterTakes {
     this.#bytes = size({ ...take, endedAt: Number.MAX_SAFE_INTEGER, truncated: true });
     this.#observing = true;
     this.teleprompter.on('change', this.#onChange);
+    this.#since = snap.playback.serverNow;
     this.#follow(snap, true, { reenter: true });
-    this.#openPause(snap, snap.playback.serverNow);
+    this.#trackPause(snap);
   }
 
   commit() {
@@ -135,8 +138,9 @@ export class TeleprompterTakes {
     this.#observing = confirmedRecording;
     if (confirmedRecording) {
       const snap = this.teleprompter.snapshot();
+      this.#since = snap.playback.serverNow;
       this.#follow(snap, false);
-      this.#openPause(snap, snap.playback.serverNow);
+      this.#trackPause(snap);
     } else this.#suspend(this.now());
   }
 
@@ -174,8 +178,10 @@ export class TeleprompterTakes {
   }
 
   /** Apunta la pausa en curso. Su fin queda en null hasta que acaba de verdad. */
-  #openPause({ script, playback: { pause: current, block: index } }, at) {
+  #trackPause({ script, playback: { pause: current, block: index } }) {
+    this.#pauseEndsAt = current && !current.held ? current.endsAt : Infinity;
     if (!current || this.#pause || this.#take.truncated) return;
+    const at = Math.max(current.startedAt, this.#since);   // nunca antes de empezar a grabar
     const { ms, text } = script.pauses[current.index];
     const row = { scriptId: script.id, blockId: script.blocks[index].id, index, text, planned_ms: ms,
       start_utc_ms: at, start_elapsed_ms: Math.max(0, at - this.#take.startedAt), end_utc_ms: null, end_elapsed_ms: null, end: null };
@@ -192,6 +198,7 @@ export class TeleprompterTakes {
   }
   #closePause(at, end) {
     if (!this.#pause) return;
+    at = Math.max(at, this.#pause.start_utc_ms);
     Object.assign(this.#pause, { end_utc_ms: at, end_elapsed_ms: Math.max(0, at - this.#take.startedAt), end });
     this.#pause = null;
     if (this.#take !== this.#draft) this.#save();
@@ -202,7 +209,7 @@ export class TeleprompterTakes {
     if (entry?.pauseEnd) this.#closePause(entry.pauseEnd.at, entry.pauseEnd.how);
     this.#crossings(snap.playback.serverNow);
     this.#follow(snap, true, entry);
-    this.#openPause(snap, snap.playback.pause?.startedAt);
+    this.#trackPause(snap);
   };
 
   #follow({ script, playback, settings }, markCurrent, { reenter, entryIndex } = {}) {
@@ -246,6 +253,7 @@ export class TeleprompterTakes {
   }
 
   #suspend(at) {
+    if (this.#pauseEndsAt <= at) this.#closePause(this.#pauseEndsAt, 'auto');   // ya había acabado, aunque su aviso llegue tarde
     this.#closePause(at, 'cut');
     this.#crossings(at - 1); // la frontera exacta del cambio de estado ya no es grabación confirmada
     this.#plan = this.#current = null;
