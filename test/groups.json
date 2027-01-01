@@ -277,6 +277,7 @@
     "test/slide-scroll-browser.test.mjs",
     "test/socials-widget-browser.test.mjs",
     "test/stream-client-proxy.test.mjs",
+    "test/teleprompter-panel-browser.test.mjs",
     "test/teleprompter-widget-browser.test.mjs",
     "test/thanks-129-regression.test.mjs",
     "test/thanks-panel-browser.test.mjs",
