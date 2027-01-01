@@ -8,6 +8,7 @@
 // anchorAt puede estar en el futuro: es la cuenta atrás al empezar.
 // Lo que va entre [corchetes] son notas: se ven en amarillo, no se leen y no gastan tiempo.
 // Con «Pausar en los [corchetes]» el avance se para justo antes de cada nota.
+// [CALLA 2,4 s: habla Kede] es una pausa con duración: el avance se para ese tiempo y sigue solo.
 import { EventEmitter } from 'node:events';
 
 export const DEFAULT_TELEPROMPTER = {
@@ -62,10 +63,20 @@ const clamp = (v, [a, b]) => Math.min(b, Math.max(a, v));
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
+const PAUSE = /^calla\s+(\d{1,3}(?:[.,]\d{1,3})?)\s*s(?:eg(?:undos?)?)?\s*(?::\s*(.*))?$/isu;
+const PAUSE_MAX_MS = 600_000;
+/** «CALLA 2,4 s: habla Kede» → { ms, text }. Sin una duración válida es una nota normal: null. */
+function timedPause(note) {
+  const [, seconds, text = ''] = PAUSE.exec(note) || [];
+  const ms = seconds ? Math.round(Number(seconds.replace(',', '.')) * 1000) : 0;
+  return ms > 0 && ms <= PAUSE_MAX_MS ? { ms, text: text.trim() } : null;
+}
+
 /**
  * Trocea el texto de un bloque. Tokens:
  *   { w: 'palabra', i: n }   palabra que se lee (i = índice global)
- *   { note: 'texto', at: n } nota entre corchetes (at = índice de la palabra que la sigue)
+ *   { note: 'texto', at: n } nota entre corchetes (at = índice de la palabra que la sigue);
+ *                            con ms y text si es una pausa con duración
  *   { br: 1 } salto de línea · { br: 2 } párrafo nuevo
  */
 export function tokenize(text = '', start = 0) {
@@ -75,7 +86,7 @@ export function tokenize(text = '', start = 0) {
   const re = /\[([^\]]*)\]|(\n\s*\n)|(\n)|([^\s[]+)/g;
   let m;
   while ((m = re.exec(src))) {
-    if (m[1] !== undefined) { const t = m[1].trim(); if (t) out.push({ note: t, at: i }); }
+    if (m[1] !== undefined) { const t = m[1].trim(); if (t) out.push({ note: t, at: i, ...timedPause(t) }); }
     else if (m[2]) out.push({ br: 2 });
     else if (m[3]) out.push({ br: 1 });
     else out.push({ w: m[4], i: i++ });
@@ -94,9 +105,26 @@ export function compile(script) {
     at = end;
     return block;
   });
-  const notes = blocks.flatMap(b => b.tokens.filter(t => t.note).map(t => t.at));
-  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes, ...video };
+  const notes = blocks.flatMap(b => b.tokens.filter(t => t.note && !t.ms).map(t => t.at));
+  const pauses = blocks.flatMap((b, block) => b.tokens.filter(t => t.ms).map(({ at, ms, text }) => ({ at, ms, text, block })));
+  return { id: script?.id || null, title: script?.title || '', blocks, total: at, notes, ...(pauses.length && { pauses }), ...video };
 }
+
+/**
+ * Paradas del avance en orden de lectura: las pausas con duración y, como mucho una por palabra, las
+ * notas normales. La posición no basta para saber cuál toca: el final de un bloque y el principio del
+ * siguiente comparten palabra, y una pausa ya hecha sigue estando en la palabra actual.
+ */
+function stopsOf(script) {
+  const stops = [];
+  let index = 0;
+  script.blocks.forEach((b, block) => b.tokens.forEach(t => {
+    if (t.ms) stops.push({ at: t.at, block, ms: t.ms, text: t.text, index: index++ });
+    else if (t.note && !stops.some(s => s.at === t.at && !s.ms)) stops.push({ at: t.at, block });
+  }));
+  return stops;
+}
+const EPS = 1e-6;
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const issue = (path, reason) => ({ path, reason });
@@ -217,16 +245,14 @@ function cleanScript(s = {}, prev = {}) {
   };
 }
 
-export function playbackStop(script, from, pauseAtNotes) {
-  const note = pauseAtNotes ? script.notes.find(at => at > from + 1e-6 && at < script.total) : undefined;
-  return note ?? script.total;
-}
-
 export class Teleprompter extends EventEmitter {
   constructor({ store, log = () => {}, now = Date.now, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout } = {}) {
     super();
     this.store = store; this.log = log; this.now = now; this.schedule = schedule; this.cancel = cancel;
-    this.play = { playing: false, anchorWord: 0, anchorAt: 0 };
+    this.play = { playing: false, anchorWord: 0, anchorAt: 0 };   // y pause { stop, startedAt, endsAt, held } durante una pausa
+    this.cursor = 0;     // primera parada que aún no se ha hecho
+    this.entered = 0;    // palabra a la que se saltó: sus notas normales no paran
+    this.pauseEnd = null;
     this.timer = null;
     this.compiled = null;
     this.revision = 0;   // sube al cambiar guiones o el activo: invalida el guion compilado sin comparar JSON
@@ -262,46 +288,112 @@ export class Teleprompter extends EventEmitter {
     if (!this.compiled || this.compiled.rev !== this.revision) this.compiled = { rev: this.revision, value: compile(a) };
     return this.compiled.value;
   }
+  #stops() { const script = this.script(); return this.compiled.stops ??= stopsOf(script); }
 
   /** Palabra actual (con decimales). */
   position(now = this.now()) {
     const p = this.play;
     if (!p.playing) return p.anchorWord;
     const pos = p.anchorWord + Math.max(0, now - p.anchorAt) / 60000 * this.cfg.wpm;
-    return Math.min(pos, this.script().total);
+    // una pausa con duración es un tope aunque el temporizador despierte tarde
+    const pause = this.#nextPause();
+    return Math.min(pos, pause ? pause.at : this.script().total);
   }
+  #nextPause() { return this.#stops().find((s, i) => i >= this.cursor && s.ms && s.at >= this.play.anchorWord - EPS); }
   blockIndex(pos = this.position()) {
     const blocks = this.script().blocks;
     let k = 0;
     for (let i = 0; i < blocks.length; i++) if (blocks[i].start <= pos + 1e-6) k = i;
     return k;
   }
+  /** El bloque actual; una pausa que cierra un bloque aún es de ese bloque, no del siguiente. */
+  #block(pos) {
+    const k = this.blockIndex(pos);
+    const pause = this.play.pause?.stop ?? this.#nextPause();
+    return pause && Math.abs(pause.at - pos) < EPS && pause.block < k ? pause.block : k;
+  }
+  /** Siguiente parada: una pausa, una nota si se pide parar en ellas, o el final. */
+  nextStop() {
+    const from = this.position(), stops = this.#stops(), total = this.script().total, holds = this.cfg.pauseAtNotes;
+    const i = stops.findIndex((s, k) => k >= this.cursor && s.at >= from - EPS && (s.ms ||
+      (holds && s.at < total && (s.at > from + EPS || (s.at !== this.entered && stops[k - 1]?.ms && stops[k - 1].at === s.at)))));
+    return i < 0 ? { at: total, i: stops.length } : { ...stops[i], i };
+  }
 
   // ---------- control ----------
-  #anchor(word, playing, { delayMs = 0, reenter = false, entryIndex } = {}) {
-    const total = this.script().total;
-    this.play = { playing: !!playing && total > 0, anchorWord: Math.max(0, Math.min(total, word)), anchorAt: this.now() + delayMs };
+  #anchor(word, playing, { delayMs = 0, reenter = false, entryIndex, jump = true } = {}) {
+    const total = this.script().total, stops = this.#stops();
+    const anchorWord = Math.max(0, Math.min(total, word));
+    if (jump) {
+      // las pausas de la palabra de llegada cuentan, salvo las que cierran un bloque anterior
+      const block = entryIndex ?? this.blockIndex(anchorWord);
+      const first = stops.findIndex(s => s.at >= anchorWord - EPS && s.block >= block);
+      this.cursor = first < 0 ? stops.length : first;
+      this.entered = anchorWord;
+    }
+    this.#leavePause('skip');
+    this.play = { playing: !!playing && total > 0, anchorWord, anchorAt: this.now() + delayMs };
+    this.#pauseHere();
     this.#schedule();
     this.#changed({ reenter, entryIndex });
+  }
+  /** Cierra la pausa en curso: how = auto (acabó), manual (con el botón), skip (se saltó) o cut (ya no existe). */
+  #leavePause(how, at = this.now()) {
+    if (!this.play.pause) return;
+    this.pauseEnd = { at, how };
+    const { pause, ...play } = this.play;
+    this.play = play;
+  }
+  /** Si el avance ya está en una pausa pendiente, empieza en el mismo cambio. */
+  #pauseHere() {
+    const p = this.play;
+    if (!p.playing || p.pause || p.anchorAt > this.now()) return;
+    const next = this.nextStop();
+    if (next.ms && next.at <= p.anchorWord + EPS) this.#startPause(next, p.anchorAt);
+  }
+  #startPause({ i, ...stop }, startedAt) {
+    const { at, ms } = stop;
+    this.cursor = i + 1;
+    this.play = { playing: true, anchorWord: at, anchorAt: startedAt + ms, pause: { stop, startedAt, endsAt: startedAt + ms, held: false } };
   }
   #schedule() {
     this.cancel(this.timer); this.timer = null;
     const p = this.play;
     if (!p.playing) return;
+    const later = (fn, ms) => {
+      this.timer = this.schedule(() => { this.timer = null; fn(); }, Math.max(0, Math.ceil(ms)));
+      this.timer.unref?.();
+    };
+    if (p.pause) {
+      later(() => {
+        this.#leavePause('auto', p.pause.endsAt);   // el ancla ya estaba puesta en el final: no hay deriva
+        this.#schedule();
+        this.#changed();
+      }, p.pause.endsAt - this.now());
+      return;
+    }
     const from = this.position();
-    const stop = playbackStop(this.script(), from, this.cfg.pauseAtNotes);
+    const stop = this.nextStop();
     const startAt = Math.max(this.now(), p.anchorAt);
-    const ms = Math.max(0, startAt - this.now()) + (stop - from) / this.cfg.wpm * 60000;
-    this.timer = this.schedule(() => {
-      this.timer = null;
-      this.play = { playing: false, anchorWord: stop, anchorAt: this.now() };
+    const ms = Math.max(0, startAt - this.now()) + (stop.at - from) / this.cfg.wpm * 60000;
+    later(() => {
+      if (stop.ms) {
+        // hora en que se llegó a la palabra, no la del temporizador
+        this.#startPause(stop, Math.min(this.now(), this.play.anchorAt + Math.ceil((stop.at - this.play.anchorWord) / this.cfg.wpm * 60000)));
+        this.#schedule();
+      } else {
+        this.cursor = Math.max(this.cursor, stop.i + 1);
+        this.play = { playing: false, anchorWord: stop.at, anchorAt: this.now() };
+      }
       this.#changed();
-    }, Math.max(0, Math.ceil(ms)));
-    this.timer.unref?.();
+    }, ms);
   }
   // La entrada elegida es interna: si dos bloques comparten palabra de inicio,
   // la marca identifica el elegido sin modificar el cursor que reciben los lectores.
-  #changed(entry = {}) { this.emit('change', this.snapshot(), entry); }
+  #changed(entry = {}) {
+    const pauseEnd = this.pauseEnd; this.pauseEnd = null;
+    this.emit('change', this.snapshot(), pauseEnd ? { ...entry, pauseEnd } : entry);
+  }
 
   control(action, arg) {
     const pos = this.position();
@@ -310,20 +402,32 @@ export class Teleprompter extends EventEmitter {
     switch (action) {
       case 'play': {
         if (this.play.playing) return this.snapshot();
+        if (this.play.pause) {   // pausa dejada con el botón: sigue al momento, sin la cuenta atrás de arranque
+          this.#leavePause('manual');
+          this.play = { playing: true, anchorWord: this.play.anchorWord, anchorAt: this.now() };
+          this.#pauseHere(); this.#schedule(); this.#changed();
+          break;
+        }
         const restart = pos >= sc.total;
-        this.#anchor(restart ? 0 : pos, true, { delayMs: (Number(c.countdownSec) || 0) * 1000,
+        this.#anchor(restart ? 0 : pos, true, { delayMs: (Number(c.countdownSec) || 0) * 1000, jump: restart,
           reenter: restart && sc.total > 0, entryIndex: restart && sc.total > 0 ? 0 : undefined });
         break;
       }
-      case 'pause': this.#anchor(pos, false); break;
+      case 'pause': {
+        if (!this.play.pause) { this.#anchor(pos, false, { jump: false }); break; }
+        if (this.play.pause.held) break;
+        this.play = { ...this.play, playing: false, anchorAt: this.now(), pause: { ...this.play.pause, held: true } };
+        this.#schedule(); this.#changed();
+        break;
+      }
       case 'toggle': return this.control(this.play.playing ? 'pause' : 'play');
       case 'reset': this.#anchor(0, false, { reenter: true, entryIndex: 0 }); break;
       case 'next': {
-        const i = this.blockIndex(pos) + 1, b = sc.blocks[i];
+        const i = this.#block(pos) + 1, b = sc.blocks[i];
         this.#anchor(b ? b.start : sc.total, this.play.playing, { entryIndex: b ? i : undefined }); break;
       }
       case 'prev': {
-        const i = this.blockIndex(pos);
+        const i = this.#block(pos);
         const cur = sc.blocks[i];
         // a mitad de bloque, primero vuelve a su principio
         const restart = !!cur && pos - cur.start > 2;
@@ -410,12 +514,28 @@ export class Teleprompter extends EventEmitter {
     if (i < 0) throw httpErr(404, `No existe el guion «${id}»`);
     const siguiente = scripts.slice(); siguiente[i] = cleanScript(data, scripts[i]);
     this.#checkSize(siguiente);
-    const pos = this.position();
+    const pos = this.position(), before = this.#stops(), pause = this.play.pause;
+    // pausas de la palabra actual que ya se hicieron, o se están haciendo
+    const done = before.filter((s, k) => k < this.cursor && s.ms && Math.abs(s.at - pos) < EPS).length;
     const t = this.#ensure();
     t.scripts[i] = siguiente[i];
     this.revision++;
     this.#save();
-    if (t.activeId === id) this.#anchor(Math.min(pos, this.script().total), this.play.playing);
+    if (t.activeId === id) {
+      const stops = this.#stops(), same = ['at', 'block', 'ms', 'text'];
+      const here = stops.filter(s => s.ms && Math.abs(s.at - pos) < EPS).slice(0, done);
+      const last = stops.indexOf(here.at(-1));
+      const first = stops.findIndex(s => s.at >= pos - EPS);
+      this.cursor = last >= 0 ? last + 1 : first < 0 ? stops.length : first;
+      this.entered = pos;
+      if (pause && here.length === done && same.every(k => stops[last][k] === pause.stop[k])) {
+        this.play = { ...this.play, pause: { ...pause, stop: stops[last] } };   // la pausa en curso sigue igual en el texto nuevo
+        this.#schedule(); this.#changed();
+      } else {
+        this.#leavePause('cut');
+        this.#anchor(Math.min(pos, this.script().total), this.play.playing, { jump: false });
+      }
+    }
     else this.#changed();
     return this.snapshot();
   }
@@ -437,12 +557,16 @@ export class Teleprompter extends EventEmitter {
     const c = this.cfg;
     const sc = this.script();
     const pos = this.position();
+    const { pause } = this.play, stops = sc.pauses && this.#stops();
     return {
       settings: { wpm: c.wpm, size: c.size, mirror: !!c.mirror, line: c.line !== false, pauseAtNotes: !!c.pauseAtNotes, countdownSec: c.countdownSec, monitor: c.monitor || '' },
       activeId: sc.id,
       scripts: c.scripts.map(s => ({ id: s.id, title: s.title })),
       script: sc,
-      playback: { playing: this.play.playing, anchorWord: this.play.anchorWord, anchorAt: this.play.anchorAt, position: pos, block: this.blockIndex(pos), serverNow: this.now() },
+      playback: { playing: this.play.playing, anchorWord: this.play.anchorWord, anchorAt: this.play.anchorAt, position: pos, block: this.#block(pos), serverNow: this.now(),
+        // solo si el guion tiene pausas con duración: la siguiente pendiente y, si hay una en curso, cuándo acaba
+        ...(stops && { nextPause: stops.find((s, i) => i >= this.cursor && s.ms)?.index ?? null }),
+        ...(pause && { pause: { index: pause.stop.index, startedAt: pause.startedAt, endsAt: pause.endsAt, held: pause.held } }) },
     };
   }
 }
