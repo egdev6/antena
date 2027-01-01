@@ -288,3 +288,38 @@ test('teleprompter widget: a timed pause sits on the line, counts down and goes 
     assert.deepEqual(await dom(c, `window.__errors`), []);
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });
+
+test('teleprompter widget: with several notes opening a block, the first sentence is in sight while it waits on a phone', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  try {
+    await call('PUT', '/api/teleprompter/settings', { wpm: 300, size: 38, countdownSec: 0 });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Avisos', blocks: [
+      { title: 'El pan', text: 'Sale el pan.\n\n[MIRA: izquierda, el horno]\n[CALLA 1,2 s: «¡Ding!»]' },
+      { title: 'La masa', text: '[VOZ: despacio, con calma]\n[MIRA: izquierda, la mesa, hasta «lista»]\n[CALLA 2,1 s: suena la radio]\n\n¿Ya está? Casi, falta [GESTO: junta las manos] amasar un poco.' },
+    ] });
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await c.send('Page.navigate', { url: `${base}/widget/teleprompter` });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 10`, { timeoutMs: 15000 });
+    const running = i => waitChromeDom(c, `(() => { const el = document.querySelector('.cue[data-pause="${i}"].on'), r = el?.getBoundingClientRect(); return !!r && Math.abs((r.top + r.bottom) / 2 - innerHeight * .46) <= 2; })()`, { timeoutMs: 5000 });
+    const block = async () => (await (await fetch(base + '/api/teleprompter')).json()).playback.block;
+    await call('POST', '/api/teleprompter/control', { action: 'play' });
+    await running(0);
+    assert.equal(await block(), 0, 'the closing pause is still the first block');
+    assert.equal(await dom(c, `document.querySelector('.cue.on .cue-t').textContent`), '«¡Ding!»');
+    await running(1);
+    assert.equal(await block(), 1);
+    // the bottom fade starts at 72 % of the height
+    const sentence = await dom(c, `[3, 4].map(i => document.querySelector('.w[data-i="' + i + '"]').getBoundingClientRect().bottom / innerHeight)`);
+    assert.ok(sentence.every(y => y < 0.72), `«¿Ya está?» is above the fade (${sentence})`);
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});
