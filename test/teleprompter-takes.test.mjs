@@ -449,4 +449,16 @@ test('a pause never starts before its recording, and one that ran out is not cut
   await f.control('play'); f.clock.advance(1000);
   f.clock.skip(2500); f.status({ recording: false });
   assert.deepEqual(await pauses(), [[1000, 3000, 'auto']]);
+  // the recording stops just after the word is reached, before the pause's own timer runs
+  await f.control('reset');
+  await f.video('start'); f.status({ recording: true });
+  await f.control('play'); f.clock.skip(1010); f.status({ recording: false });
+  assert.deepEqual(await pauses(), [[1000, 1010, 'cut']]);
+  // a pause that was already over when the recording starts is not recorded
+  f.clock.advance(10_000); await f.control('reset'); await f.control('play'); f.clock.advance(1000);
+  await f.video('start');
+  f.clock.skip(2010); f.status({ recording: true });
+  f.clock.advance(100); f.status({ recording: false });
+  const { takes: [{ id }] } = await f.get(TAKES);
+  assert.equal((await f.get(`${TAKES}/${id}`)).take.pauses, undefined);
 });

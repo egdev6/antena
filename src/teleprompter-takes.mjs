@@ -178,11 +178,14 @@ export class TeleprompterTakes {
   }
 
   /** Apunta la pausa en curso. Su fin queda en null hasta que acaba de verdad. */
-  #trackPause({ script, playback: { pause: current, block: index } }) {
+  #trackPause({ script, playback: { pause: current } }) {
     this.#pauseEndsAt = current && !current.held ? current.endsAt : Infinity;
-    if (!current || this.#pause || this.#take.truncated) return;
-    const at = Math.max(current.startedAt, this.#since);   // nunca antes de empezar a grabar
-    const { ms, text } = script.pauses[current.index];
+    // una que ya había acabado al empezar a grabar no entra en la toma
+    if (current && this.#pauseEndsAt > this.#since) this.#openPause(script, script.pauses[current.index], current.startedAt);
+  }
+  #openPause(script, { block: index, ms, text }, startedAt) {
+    if (this.#pause || this.#take.truncated) return;
+    const at = Math.max(startedAt, this.#since);   // nunca antes de empezar a grabar
     const row = { scriptId: script.id, blockId: script.blocks[index].id, index, text, planned_ms: ms,
       start_utc_ms: at, start_elapsed_ms: Math.max(0, at - this.#take.startedAt), end_utc_ms: null, end_elapsed_ms: null, end: null };
     // Reserva ya el sitio del fin más largo, y el de la lista si es la primera.
@@ -224,7 +227,7 @@ export class TeleprompterTakes {
     const stop = playing ? this.teleprompter.nextStop() : null;
     this.#plan = playing ? { script, next: index + 1, anchorAt, anchorWord, wpm: settings.wpm, stop: stop.at,
       // una pausa que cierra un bloque retrasa la entrada en el siguiente, aunque compartan palabra
-      last: stop.ms ? stop.block : Infinity } : null;
+      last: stop.ms ? stop.block : Infinity, pause: stop.ms ? stop : null } : null;
     this.#schedule();
   }
 
@@ -253,6 +256,12 @@ export class TeleprompterTakes {
   }
 
   #suspend(at) {
+    // si ya se había llegado a una pausa y su aviso viene de camino, también cuenta
+    const p = this.#plan, reached = p?.pause ? p.anchorAt + Math.ceil((p.stop - p.anchorWord) * 60000 / p.wpm) : Infinity;
+    if (!this.#pause && reached < at && reached + p.pause.ms > this.#since) {
+      this.#openPause(p.script, p.pause, reached);
+      this.#pauseEndsAt = reached + p.pause.ms;
+    }
     if (this.#pauseEndsAt <= at) this.#closePause(this.#pauseEndsAt, 'auto');   // ya había acabado, aunque su aviso llegue tarde
     this.#closePause(at, 'cut');
     this.#crossings(at - 1); // la frontera exacta del cambio de estado ya no es grabación confirmada

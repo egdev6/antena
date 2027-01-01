@@ -240,3 +240,17 @@ test('the start of the script includes a first block that is only a pause', () =
   empty.tp.control('block', 1); empty.tp.control('play');
   assert.equal(empty.at().pause?.index, 0);
 });
+
+test('an edit on the same word matches each pause with itself, not with its position in the list', () => {
+  const twins = setup(['a [CALLA 1 s] [CALLA 1 s] b']);
+  twins.tp.control('play'); twins.advance(2500);
+  twins.tp.updateScript('g', { title: 'Z' });
+  assert.equal(twins.at().pause.index, 1, 'the second of two identical pauses');
+  twins.advance(1500);
+  assert.equal(twins.at().position, 2);
+
+  const removed = setup(['a [CALLA 2 s: X] [CALLA 3 s: Y] b']);
+  removed.tp.control('play'); removed.advance(1500);
+  removed.tp.updateScript('g', { blocks: [{ id: 'b0', title: 'B0', text: 'a [CALLA 3 s: Y] b' }] });
+  assert.deepEqual([removed.at().pause?.index, removed.at().pause?.endsAt - removed.at().serverNow], [0, 3000], 'the next one still runs');
+});

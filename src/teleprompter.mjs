@@ -519,17 +519,22 @@ export class Teleprompter extends EventEmitter {
     const pos = this.position(), before = this.#stops(), pause = this.play.pause;
     // lo que ya se hizo en la palabra actual: pausas (también la que está en curso) y la nota normal
     const here = list => list.filter(s => Math.abs(s.at - pos) < EPS);
-    const done = here(before.slice(0, this.cursor)), held = done.some(s => !s.ms), count = done.filter(s => s.ms).length;
+    const key = s => (s.ms ? JSON.stringify([s.block, s.ms, s.text]) : 'nota');
+    const done = here(before.slice(0, this.cursor)).map(key);
     const t = this.#ensure();
     t.scripts[i] = siguiente[i];
     this.revision++;
     this.#save();
     if (t.activeId === id) {
-      const stops = this.#stops(), now = here(stops);
-      const running = pause && now.find(s => ['at', 'block', 'ms', 'text'].every(k => s[k] === pause.stop[k]));
-      const last = [running ?? now.filter(s => s.ms).slice(0, count).at(-1), held && now.find(s => !s.ms)];
-      const first = stops.findIndex(s => s.at >= pos - EPS);
-      this.cursor = Math.max(first < 0 ? stops.length : first, ...last.map(s => (s ? stops.indexOf(s) + 1 : 0)));
+      // cada parada se empareja con su igual en el texto nuevo; dos idénticas, en orden
+      const stops = this.#stops(), kept = here(stops).filter(s => {
+        const k = done.indexOf(key(s));
+        if (k >= 0) done.splice(k, 1);
+        return k >= 0;
+      });
+      const running = pause && kept.findLast(s => key(s) === key(pause.stop));
+      const first = kept.length ? stops.indexOf(kept.at(-1)) + 1 : stops.findIndex(s => s.at >= pos - EPS);
+      this.cursor = first < 0 ? stops.length : first;
       if (running) {
         this.play = { ...this.play, pause: { ...pause, stop: running } };   // sigue igual en el texto nuevo
         this.#schedule(); this.#changed();
