@@ -217,3 +217,109 @@ test('teleprompter widget: gaze notes point to each side and diagonal, also mirr
     assert.deepEqual(await read(), cases.map(([note, way]) => [note, way && [way[0] ? -way[0] : 0, way[1]]]), 'flipped left to right with the text');
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });
+
+test('teleprompter widget: a timed pause sits on the line, counts down and goes on; the button holds it', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  const control = (action, arg) => call('POST', '/api/teleprompter/control', { action, arg });
+  try {
+    await call('PUT', '/api/teleprompter/settings', { wpm: 300, countdownSec: 0 });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Pausas', blocks: [
+      { title: 'A', text: 'uno dos tres [GESTO: abre las manos] cuatro cinco [CALLA 1,5 s: suena el timbre] seis siete' },
+      { title: 'B', text: '[CALLA 30 s: espera la música]\nocho nueve diez' },
+    ] });
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await c.send('Page.navigate', { url: `${base}/widget/teleprompter` });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 10`, { timeoutMs: 15000 });
+    const pause = i => dom(c, `(() => { const el = document.querySelector('.cue[data-pause="${i}"]');
+      return { kind: el.dataset.kind, label: el.querySelector('.cue-k').textContent, left: el.querySelector('.cue-n').textContent, text: el.querySelector('.cue-t').textContent,
+        on: el.classList.contains('on'), held: el.classList.contains('held'),
+        start: document.getElementById('count').classList.contains('on') }; })()`);
+    const onLine = i => waitChromeDom(c, `(() => { const r = document.querySelector('.cue[data-pause="${i}"]').getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - innerHeight * .46) <= 2; })()`, { timeoutMs: 3000 });
+    const idle = await pause(0);
+    assert.deepEqual([idle.kind, idle.label, idle.left, idle.text, idle.on, idle.start], ['calla', 'CALLA', '1,5 s', 'suena el timbre', false, false]);
+
+    // nothing in the middle of the text covers the word after it, and the gesture does not stop the text
+    const covered = `[...document.querySelectorAll('.cue')].filter(cue => { const a = cue.getBoundingClientRect();
+      return [...document.querySelectorAll('.w')].some(w => { const b = w.getBoundingClientRect(); return a.left < b.right && b.left < a.right && a.top + 1 < b.bottom && b.top + 1 < a.bottom; }); }).length`;
+    assert.equal(await dom(c, covered), 0);
+
+    await control('play');
+    await waitChromeDom(c, `document.querySelector('.cue[data-pause="0"]').classList.contains('on')`, { timeoutMs: 5000 });
+    await onLine(0);   // the note slides onto the reading line
+    const first = await pause(0);
+    assert.match(first.left, /^[01],\d s$/);
+    assert.deepEqual([first.held, first.start], [false, false], 'the big start countdown stays off');
+    // it goes on by itself and reaches the pause that opens the next block
+    await waitChromeDom(c, `document.querySelector('.cue[data-pause="1"]').classList.contains('on')`, { timeoutMs: 5000 });
+    assert.deepEqual([(await pause(0)).on, (await pause(0)).left], [false, '1,5 s'], 'the finished one shows its length again');
+    assert.match((await pause(1)).left, /^(29,\d|30,0) s$/);
+
+    await control('toggle');
+    await waitChromeDom(c, `document.querySelector('.cue[data-pause="1"]').classList.contains('held')`);
+    const held = await pause(1);
+    assert.deepEqual([held.on, held.left], [true, 'en espera']);
+    await onLine(1);
+    await control('toggle');
+    await waitChromeDom(c, `!document.querySelector('.cue.on') && document.querySelector('.w[data-i="7"]').classList.contains('read')`);
+    assert.equal((await pause(1)).start, false, 'no start countdown when it goes on');
+
+    // entering the block again while stopped: the pending pause waits on the line
+    await control('pause'); await control('block', '1');
+    await waitChromeDom(c, `!document.querySelector('.w[data-i="7"]').classList.contains('read')`);
+    await onLine(1);
+
+    // leaving a running pause for an empty script
+    await control('play');
+    await waitChromeDom(c, `!!document.querySelector('.cue.on')`);
+    await dom(c, `window.__errors = [], addEventListener('error', e => window.__errors.push(e.message)), true`);
+    await call('POST', '/api/teleprompter/scripts', { title: 'Vacío', blocks: [{ title: 'A', text: '' }] });
+    await waitChromeDom(c, `!!document.querySelector('.empty')`);
+    await dom(c, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+    assert.deepEqual(await dom(c, `window.__errors`), []);
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});
+
+test('teleprompter widget: with several notes opening a block, the first sentence is in sight while it waits on a phone', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  try {
+    await call('PUT', '/api/teleprompter/settings', { wpm: 300, size: 38, countdownSec: 0 });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Avisos', blocks: [
+      { title: 'El pan', text: 'Sale el pan.\n\n[MIRA: izquierda, el horno]\n[CALLA 1,2 s: «¡Ding!»]' },
+      { title: 'La masa', text: '[VOZ: despacio, con calma]\n[MIRA: izquierda, la mesa, hasta «lista»]\n[CALLA 2,1 s: suena la radio]\n\n¿Ya está? Casi, falta [GESTO: junta las manos] amasar un poco.' },
+    ] });
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await c.send('Page.navigate', { url: `${base}/widget/teleprompter` });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 10`, { timeoutMs: 15000 });
+    const running = i => waitChromeDom(c, `(() => { const el = document.querySelector('.cue[data-pause="${i}"].on'), r = el?.getBoundingClientRect(); return !!r && Math.abs((r.top + r.bottom) / 2 - innerHeight * .46) <= 2; })()`, { timeoutMs: 5000 });
+    const block = async () => (await (await fetch(base + '/api/teleprompter')).json()).playback.block;
+    await call('POST', '/api/teleprompter/control', { action: 'play' });
+    await running(0);
+    assert.equal(await block(), 0, 'the closing pause is still the first block');
+    assert.equal(await dom(c, `document.querySelector('.cue.on .cue-t').textContent`), '«¡Ding!»');
+    await running(1);
+    assert.equal(await block(), 1);
+    // the bottom fade starts at 72 % of the height
+    const sentence = await dom(c, `[3, 4].map(i => document.querySelector('.w[data-i="' + i + '"]').getBoundingClientRect().bottom / innerHeight)`);
+    assert.ok(sentence.every(y => y < 0.72), `«¿Ya está?» is above the fade (${sentence})`);
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});

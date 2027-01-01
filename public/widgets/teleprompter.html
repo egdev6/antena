@@ -28,6 +28,13 @@ body.mirror .stage{transform:scaleX(-1)}
 .cue[data-kind="voz"]{color:#FFB224;background:rgba(255,178,36,.14)}
 .cue[data-kind="gesto"]{color:#2DE2C4;background:rgba(45,226,196,.14)}
 .cue[data-kind="mira"]{color:#8AB4FF;background:rgba(138,180,255,.16)}
+/* pausa con duración: en curso se coloca en la línea de lectura y la cuenta atrás va dentro de la propia nota */
+.cue[data-kind="calla"]{position:relative;color:#FF8FB3;background:rgba(255,143,179,.14)}
+.w+.cue{margin-top:.16em}   /* en mitad del texto: que no roce la palabra de encima */
+.cue-n{display:inline-block;min-width:2.3em;margin-right:.25em;white-space:nowrap;font:800 1.35em/1 var(--f-body);font-variant-numeric:tabular-nums;color:#fff;vertical-align:-.06em}
+.cue.on{background:#33111F;outline:.1em solid #FF8FB3}
+.cue.on::after{content:"";position:absolute;left:0;bottom:0;height:.16em;width:calc(var(--left, 0) * 100%);background:#FF8FB3}
+.cue.held{outline-style:dashed}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b8f99;font:600 calc(var(--fs) * .7) var(--f-body);text-align:center;padding:0 10%}
 .line{position:absolute;left:0;right:0;top:46%;height:2px;background:var(--red);box-shadow:0 0 12px rgba(255,0,54,.6);opacity:.75;pointer-events:none;z-index:0}
 .line::before{content:"";position:absolute;left:12px;top:-7px;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:12px solid var(--red)}
@@ -54,15 +61,17 @@ import { connect, DEMO, qs, esc } from '/widgets/widget.js';
 const $ = id => document.getElementById(id);
 const EMBED = qs.has('embed');
 if (EMBED) document.body.classList.add('embed');
-let snap = null, skew = 0, lines = [], words = [], lastRead = -1, layoutKey = '';
+let snap = null, skew = 0, lines = [], words = [], rows = [], lastRead = -1, layoutKey = '';
+let restRow = null, lastY = 0, slide = { from: 0, at: 0 }, shownPause = null;
 
 const now = () => Date.now() + skew;
 function position() {
   const p = snap?.playback; if (!p) return 0;
   if (!p.playing) return p.anchorWord;
   const v = p.anchorWord + Math.max(0, now() - p.anchorAt) / 60000 * snap.settings.wpm;
-  return Math.min(v, snap.script.total);
+  return Math.min(v, nextPause()?.at ?? snap.script.total);   // una pausa es un tope aunque su aviso aún no haya llegado
 }
+const nextPause = () => snap.script.pauses?.[snap.playback.nextPause];
 
 // Notas con tipo: [VOZ: …], [GESTO: …] y [MIRA: …]. Solo cambia cómo se pintan: para el avance,
 // el conteo y los guiones guardados siguen siendo notas, y las que no llevan tipo salen como siempre.
@@ -78,6 +87,7 @@ const svg = (body, cls = '') => `<svg viewBox="0 0 24 24" aria-hidden="true"${cl
 const CUE_ICON = {
   voz: svg('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3"/>'),
   gesto: svg('<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
+  calla: svg('<circle cx="12" cy="12" r="9.5"/><path d="M9.5 8.5v7M14.5 8.5v7"/>'),
   mira: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
 };
 // La flecha no se compensa en modo espejo: se invierte con el texto y el cristal devuelve los dos a su sitio.
@@ -91,6 +101,14 @@ const LOOK_ARROW = {
   'abajo-izquierda': svg('<path d="M19 5 5 19"/><path d="M5 9v10h10"/>', 'cue-dir'),
   'abajo-derecha': svg('<path d="M5 5l14 14"/><path d="M19 9v10H9"/>', 'cue-dir'),
 };
+const secs = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+/** [CALLA 2,4 s: suena el timbre]: el servidor ya la ha reconocido (ms y text); index es su orden en el guion. */
+function pauseNode({ ms, text }, index) {
+  const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = 'calla'; el.dataset.pause = index;
+  el.innerHTML = `<span class="cue-h">${CUE_ICON.calla}<b class="cue-k">CALLA</b></span> <b class="cue-n">${secs(ms)}</b> <span class="cue-t"></span>`;
+  el.lastElementChild.textContent = text;
+  return el;
+}
 function cueNode(note) {
   const [, word, text] = CUE.exec(note) || [];
   if (!word) return null;
@@ -108,13 +126,15 @@ function render() {
   if (key === layoutKey) return;
   layoutKey = key;
   const track = $('track');
+  shownPause = null;
   if (!sc.total && !sc.blocks.some(b => b.tokens.length)) {
     const d = document.createElement('div');
     d.className = 'empty';
     d.textContent = 'Este guion está vacío. Escríbelo en el panel › Widgets › Teleprompter.';
-    track.replaceChildren(d); words = []; lines = []; return;
+    track.replaceChildren(d); words = []; rows = []; lines = []; return;
   }
   const frag = document.createDocumentFragment();
+  let pauses = 0;
   for (const b of sc.blocks) {
     const sec = document.createElement('section'); sec.className = 'blk';
     const h = document.createElement('h3'); h.className = 'bt'; h.textContent = b.title;
@@ -123,7 +143,7 @@ function render() {
     sec.append(p);
     let afterCue = false;   // la nota con tipo ya ocupa su línea: el salto que la sigue no deja otra en blanco
     for (const t of b.tokens) {
-      const cue = t.note !== undefined ? cueNode(t.note) : null;
+      const cue = t.ms ? pauseNode(t, pauses++) : t.note !== undefined ? cueNode(t.note) : null;
       const skipBreak = afterCue && t.br === 1;
       afterCue = !!cue;
       if (cue) p.append(cue);
@@ -137,23 +157,29 @@ function render() {
   }
   track.replaceChildren(frag);
   words = [...track.querySelectorAll('.w')];
+  rows = [...track.querySelectorAll('.w,.cue[data-pause]')];
   lastRead = -1;
   measure();
 }
 
-/** Agrupa las palabras por renglón: el desplazamiento avanza suave dentro de cada renglón. */
+/** Agrupa las palabras por renglón: el desplazamiento avanza suave dentro de cada renglón. Una pausa con duración es un renglón más. */
 function measure() {
   lines = [];
-  for (const el of words) {
-    const top = el.offsetTop, i = Number(el.dataset.i);
+  for (const el of rows) {
+    const top = el.offsetTop, h = el.offsetHeight;
+    if (el.dataset.pause !== undefined) { const pause = Number(el.dataset.pause); lines.push({ top, first: snap.script.pauses[pause].at, h, pause }); continue; }
     const last = lines.at(-1);
-    if (last && Math.abs(last.top - top) < 2) continue;
-    lines.push({ top, first: i, h: el.offsetHeight });
+    if (last && last.pause === undefined && Math.abs(last.top - top) < 2) continue;
+    lines.push({ top, first: Number(el.dataset.i), h });
   }
 }
 
 function lineY(pos) {
   if (!lines.length) return 0;
+  // en una pausa, o parado justo antes de ella, el renglón es la propia nota
+  const waiting = snap.playback.pause?.index ?? (nextPause()?.at <= pos + 1e-6 ? snap.playback.nextPause : null);
+  const rest = waiting === null ? null : lines.find(l => l.pause === waiting);
+  if (rest) return rest.top + rest.h / 2;
   let k = 0;
   for (let j = 0; j < lines.length; j++) if (lines[j].first <= pos) k = j; else break;
   const L = lines[k], N = lines[k + 1];
@@ -163,11 +189,40 @@ function lineY(pos) {
   return L.top + L.h / 2 + f * (N.top - L.top);
 }
 
+/** Al entrar o salir de una pausa el renglón cambia de golpe: se desliza en vez de saltar. */
+function smooth(y) {
+  const row = snap.playback.pause?.index ?? null;
+  if (row !== restRow) { slide = { from: lastY - y, at: performance.now() }; restRow = row; }
+  const k = 1 - Math.min(1, (performance.now() - slide.at) / 350);
+  return lastY = y + (Math.abs(slide.from) < innerHeight / 2 ? slide.from * k * k : 0);
+}
+
+/** La cuenta atrás de la pausa en curso, dentro de su nota. */
+function paintPause() {
+  const p = snap.playback.pause, el = p ? document.querySelector(`.cue[data-pause="${p.index}"]`) : null;
+  if (shownPause && shownPause !== el) {
+    shownPause.classList.remove('on', 'held');
+    shownPause.querySelector('.cue-n').textContent = secs(snap.script.pauses[shownPause.dataset.pause].ms);
+    measure();
+  }
+  shownPause = el;
+  if (!el) return;
+  const left = Math.max(0, p.endsAt - now());
+  el.classList.add('on'); el.classList.toggle('held', p.held);
+  el.style.setProperty('--left', p.held ? 1 : left / (p.endsAt - p.startedAt));
+  const text = p.held ? 'en espera' : secs(left), n = el.querySelector('.cue-n');
+  if (n.textContent === text) return;
+  const h = el.offsetHeight;
+  n.textContent = text;
+  if (el.offsetHeight !== h) measure();   // «en espera» es más largo y puede partir el renglón
+}
+
 function frame() {
   requestAnimationFrame(frame);
   if (!snap) return;
   const pos = position();
-  const y = lineY(pos);
+  const y = smooth(lineY(pos));
+  paintPause();
   $('track').style.transform = `translateY(${Math.round(innerHeight * 0.46 - y)}px)`;
   const read = Math.floor(pos + 1e-6) - 1;   // palabras ya dichas
   if (read !== lastRead) {
@@ -176,7 +231,7 @@ function frame() {
     lastRead = read;
   }
   const p = snap.playback;
-  const left = p.playing ? Math.ceil((p.anchorAt - now()) / 1000) : 0;
+  const left = p.playing && !p.pause ? Math.ceil((p.anchorAt - now()) / 1000) : 0;
   $('count').classList.toggle('on', left > 0);
   if (left > 0) $('count').textContent = left;
   $('edge').style.width = (snap.script.total ? pos / snap.script.total * 100 : 0) + '%';
@@ -191,7 +246,7 @@ function apply(s, local = false) {
   document.body.classList.toggle('line-on', st.line !== false);
   render();
   requestAnimationFrame(measure);   // el tamaño de letra cambia los renglones
-  $('hud').textContent = `${st.wpm} palabras/min · ${s.playback?.playing ? 'avanzando' : 'parado'}`;
+  $('hud').textContent = `${st.wpm} palabras/min · ${s.playback?.pause ? 'en pausa' : s.playback?.playing ? 'avanzando' : 'parado'}`;
 }
 addEventListener('resize', () => requestAnimationFrame(measure));
 // «ready» puede cumplirse antes de que la fuente empiece a cargar: se vuelve a medir cada vez que llega una.

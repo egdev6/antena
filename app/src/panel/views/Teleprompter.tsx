@@ -25,13 +25,17 @@ function usePosition(tp?: TeleprompterState) {
   const [, tick] = useState(0);
   const playing = !!tp?.playback.playing;
   useEffect(() => { if (!playing) return; const h = setInterval(() => tick(x => x + 1), 500); return () => clearInterval(h); }, [playing]);
-  if (!tp) return { pos: 0, countdown: 0 };
+  if (!tp) return { pos: 0, countdown: 0, pauseLeft: 0 };
   const p = tp.playback;
   // el panel y el servidor comparten reloj (mismo PC); desde el móvil puede ir algo desfasado, solo afecta a este texto
   const now = Date.now();
-  const pos = p.playing ? Math.min(tp.script.total, p.anchorWord + Math.max(0, now - p.anchorAt) / 60000 * tp.settings.wpm) : p.anchorWord;
-  return { pos, countdown: p.playing ? Math.max(0, Math.ceil((p.anchorAt - now) / 1000)) : 0 };
+  const stop = tp.script.pauses?.[p.nextPause ?? -1]?.at ?? tp.script.total;   // una pausa con duración frena el avance
+  const pos = p.playing ? Math.min(stop, p.anchorWord + Math.max(0, now - p.anchorAt) / 60000 * tp.settings.wpm) : p.anchorWord;
+  return { pos, countdown: p.playing && !p.pause ? Math.max(0, Math.ceil((p.anchorAt - now) / 1000)) : 0,
+    pauseLeft: p.pause && !p.pause.held ? Math.max(0, p.pause.endsAt - now) : 0 };
 }
+/** Segundos de un tramo del guion: palabras a la velocidad elegida más sus pausas con duración. */
+const seconds = (words: number, wpm: number, pauses: { ms: number }[] = []) => words / wpm * 60 + pauses.reduce((t, p) => t + p.ms, 0) / 1000;
 
 export function Teleprompter({ parts }: { parts: string[] }) {
   const tp = useLive(s => s.teleprompter);
@@ -50,14 +54,17 @@ export function Teleprompter({ parts }: { parts: string[] }) {
     addEventListener('keydown', on);
     return () => removeEventListener('keydown', on);
   }, []);
-  const { pos, countdown } = usePosition(tp);
+  const { pos, countdown, pauseLeft } = usePosition(tp);
   if (!tp) return <p className="hint">Cargando el teleprompter…</p>;
 
   const st = tp.settings, sc = tp.script, pb = tp.playback;
   const script: TpCompiled | null = tp.activeId ? tp.script : null;
   let cur = 0; sc.blocks.forEach((b, i) => { if (b.start <= pos + 1e-6) cur = i; });
-  const left = Math.max(0, sc.total - pos) / st.wpm * 60;
-  const status = countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
+  // dos bloques pueden compartir palabra: mientras no se avance, manda el que dice el servidor
+  if (Math.abs(pos - pb.position) < 1e-6) cur = pb.block;
+  const pending = pb.nextPause == null ? [] : sc.pauses?.slice(pb.nextPause) ?? [];
+  const left = seconds(Math.max(0, sc.total - pos), st.wpm, pending) + pauseLeft / 1000;
+  const status = pb.pause ? (pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
   const url = origin() + '/widget/teleprompter';
 
   const pickScript = guard(async (id: string) => {
@@ -108,10 +115,10 @@ export function Teleprompter({ parts }: { parts: string[] }) {
           </div>
         </figure>}>
 
-        {script && <Sec flat title={<>Guion · {script.title}</>} id="h-guion" aside={<><span className="hint">{mmss(sc.total / st.wpm * 60)} a {st.wpm} palabras/min</span><a className="eg-btn eg-btn--ghost eg-btn--sm" href={`#/teleprompter/guiones/${enc(String(script.id))}`}>Editar guion</a></>}>
+        {script && <Sec flat title={<>Guion · {script.title}</>} id="h-guion" aside={<><span className="hint">{mmss(seconds(sc.total, st.wpm, sc.pauses))} a {st.wpm} palabras/min</span><a className="eg-btn eg-btn--ghost eg-btn--sm" href={`#/teleprompter/guiones/${enc(String(script.id))}`}>Editar guion</a></>}>
           <div className="rows">
             {script.blocks.map((b, i) => <article key={b.id} className={cx('eg-post eg-post--row', i === cur && 'is-active')}>
-              <div className="eg-post__content"><b>{b.title || `Bloque ${i + 1}`}</b><span className="eg-post__meta">{b.words ?? 0} palabras · {mmss((b.words ?? 0) / st.wpm * 60)}{i === cur ? ' · leyendo' : ''}</span></div>
+              <div className="eg-post__content"><b>{b.title || `Bloque ${i + 1}`}</b><span className="eg-post__meta">{b.words ?? 0} palabras · {mmss(seconds(b.words ?? 0, st.wpm, sc.pauses?.filter(p => p.block === i)))}{i === cur ? ' · leyendo' : ''}</span></div>
               <button type="button" className="eg-btn eg-btn--ghost eg-btn--sm" onClick={guard(() => control('block', b.id))}>Ir</button>
             </article>)}
           </div>
@@ -243,7 +250,8 @@ function GuionSlide({ id }: { id: string }) {
       </div>
       <aside className="lv-col"><Box title="Notas"><p className="hint">Lo que va entre [corchetes] sale en amarillo y no se lee: son notas para ti. Los cambios llegan al teleprompter al pulsar Guardar.</p>
         <p className="hint">Si la nota empieza por su tipo y dos puntos, sale en su propia línea, con su color y su icono:</p>
-        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li></ul><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
+        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li><li><b>[CALLA 2,4 s: suena el timbre]</b> · el texto se para ese tiempo, con cuenta atrás, y sigue solo. Durante la pausa, el botón de siempre la deja en espera; otra pulsación sigue al momento</li></ul>
+        <p className="hint">Las notas pueden ir en mitad del texto, justo antes de la palabra en la que tocan.</p><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
     </div>
   </Slide>;
 }
