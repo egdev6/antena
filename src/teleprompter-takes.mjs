@@ -183,10 +183,11 @@ export class TeleprompterTakes {
     // una que ya había acabado al empezar a grabar no entra en la toma
     if (current && this.#pauseEndsAt > this.#since) this.#openPause(script, script.pauses[current.index], current.startedAt);
   }
-  #openPause(script, { block: index, ms, text }, startedAt) {
+  #openPause(script, { at: word, block: index, ms, text, free }, startedAt) {
     if (this.#pause || this.#take.truncated) return;
     const at = Math.max(startedAt, this.#since);   // nunca antes de empezar a grabar
-    const row = { scriptId: script.id, blockId: script.blocks[index].id, index, text, planned_ms: ms,
+    const row = { scriptId: script.id, blockId: script.blocks[index].id, index, word: word - script.blocks[index].start, text,
+      ...(free && { free: true }), planned_ms: ms ?? null,
       start_utc_ms: at, start_elapsed_ms: Math.max(0, at - this.#take.startedAt), end_utc_ms: null, end_elapsed_ms: null, end: null };
     // Reserva ya el sitio del fin más largo, y el de la lista si es la primera.
     const bytes = size({ ...row, end_utc_ms: Number.MAX_SAFE_INTEGER, end_elapsed_ms: Number.MAX_SAFE_INTEGER, end: 'manual' })
@@ -227,7 +228,7 @@ export class TeleprompterTakes {
     const stop = playing ? this.teleprompter.nextStop() : null;
     this.#plan = playing ? { script, next: index + 1, anchorAt, anchorWord, wpm: settings.wpm, stop: stop.at,
       // una pausa que cierra un bloque retrasa la entrada en el siguiente, aunque compartan palabra
-      last: stop.ms ? stop.block : Infinity, pause: stop.ms ? stop : null } : null;
+      last: stop.rest ? stop.block : Infinity, pause: stop.rest ? stop : null } : null;
     this.#schedule();
   }
 
@@ -258,9 +259,10 @@ export class TeleprompterTakes {
   #suspend(at) {
     // si ya se había llegado a una pausa y su aviso viene de camino, también cuenta
     const p = this.#plan, reached = p?.pause ? p.anchorAt + Math.ceil((p.stop - p.anchorWord) * 60000 / p.wpm) : Infinity;
-    if (!this.#pause && reached < at && reached + p.pause.ms > this.#since) {
+    const ends = p?.pause?.free ? Infinity : reached + p?.pause?.ms;
+    if (!this.#pause && reached < at && ends > this.#since) {
       this.#openPause(p.script, p.pause, reached);
-      this.#pauseEndsAt = reached + p.pause.ms;
+      this.#pauseEndsAt = ends;
     }
     if (this.#pauseEndsAt <= at) this.#closePause(this.#pauseEndsAt, 'auto');   // ya había acabado, aunque su aviso llegue tarde
     this.#closePause(at, 'cut');

@@ -49,4 +49,10 @@ test('teleprompter panel: a timed pause shows its status, keeps its block and co
   await control('play');
   await waitDom(chrome.cdp, `document.querySelector('main').textContent.includes('Parado') && /^Bloque \\d de 2 · quedan 0:31$/.test(document.querySelector('.tp-left').textContent)`, { timeoutMs: 12000 });
   assert.equal(await evaluateChrome(chrome.cdp, `document.querySelector('.tp-left').textContent`), 'Bloque 1 de 2 · quedan 0:31');
+  // a free slot has its own status, and its button says what it does
+  await call('POST', '/api/teleprompter/scripts', { title: 'Libre', blocks: [{ title: 'Uno', text: '[LIBRE: cuenta la feria] uno' }] });
+  await control('play');
+  await shown('Hueco libre');
+  await shown('Seguir');
+  await shown('1.5 s antes');
 });

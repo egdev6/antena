@@ -254,3 +254,56 @@ test('an edit on the same word matches each pause with itself, not with its posi
   removed.tp.updateScript('g', { blocks: [{ id: 'b0', title: 'B0', text: 'a [CALLA 3 s: Y] b' }] });
   assert.deepEqual([removed.at().pause?.index, removed.at().pause?.endsAt - removed.at().serverNow], [0, 3000], 'the next one still runs');
 });
+
+test('a free slot stops with no limit and the usual button goes on at once', () => {
+  const { tokens } = tokenize('a [LIBRE: cuenta la feria] b [libre:x] [LIBRE] [LIBRE: ] [LIBRES: y]');
+  assert.deepEqual(tokens.filter(t => t.note), [
+    { note: 'LIBRE: cuenta la feria', at: 1, free: true, text: 'cuenta la feria' }, { note: 'libre:x', at: 2, free: true, text: 'x' },
+    { note: 'LIBRE', at: 2 }, { note: 'LIBRE:', at: 2 }, { note: 'LIBRES: y', at: 2 },
+  ]);
+  const f = setup(['uno [LIBRE: cuenta la feria] dos tres'], { countdownSec: 3 });
+  assert.deepEqual([f.tp.script().pauses, f.tp.script().notes, f.tp.script().total], [[{ at: 1, ms: null, text: 'cuenta la feria', block: 0, free: true }], [], 3]);
+  f.tp.control('play'); f.advance(4000);
+  const { pause, playing, position } = f.at();
+  assert.deepEqual([playing, position, pause], [false, 1, { index: 0, startedAt: pause.startedAt, endsAt: null, held: true, free: true }]);
+  f.advance(3_600_000);
+  f.tp.control('pause');
+  assert.equal(f.at().pause.startedAt, pause.startedAt, 'an hour later it is still waiting');
+  f.tp.control('toggle');
+  assert.deepEqual([f.at().playing, f.at().pause, f.at().anchorAt - f.at().serverNow], [true, undefined, 0]);
+  f.advance(1000);
+  assert.equal(f.at().position, 2);
+});
+
+test('free slots follow the rules of pauses: block start, closing a block, order, navigation and edits', () => {
+  const f = setup(['uno [CALLA 1 s] [LIBRE: a]', '[LIBRE: b] dos', 'tres']);
+  f.tp.control('play'); f.advance(5000);
+  assert.deepEqual([f.at().pause.index, f.at().block], [1, 0], 'after the timed pause, still in its block');
+  f.tp.control('toggle');
+  assert.deepEqual([f.at().pause?.index, f.at().block], [2, 1], 'the next one opens its own block');
+  f.tp.updateScript('g', { title: 'Z' });
+  assert.equal(f.at().pause.index, 2);
+  f.tp.control('next');
+  assert.deepEqual([f.at().block, f.at().playing, f.at().pause], [2, false, undefined]);
+  f.tp.control('block', 'b1'); f.tp.control('play');
+  assert.equal(f.at().pause.index, 2, 'entered again');
+});
+
+test('a gaze, a gesture or a pause can carry a box in the video; wrong numbers are left out', () => {
+  const of = text => tokenize(text).tokens.filter(t => t.note).map(({ note, at, ...rest }) => rest);
+  assert.deepEqual(of('[MIRA: izquierda, la tetera | 72 38 19 61] [CALLA 3 s: suena la radio | 72 38,5 19 61] [mira: arriba|0 0 100 20.5] [CALLA 2 s | 5 5 10 10]'), [
+    { box: [72, 38, 19, 61] }, { ms: 3000, text: 'suena la radio', box: [72, 38.5, 19, 61] }, { box: [0, 0, 100, 20.5] }, { ms: 2000, text: '', box: [5, 5, 10, 10] },
+  ]);
+  for (const bad of ['72 38 19', '72 38 19 61 5', '72 38 -19 61', '72 38 0 61', '72 38 40 61', '72 50 19 61', '101 0 1 1', '100 0 0.01 10', '72, 38, 19, 61 %', '1 1.1.1 1 1']) {
+    assert.deepEqual(of(`[MIRA: izquierda | ${bad}] [CALLA 1 s: x | ${bad}]`), [{}, { ms: 1000, text: 'x' }], `«${bad}»`);
+  }
+  assert.deepEqual(of('[GESTO: palma | 53 38 26 38] [GESTO: palma]'), [{ box: [53, 38, 26, 38] }, {}]);
+  assert.deepEqual(of('[VOZ: baja | 1 1 1 1] [nota | 1 1 1 1] [LIBRE: a | b]'), [{}, {}, { free: true, text: 'a | b' }], 'nothing else has one');
+  assert.deepEqual(of('[LIBRE: la feria | 72 37 23 63]'), [{ free: true, text: 'la feria' }], 'the numbers are never read');
+  // a bar followed by words is ordinary text, as it always was
+  assert.deepEqual(of('[CALLA 2 s | esperar señal] [CALLA 2 s: A | B] [CALLA 1 s: x |] [CALLA 1 s: x | 7] [CALLA 1 s: x | 1e1 1 1 1] [MIRA: izquierda | reloj]'),
+    [{}, { ms: 2000, text: 'A | B' }, { ms: 1000, text: 'x |' }, { ms: 1000, text: 'x | 7' }, { ms: 1000, text: 'x | 1e1 1 1 1' }, {}]);
+  const t0 = performance.now();
+  tokenize(`[MIRA: a${' '.repeat(19900)}b] [MIRA: a |${' '.repeat(9900)}1${' '.repeat(9900)}b]`);
+  assert.ok(performance.now() - t0 < 100, 'a very long note is read at once');
+});

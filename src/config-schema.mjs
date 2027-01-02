@@ -303,7 +303,7 @@ export const CONFIG_SCHEMA = {
   teleprompter: {
     activeId: str,
     wpm: num({ int: true, min: 60, max: 300 }), size: num({ min: 14, max: 72 }),
-    mirror: bool, line: bool, pauseAtNotes: bool, countdownSec: num({ int: true, min: 0, max: 10 }), monitor: str,
+    mirror: bool, line: bool, pauseAtNotes: bool, countdownSec: num({ int: true, min: 0, max: 10 }), lookSec: num({ min: 0, max: 5 }), monitor: str,
     // Tope de tamaño total de los guiones (TELEPROMPTER_SCRIPTS_MAX_BYTES, src/teleprompter.mjs): por debajo
     // del límite de cuerpo de 2e6 bytes de readBody (src/server.mjs), así un PUT nunca truena por tamaño.
     scripts: TELEPROMPTER_SCRIPTS,

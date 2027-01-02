@@ -32,10 +32,10 @@ function usePosition(tp?: TeleprompterState) {
   const stop = tp.script.pauses?.[p.nextPause ?? -1]?.at ?? tp.script.total;   // una pausa con duración frena el avance
   const pos = p.playing ? Math.min(stop, p.anchorWord + Math.max(0, now - p.anchorAt) / 60000 * tp.settings.wpm) : p.anchorWord;
   return { pos, countdown: p.playing && !p.pause ? Math.max(0, Math.ceil((p.anchorAt - now) / 1000)) : 0,
-    pauseLeft: p.pause && !p.pause.held ? Math.max(0, p.pause.endsAt - now) : 0 };
+    pauseLeft: p.pause?.endsAt && !p.pause.held ? Math.max(0, p.pause.endsAt - now) : 0 };
 }
-/** Segundos de un tramo del guion: palabras a la velocidad elegida más sus pausas con duración. */
-const seconds = (words: number, wpm: number, pauses: { ms: number }[] = []) => words / wpm * 60 + pauses.reduce((t, p) => t + p.ms, 0) / 1000;
+/** Segundos de un tramo del guion: palabras a la velocidad elegida más sus pausas con duración. Un hueco libre no suma: no se sabe cuánto dura. */
+const seconds = (words: number, wpm: number, pauses: { ms: number | null }[] = []) => words / wpm * 60 + pauses.reduce((t, p) => t + (p.ms ?? 0), 0) / 1000;
 
 export function Teleprompter({ parts }: { parts: string[] }) {
   const tp = useLive(s => s.teleprompter);
@@ -64,7 +64,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
   if (Math.abs(pos - pb.position) < 1e-6) cur = pb.block;
   const pending = pb.nextPause == null ? [] : sc.pauses?.slice(pb.nextPause) ?? [];
   const left = seconds(Math.max(0, sc.total - pos), st.wpm, pending) + pauseLeft / 1000;
-  const status = pb.pause ? (pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
+  const status = pb.pause ? (pb.pause.free ? 'Hueco libre' : pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
   const url = origin() + '/widget/teleprompter';
 
   const pickScript = guard(async (id: string) => {
@@ -76,7 +76,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
     else window.open('/widget/teleprompter', 'egdev-teleprompter', 'popup,width=1280,height=720');
   });
   const playBtn = (cls: string) => <button type="button" className={cls} onClick={guard(() => control('toggle'))}>
-    <Icon d={pb.playing ? IC.pause : IC.play} className="eg-btn__icon" />{pb.playing ? 'Parar' : 'Empezar'}</button>;
+    <Icon d={pb.playing ? IC.pause : IC.play} className="eg-btn__icon" />{pb.playing ? 'Parar' : pb.pause ? 'Seguir' : 'Empezar'}</button>;
 
   const tabs = [{ id: 'directo', label: 'En directo' }, { id: 'guiones', label: 'Guiones', count: tp.scripts.length }];
   if (tab === 'guiones') return <>
@@ -107,7 +107,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
             <div role="toolbar" aria-label="Control del teleprompter" className="tp-tools">
               <IconBtn icon={IC.repeat} label="Volver al principio" onClick={guard(() => control('reset'))} />
               <IconBtn icon={PREV} label="Bloque anterior" onClick={guard(() => control('prev'))} />
-              <IconBtn icon={pb.playing ? IC.pause : IC.play} label={pb.playing ? 'Parar' : 'Empezar'} pressed={pb.playing} onClick={guard(() => control('toggle'))} />
+              <IconBtn icon={pb.playing ? IC.pause : IC.play} label={pb.playing ? 'Parar' : pb.pause ? 'Seguir' : 'Empezar'} pressed={pb.playing} onClick={guard(() => control('toggle'))} />
               <IconBtn icon={NEXT} label="Bloque siguiente" onClick={guard(() => control('next'))} />
             </div>
             <span className="eg-stage__spacer" />
@@ -129,6 +129,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
           <div className="eg-module-card__body">
             <TpRange label="Velocidad" unit="palabras/min" value={st.wpm} min={80} max={220} step={10} onCommit={v => settings({ wpm: v })} />
             <TpRange label="Tamaño del texto" unit="px" value={st.size} min={18} max={44} step={2} onCommit={v => settings({ size: v })} />
+            <TpRange label="Posición en pantalla" unit="s antes" value={st.lookSec} min={0} max={5} step={0.5} onCommit={v => settings({ lookSec: v })} />
             <Switch checked={st.line} onChange={x => guard(() => settings({ line: x }))()}>Línea de lectura</Switch>
             <Switch checked={st.pauseAtNotes} onChange={x => guard(() => settings({ pauseAtNotes: x }))()}>Pausar en los [corchetes]</Switch>
           </div>
@@ -250,7 +251,8 @@ function GuionSlide({ id }: { id: string }) {
       </div>
       <aside className="lv-col"><Box title="Notas"><p className="hint">Lo que va entre [corchetes] sale en amarillo y no se lee: son notas para ti. Los cambios llegan al teleprompter al pulsar Guardar.</p>
         <p className="hint">Si la nota empieza por su tipo y dos puntos, sale en su propia línea, con su color y su icono:</p>
-        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li><li><b>[CALLA 2,4 s: suena el timbre]</b> · el texto se para ese tiempo, con cuenta atrás, y sigue solo. Durante la pausa, el botón de siempre la deja en espera; otra pulsación sigue al momento</li></ul>
+        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li><li><b>[CALLA 2,4 s: suena el timbre]</b> · el texto se para ese tiempo, con cuenta atrás, y sigue solo. Durante la pausa, el botón de siempre la deja en espera; otra pulsación sigue al momento</li><li><b>[LIBRE: cuenta cómo la conseguiste]</b> · hueco libre: queda solo la idea, grande, hasta que pulses el botón de siempre</li></ul>
+        <p className="hint">Una mirada, un gesto o una pausa pueden enseñar en un plano pequeño dónde saldrá algo en el vídeo: <b>[MIRA: izquierda, la tetera | 72 38 19 61]</b>. Los números son izquierda, arriba, ancho y alto, en % del vídeo; tú lo ves en espejo, en el lado de la flecha.</p>
         <p className="hint">Las notas pueden ir en mitad del texto, justo antes de la palabra en la que tocan.</p><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
     </div>
   </Slide>;

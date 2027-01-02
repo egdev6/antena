@@ -236,3 +236,13 @@ test('tope de bloques por guion: hasta TELEPROMPTER_MAX_BLOCKS se guardan todos;
   assert.deepEqual(store.config.teleprompter.scripts, antes, 'los guiones vivos no cambian');
   assert.equal(saves.length, nSaves, 'no se guarda nada');
 });
+
+test('lookSec: a moment before the word, in tenths and within its limits; old settings get the default', () => {
+  const { T, store } = setup();
+  assert.equal(T.snapshot().settings.lookSec, 1.5);
+  delete store.config.teleprompter.lookSec;
+  assert.equal(T.snapshot().settings.lookSec, 1.5);
+  assert.deepEqual([0.26, '2', 9, -1].map(v => T.settings({ lookSec: v }).settings.lookSec), [0.3, 2, 5, 0]);
+  assert.throws(() => T.settings({ wpm: 200, lookSec: 'pronto' }), /lookSec tiene que ser un número/);
+  assert.equal(T.snapshot().settings.wpm, 140, 'a rejected change leaves the rest as it was');
+});

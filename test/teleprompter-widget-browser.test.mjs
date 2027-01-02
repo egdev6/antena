@@ -323,3 +323,182 @@ test('teleprompter widget: with several notes opening a block, the first sentenc
     assert.ok(sentence.every(y => y < 0.72), `«¿Ya está?» is above the fade (${sentence})`);
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });
+
+test('teleprompter widget: a free slot leaves only the idea on screen until the button', { timeout: 60000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  const control = (action, arg) => call('POST', '/api/teleprompter/control', { action, arg });
+  try {
+    await call('PUT', '/api/teleprompter/settings', { wpm: 300, size: 44, countdownSec: 0 });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Libre', blocks: [{ title: 'A', text: 'uno dos [LIBRE: cuenta cómo regateaste desproporcionadamente la tetera] tres cuatro' }] });
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await c.send('Page.navigate', { url: `${base}/widget/teleprompter` });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 4`, { timeoutMs: 15000 });
+    assert.deepEqual(await dom(c, `(() => { const el = document.querySelector('.cue'); return [el.dataset.kind, el.querySelector('.cue-k').textContent, el.querySelector('.cue-t').textContent, !!el.querySelector('.cue-n'), document.getElementById('free').classList.contains('on')]; })()`),
+      ['libre', 'LIBRE', 'cuenta cómo regateaste desproporcionadamente la tetera', false, false]);
+    await control('play');
+    await waitChromeDom(c, `document.getElementById('free').classList.contains('on')`, { timeoutMs: 5000 });
+    const shown = await dom(c, `(() => { const box = document.getElementById('free'), idea = box.querySelector('.free-t'), r = idea.getBoundingClientRect(), w = document.querySelector('.w').getBoundingClientRect();
+      return { idea: idea.textContent, fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && idea.scrollWidth <= idea.clientWidth,
+        big: parseFloat(getComputedStyle(idea).fontSize) > parseFloat(getComputedStyle(document.getElementById('track')).fontSize) * .9, hidesText: box.contains(document.elementFromPoint(w.left + 2, w.top + 2)),
+        time: box.querySelector('.free-n').textContent, count: document.getElementById('count').classList.contains('on') }; })()`);
+    assert.deepEqual(shown, { idea: 'cuenta cómo regateaste desproporcionadamente la tetera', fits: true, big: true, hidesText: true, time: '0:00', count: false });
+    await waitChromeDom(c, `document.querySelector('.free-n').textContent === '0:01'`, { timeoutMs: 4000 });
+    await control('toggle');
+    await waitChromeDom(c, `!document.getElementById('free').classList.contains('on') && document.querySelector('.w[data-i="2"]').classList.contains('read')`, { timeoutMs: 4000 });
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});
+
+test('teleprompter widget: a gaze or a pause shows where the thing will be on screen, without covering or moving the text', { timeout: 90000 }, async t => {
+  const ctx = await start(t);
+  if (!ctx) return;
+  const { base, close } = ctx;
+  let page = null;
+  const call = async (method, p, body) => {
+    const r = await fetch(base + p, { method, body: JSON.stringify(body) });
+    assert.equal(r.ok, true, `${method} ${p} -> ${r.status}`);
+    return r.json();
+  };
+  const control = (action, arg) => call('POST', '/api/teleprompter/control', { action, arg });
+  const filler = 'esto es texto de sobra para llenar varias líneas de la pantalla y comprobar que nada lo tapa mientras se lee con calma';
+  // note → side of the screen where the plan sits, and its box as the reader sees it (mirrored), in %
+  const cases = [
+    ['izquierda, la tetera | 72 38 19 61', 'izquierda', [9, 38, 19, 61]], ['derecha, el cartel | 5 10 30 40', 'derecha', [65, 10, 30, 40]],
+    ['arriba izquierda, la tetera | 70 0 30 30', 'izquierda', [0, 0, 30, 30]], ['abajo a la derecha, la tetera | 0 70 25 30', 'derecha', [75, 70, 25, 30]],
+    ['arriba, la tetera | 60 0 30 20', 'izquierda', [10, 0, 30, 20]], ['a cámara, la tetera | 10 60 20 30', 'derecha', [70, 60, 20, 30]],
+  ];
+  const ignored = ['izquierda, la tetera | 5 38 19 61', 'derecha, la tetera | 72 38 19 61', 'izquierda, la tetera | 72 38 19', 'izquierda, la tetera'];
+  const plans = `[...document.querySelectorAll('.plan')].filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').map(el => { const r = el.getBoundingClientRect(), s = el.querySelector('.plan-s').getBoundingClientRect(), b = el.querySelector('.plan-b').getBoundingClientRect(), y = el.querySelector('.plan-y').getBoundingClientRect();
+    const pc = (v, t) => Math.round(v / t * 100), cx = (r.left + r.right) / 2 / innerWidth;
+    return { side: cx < .5 ? 'izquierda' : 'derecha', box: [pc(b.left - s.left, s.width), pc(b.top - s.top, s.height), pc(b.width, s.width), pc(b.height, s.height)], now: el.classList.contains('now'), text: el.querySelector('.plan-t').textContent,
+      ratio: Math.abs(s.width / s.height - 16 / 9) < .03, me: Math.abs((y.left + y.right) / 2 - (s.left + s.right) / 2) < 2 && y.height > s.height * .5, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, width: Math.round(r.width),
+      covers: [...document.querySelectorAll('.w:not(.read)')].filter(w => { const q = w.getBoundingClientRect(); return r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom; }).length }; })`;
+  const words = `[...document.querySelectorAll('.w,.cue')].map(w => [w.offsetLeft, w.offsetTop, w.offsetWidth, w.offsetHeight])`;
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 1.5);
+  try {
+    await call('PUT', '/api/teleprompter/settings', { wpm: 60, size: 38, countdownSec: 0 });
+    const blocks = boxes => [...cases.map(([note]) => note), ...ignored].map((note, i) => ({ title: 'B' + i, text: `[VOZ: con calma]\n[MIRA: ${boxes ? note : note.replace(/ \|.*/, '')}]\n${filler}` }));
+    page = await openChromePage(ctx.bin, 'about:blank');
+    const c = page.cdp;
+    for (const [width, height, size] of [[1280, 720, 38], [1920, 1080, 38], [390, 844, 38], [844, 390, 38], [800, 600, 72]]) {
+      const where = `${width}x${height}, size ${size}`;
+      await call('PUT', '/api/teleprompter/settings', { size });
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await call('POST', '/api/teleprompter/scripts', { title: 'Sin', blocks: blocks(false) });
+      await c.send('Page.navigate', { url: `${base}/widget/teleprompter?v=${width}` });
+      await waitChromeDom(c, `document.querySelectorAll('.w').length > 100`, { timeoutMs: 15000 });
+      const before = await dom(c, words);
+      assert.deepEqual(await dom(c, plans), [], `${where}: nothing without numbers`);
+      await call('POST', '/api/teleprompter/scripts', { title: 'Con', blocks: blocks(true) });
+      await waitChromeDom(c, `document.querySelectorAll('.plan').length === ${cases.length}`, { timeoutMs: 15000 });
+      assert.deepEqual(await dom(c, words), before, `${where}: nothing moves`);
+      assert.equal(await dom(c, `[...document.querySelectorAll('.cue')].some(el => el.textContent.includes('|'))`), false, 'the numbers are not shown in the note');
+      for (const [i, [note, side, box]] of cases.entries()) {
+        await control('block', String(i));
+        await waitChromeDom(c, `(() => { const p = ${plans}, w = document.querySelectorAll('.blk')[${i}].querySelector('.w').getBoundingClientRect(); return p.length === 1 && p[0].now && Math.abs((w.top + w.bottom) / 2 / innerHeight - .46) < .01; })()`, { timeoutMs: 6000 });
+        const [{ box: seen, width: w, ...plan }] = await dom(c, plans);
+        assert.deepEqual(plan, { side, now: true, text: note.replace(/ \|.*/, '').split(', ')[1], ratio: true, me: true, inside: true, covers: 0 }, `${where}, ${note}`);
+        assert.ok(near(seen, box), `${where}, ${note}: box at ${seen}`);
+        if (width >= 1280) assert.ok(w >= 190, `${where}: big enough to read at a glance (${w} px)`);
+      }
+      for (const [k, note] of ignored.entries()) {
+        await control('block', String(cases.length + k));
+        await waitChromeDom(c, `${plans}.length === 0`, { timeoutMs: 6000 });
+        assert.equal(await dom(c, `!!document.querySelectorAll('.blk')[${cases.length + k}].querySelector('.cue-dir')`), true, `${note}: the arrow stays`);
+      }
+    }
+    // «Espejo»: everything flips together, so the glass gives it back the right way round
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    await call('PUT', '/api/teleprompter/settings', { mirror: true, size: 38 });
+    await control('block', '0');
+    await waitChromeDom(c, `${plans}[0]?.side === 'derecha'`, { timeoutMs: 6000 });
+    assert.ok(near((await dom(c, plans))[0].box, [72, 38, 19, 61]));
+    await call('PUT', '/api/teleprompter/settings', { mirror: false });
+
+    // timing: announced a moment before, full on its word, gone with the next gaze; a pause shows its own while it lasts
+    await call('POST', '/api/teleprompter/scripts', { title: 'Tiempos', blocks: [{ title: 'A', text: 'uno dos tres cuatro [MIRA: izquierda, la tetera | 72 38 19 61] cinco seis [CALLA 2 s: suena la radio | 5 40 20 50] siete [MIRA: a cámara] ocho nueve' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 9 && ${plans}.length === 0`);
+    await control('play');
+    await waitChromeDom(c, `${plans}.length === 1 && !${plans}[0].now`, { timeoutMs: 6000 });
+    const { playback } = await (await fetch(base + '/api/teleprompter')).json();
+    assert.ok(4 - playback.position > 0.9 && 4 - playback.position < 1.6, `about 1.5 s early (${4 - playback.position})`);
+    await waitChromeDom(c, `${plans}.some(p => p.now && p.text === 'la tetera')`, { timeoutMs: 4000 });
+    await waitChromeDom(c, `!!document.querySelector('.cue.on') && ${plans}.length === 1 && ${plans}[0].now && ${plans}[0].text === 'suena la radio' && ${plans}[0].side === 'derecha'`, { timeoutMs: 5000 });
+    await waitChromeDom(c, `!document.querySelector('.cue.on') && ${plans}.length === 1 && ${plans}[0].text === 'la tetera'`, { timeoutMs: 5000 });
+    await waitChromeDom(c, `${plans}.length === 0`, { timeoutMs: 4000 });
+
+    // two on the same word: the one announced is the one that stays, never the other side
+    await call('POST', '/api/teleprompter/scripts', { title: 'Juntas', blocks: [{ title: 'A', text: 'uno [MIRA: izquierda, la tetera | 75 5 20 20][GESTO: palma | 5 5 20 20] dos tres [MIRA: izquierda, la cinta | 75 5 20 20] [CALLA 2 s: suena la radio | 5 5 20 20] cuatro' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 4`);
+    await c.send('Runtime.evaluate', { expression: `window.seen = []; (function look() { for (const p of ${plans}) { const k = (p.now ? 'now ' : 'soon ') + p.text; if (seen.at(-1) !== k) seen.push(k); } window.looking = requestAnimationFrame(look); })()` });
+    await control('play');
+    await waitChromeDom(c, `seen.includes('now la cinta')`, { timeoutMs: 9000 });
+    await c.send('Runtime.evaluate', { expression: 'cancelAnimationFrame(looking)' });
+    assert.deepEqual(await dom(c, 'seen'), ['soon palma', 'now palma', 'now suena la radio', 'now la cinta']);
+
+    // up and down count as well: a box that contradicts the arrow leaves only the arrow; words after a bar are still read
+    for (const [note, text] of [['arriba, el cartel | 5 80 20 20', 'arriba, el cartel'], ['abajo izquierda, el cartel | 70 0 20 20', 'abajo izquierda, el cartel'], ['izquierda | reloj', 'izquierda | reloj']]) {
+      await call('POST', '/api/teleprompter/scripts', { title: note, blocks: [{ title: note, text: `[MIRA: ${note}] uno` }] });
+      await waitChromeDom(c, `document.querySelector('.cue-t')?.textContent === ${JSON.stringify(text)}`);
+      assert.equal(await dom(c, `document.querySelectorAll('.plan').length`), 0, note);
+    }
+
+    // on a short window the row climbs while it is read: the plan steps aside rather than cover an unread word
+    for (const [width, height] of [[640, 360], [844, 390]]) {
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await call('POST', '/api/teleprompter/scripts', { title: 'Baja ' + width, blocks: [{ title: 'A', text: '[MIRA: izquierda, la tetera | 75 5 20 20] uno [VOZ: con calma] [GESTO: saluda] dos' }] });
+      await waitChromeDom(c, `document.querySelectorAll('.w').length === 2 && ${plans}.length === 1`);
+      await c.send('Runtime.evaluate', { expression: `window.covered = 0; window.shown = 0; (function look() { const p = ${plans}; covered += p.reduce((n, x) => n + x.covers, 0); shown += p.length; window.looking = requestAnimationFrame(look); })()` });
+      await control('play');
+      await waitChromeDom(c, `document.querySelectorAll('.w.read').length === 2`, { timeoutMs: 6000 });
+      await c.send('Runtime.evaluate', { expression: 'cancelAnimationFrame(looking)' });
+      assert.equal(await dom(c, 'covered'), 0, `${width}x${height}`);
+      assert.ok(await dom(c, 'shown') > 20, `${width}x${height}: still shown the rest of the time`);
+    }
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+
+    // real shapes: two thirds of the screen (the speaker moves to the free third), a narrow one at the top, one down to the edge; one after another in a block
+    const shape = `(() => { const el = document.querySelector('.plan.now'), s = el.querySelector('.plan-s').getBoundingClientRect(), pc = (v, t) => Math.round(v / t * 100), at = q => { const r = el.querySelector(q)?.getBoundingClientRect(); return r?.width ? [pc(r.left - s.left, s.width), pc(r.top - s.top, s.height), pc(r.width, s.width), pc(r.height, s.height)] : null; };
+      return { text: el.querySelector('.plan-t').textContent, box: at('.plan-b'), me: at('.plan-y') }; })()`;
+    await call('POST', '/api/teleprompter/scripts', { title: 'Formas', blocks: [{ title: 'A', text: '[MIRA: izquierda, la lámina | 33 0 67 100] uno [MIRA: izquierda, la cinta | 55 0 45 22] dos [MIRA: izquierda, la tetera | 72 37 23 63] tres [MIRA: a cámara, todo | 0 0 100 100] cuatro [MIRA: arriba, la banda | 0 0 100 15] cinco [VOZ: con calma | 1 2 3 4] seis [LIBRE: la feria | 72 37 23 63]' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 6`);
+    for (const [word, text, box] of [[0, 'la lámina', [0, 0, 67, 100]], [1, 'la cinta', [0, 0, 45, 22]], [2, 'la tetera', [5, 37, 23, 63]], [3, 'todo', [0, 0, 100, 100]], [4, 'la banda', [0, 0, 100, 15]]]) {
+      await control('seek', word);
+      await waitChromeDom(c, `document.querySelector('.plan.now .plan-t')?.textContent === ${JSON.stringify(text)}`, { timeoutMs: 3000 });
+      const drawn = await dom(c, shape);
+      assert.ok(near(drawn.box, box), `${text}: ${drawn.box}`);
+      if (text === 'todo') assert.equal(drawn.me, null, 'no room for the speaker');
+      else if (text === 'la lámina') assert.ok(drawn.me[0] >= 66 && drawn.me[0] + drawn.me[2] <= 101 && drawn.me[1] + drawn.me[3] >= 99, `in the free third: ${drawn.me}`);
+      else if (text === 'la banda') assert.ok(drawn.me && drawn.me[1] >= 15 && Math.abs(drawn.me[0] + drawn.me[2] / 2 - 50) <= 1, `under the band: ${drawn.me}`);
+      else assert.ok(Math.abs(drawn.me[0] + drawn.me[2] / 2 - 50) <= 1, `in the middle: ${drawn.me}`);
+    }
+    assert.equal(await dom(c, `/[0-9|]/.test(document.getElementById('track').textContent + document.getElementById('plans').textContent)`), false, 'the numbers are never written');
+
+    // a gesture with numbers points at its place too; one without them leaves the plan as it was
+    await call('POST', '/api/teleprompter/scripts', { title: 'Gestos', blocks: [{ title: 'A', text: 'uno [MIRA: izquierda, la tetera | 72 38 19 61] dos [GESTO: sonríe] tres [GESTO: palma | 5 40 20 50] cuatro cinco' }, { title: 'B', text: 'seis siete' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 7`);
+    assert.deepEqual(await dom(c, `[...document.querySelectorAll('.cue-t')].map(el => el.textContent)`), ['izquierda, la tetera', 'sonríe', 'palma']);
+    const seen = `${plans}.filter(p => p.now).map(p => p.side + ' ' + p.text).join()`;
+    for (const [word, expected] of [[1, 'izquierda la tetera'], [2, 'izquierda la tetera'], [3, 'derecha palma'], [4, 'derecha palma'], [5, '']]) {
+      await control('seek', word);
+      await waitChromeDom(c, `${seen} === ${JSON.stringify(expected)}`, { timeoutMs: 3000 });
+    }
+
+    // during the start countdown the first one is only announced
+    await call('PUT', '/api/teleprompter/settings', { countdownSec: 3 });
+    await control('reset');
+    await call('POST', '/api/teleprompter/scripts', { title: 'Inicio', blocks: [{ title: 'A', text: '[MIRA: izquierda, la tetera | 72 38 19 61] uno dos tres' }] });
+    await control('play');
+    await waitChromeDom(c, `document.getElementById('count').classList.contains('on') && ${plans}.length === 1 && !${plans}[0].now`, { timeoutMs: 2000 });
+    await waitChromeDom(c, `${plans}[0]?.now`, { timeoutMs: 5000 });
+  } finally { await closeAll(() => page && closeChrome(page), close); }
+});
