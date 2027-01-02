@@ -662,10 +662,6 @@ svg.pf-ico path{stroke:none}
 .tp-frame{background:var(--color-primitive-black)}
 .tp-edit{display:flex;flex-direction:column;gap:8px;padding-top:4px}
 .tp-prose{min-height:150px;font:500 15px/1.55 var(--font-sans);letter-spacing:normal;resize:vertical}
-.tp-gazes{display:grid;gap:8px;margin:0;padding:0;border:0}
-.tp-gazes legend{padding:0 0 4px;font:600 13px/1.3 var(--font-sans);color:var(--color-fg-secondary)}
-.tp-gazes .row{align-items:flex-end}
-.tp-gaze{flex:none;width:56px;height:42px;border:1px solid var(--color-border-hairline);border-radius:var(--radius-md);object-fit:contain}
 /* Propuesta del lienzo (EGDEV Foundation › Propuestas): PostCard --row .is-active = bloque que se está leyendo */
 .eg-post--row.is-active{border-color:var(--color-border-brand-strong);background:var(--gradient-sheen),var(--color-surface-2);box-shadow:var(--shadow-edge-strong),var(--shadow-elev-2),0 0 0 1px var(--color-border-brand-strong)}
 .eg-post--row.tp-editing .eg-post__content b{color:var(--pink)}

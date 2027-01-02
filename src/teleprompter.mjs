@@ -9,6 +9,7 @@
 // Lo que va entre [corchetes] son notas: se ven en amarillo, no se leen y no gastan tiempo.
 // Con «Pausar en los [corchetes]» el avance se para justo antes de cada nota.
 // [CALLA 2,4 s: suena el timbre] es una pausa con duración: el avance se para ese tiempo y sigue solo.
+// [MIRA: izquierda, la tetera | 72 38 19 61] dice además qué sitio del vídeo ocupará, en tanto por ciento. También en [CALLA].
 // [LIBRE: idea] es un hueco libre: se para sin límite hasta el botón de empezar o parar, que sigue al momento.
 import { EventEmitter } from 'node:events';
 
@@ -65,13 +66,31 @@ const clamp = (v, [a, b]) => Math.min(b, Math.max(a, v));
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
+/**
+ * Caja en el vídeo detrás de la barra de una mirada o una pausa: izquierda, arriba, ancho y alto, en % de la pantalla.
+ * Devuelve la nota sin ella y la caja, o sin box si los números no valen.
+ */
+function splitBox(note) {
+  const [, text, tail] = /^(.*?)\s*\|([^|]*)$/su.exec(note) || [];
+  if (tail === undefined) return { text: note };
+  const parts = tail.trim().split(/\s+/), box = parts.map(p => (/^\d{1,3}(?:[.,]\d+)?%?$/.test(p) ? parseFloat(p.replace(',', '.')) : NaN));
+  const [x, y, w, h] = box;
+  return box.length === 4 && w > 0 && h > 0 && x + w <= 100.01 && y + h <= 100.01 ? { text, box } : { text };
+}
+
 const PAUSE = /^calla\s+(\d{1,3}(?:[.,]\d{1,3})?)\s*s(?:eg(?:undos?)?)?\s*(?::\s*(.*))?$/isu;
 const PAUSE_MAX_MS = 600_000;
 /** «CALLA 2,4 s: suena el timbre» → { ms, text }. Sin una duración válida es una nota normal: null. */
 function timedPause(note) {
-  const [, seconds, text = ''] = PAUSE.exec(note) || [];
+  const { text: body, box } = splitBox(note);
+  const [, seconds, text = ''] = PAUSE.exec(body) || [];
   const ms = seconds ? Math.round(Number(seconds.replace(',', '.')) * 1000) : 0;
-  return ms > 0 && ms <= PAUSE_MAX_MS ? { ms, text: text.trim() } : null;
+  return ms > 0 && ms <= PAUSE_MAX_MS ? { ms, text: text.trim(), ...(box && { box }) } : null;
+}
+/** La caja de una mirada; su texto no cambia, lo pinta la ventana. */
+function gazeBox(note) {
+  const { box } = /^mira\s*:/iu.test(note) ? splitBox(note) : {};
+  return box ? { box } : null;
 }
 
 const FREE = /^libre\s*:\s*(\S.*)$/isu;
@@ -85,7 +104,8 @@ function freeSlot(note) {
  * Trocea el texto de un bloque. Tokens:
  *   { w: 'palabra', i: n }   palabra que se lee (i = índice global)
  *   { note: 'texto', at: n } nota entre corchetes (at = índice de la palabra que la sigue);
- *                            con ms y text si es una pausa con duración; con free y text si es un hueco libre
+ *                            con ms y text si es una pausa con duración; con free y text si es un hueco libre;
+ *                            con box si dice qué sitio ocupará en el vídeo
  *   { br: 1 } salto de línea · { br: 2 } párrafo nuevo
  */
 export function tokenize(text = '', start = 0) {
@@ -95,7 +115,7 @@ export function tokenize(text = '', start = 0) {
   const re = /\[([^\]]*)\]|(\n\s*\n)|(\n)|([^\s[]+)/g;
   let m;
   while ((m = re.exec(src))) {
-    if (m[1] !== undefined) { const t = m[1].trim(); if (t) out.push({ note: t, at: i, ...(timedPause(t) ?? freeSlot(t)) }); }
+    if (m[1] !== undefined) { const t = m[1].trim(); if (t) out.push({ note: t, at: i, ...(timedPause(t) ?? freeSlot(t) ?? gazeBox(t)) }); }
     else if (m[2]) out.push({ br: 2 });
     else if (m[3]) out.push({ br: 1 });
     else out.push({ w: m[4], i: i++ });
@@ -478,7 +498,7 @@ export class Teleprompter extends EventEmitter {
     const t = this.#ensure();
     const num = (k) => { if (patch[k] !== undefined) { const v = Number(patch[k]); if (!Number.isFinite(v)) throw httpErr(400, `${k} tiene que ser un número`); t[k] = Math.round(clamp(v, TP_LIMITS[k])); } };
     num('wpm'); num('size'); num('countdownSec');
-    if (lookSec !== null) t.lookSec = Math.round(clamp(lookSec, TP_LIMITS.lookSec) * 10) / 10;   // cuánto antes de su palabra sale la imagen de una mirada
+    if (lookSec !== null) t.lookSec = Math.round(clamp(lookSec, TP_LIMITS.lookSec) * 10) / 10;   // cuánto antes de su palabra sale el plano de una mirada
     for (const k of ['mirror', 'line', 'pauseAtNotes']) if (patch[k] !== undefined) t[k] = !!patch[k];
     if (patch.monitor !== undefined) t.monitor = String(patch.monitor || '').slice(0, 200);   // app de escritorio: pantalla donde abrirlo
     this.#save();

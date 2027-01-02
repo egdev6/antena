@@ -42,26 +42,20 @@ body.mirror .stage{transform:scaleX(-1)}
 .free-k{font:800 calc(var(--fs) * .55)/1 var(--f-cond);letter-spacing:.2em;color:#C79BFF}
 .free-t{width:100%;font:600 calc(var(--fs) * 1.7)/1.15 var(--f-body);color:#fff;text-wrap:balance}
 .free-n{font:500 calc(var(--fs) * .4)/1 var(--f-mono);color:#6b6f78}
-/* imagen de lo que va a salir: en los márgenes del texto, o arriba, sobre lo ya leído. Nunca sobre lo que toca leer ni empujándolo */
-.looks{position:absolute;inset:0;z-index:3;pointer-events:none;--m:max(11vw, 50vw - 800px)}
-body.mirror .looks,body.mirror .free{transform:scaleX(-1)}
-.look{position:absolute;display:none;flex-direction:column;box-sizing:border-box;overflow:hidden;border:2px dashed #8AB4FF;border-radius:8px;background:#10141d;color:#8AB4FF;opacity:.6;transition:opacity .2s}
-.look.soon,.look.now{display:flex}
-.look.now{border-style:solid;opacity:1;box-shadow:0 0 18px rgba(138,180,255,.5)}
-.look img{display:block;min-height:0;flex:1 1 auto;width:100%;object-fit:contain;background:#000}
-.look.missing img{display:none}
-.look-c{display:flex;align-items:center;gap:4px;flex:none;padding:3px 6px;font:700 clamp(11px, 1.1vw, 20px)/1.15 var(--f-body)}
-.look-c svg{width:1.5em;height:1.5em;flex:none;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
-.look-t{min-width:0;overflow-wrap:anywhere}
-.look{left:10px;top:50%;width:calc(var(--m) - 20px);max-height:34vh;transform:translateY(-50%)}
-.look[data-dir*="derecha"]{left:auto;right:10px}
-.look[data-dir*="arriba"],.look[data-dir*="abajo"],.look[data-dir=""]{top:10px;width:18vw;max-height:25vh;transform:none}
-.look[data-dir*="abajo"]{top:auto;bottom:12px;max-height:20vh}
-.look[data-dir="arriba"],.look[data-dir="abajo"],.look[data-dir=""]{left:0;right:0;margin:0 auto}
-/* sin márgenes útiles (móvil vertical, o una palabra más ancha que su columna): todas arriba, en su lado; la altura la dice la flecha */
-.looks.up .look.look{top:10px;bottom:auto;width:31vw;max-height:24vh;transform:none}
-.looks.up .look-c{font-size:12px}
-.look.missing.missing{max-height:none}
+/* plano de la pantalla: dónde saldrá algo en el vídeo, visto en espejo por quien lee. Arriba, sobre lo ya leído:
+   nunca sobre lo que toca leer ni empujándolo */
+.plans{position:absolute;inset:0;z-index:3;pointer-events:none}
+body.mirror .plans,body.mirror .free{transform:scaleX(-1)}
+.plan{position:absolute;display:none;top:10px;width:min(20vw, 32vh);box-sizing:border-box;padding:4px;border:2px dashed #8AB4FF;border-radius:8px;background:#0b0e15;color:#8AB4FF;opacity:.65;transition:opacity .2s}
+.plan[data-side="izquierda"]{left:10px}
+.plan[data-side="derecha"]{right:10px}
+.plan.soon,.plan.now{display:block}
+.plan.now{border-style:solid;opacity:1;box-shadow:0 0 18px rgba(138,180,255,.5)}
+.plan-s{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:4px;background:#232a38}
+.plan-y{position:absolute;left:50%;bottom:0;height:72%;aspect-ratio:1;transform:translateX(-50%);fill:#56617a}
+.plan-b{position:absolute;box-sizing:border-box;border-radius:2px;background:#8AB4FF;opacity:.92}
+.plan-t{display:block;overflow:hidden;padding:3px 2px 0;font:700 clamp(12px, 1.3vw, 22px)/1.15 var(--f-body);text-align:center;text-overflow:ellipsis;white-space:nowrap;color:#fff}
+@media (max-aspect-ratio:1/1){.plan{width:min(42vw, 30vh)}}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b8f99;font:600 calc(var(--fs) * .7) var(--f-body);text-align:center;padding:0 10%}
 .line{position:absolute;left:0;right:0;top:46%;height:2px;background:var(--red);box-shadow:0 0 12px rgba(255,0,54,.6);opacity:.75;pointer-events:none;z-index:0}
 .line::before{content:"";position:absolute;left:12px;top:-7px;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:12px solid var(--red)}
@@ -80,7 +74,7 @@ body:not(.idle):not(.embed) .hud{opacity:1}
 <div class="stage"><div class="track" id="track"></div></div>
 <div class="fade"></div>
 <div class="line"></div>
-<div class="looks" id="looks"></div>
+<div class="plans" id="plans"></div>
 <div class="free" id="free"><span class="free-k">LIBRE</span><p class="free-t"></p><span class="free-n"></span></div>
 <div class="count" id="count" aria-live="polite"></div>
 <div class="edge"><i id="edge"></i></div>
@@ -91,7 +85,7 @@ const $ = id => document.getElementById(id);
 const EMBED = qs.has('embed');
 if (EMBED) document.body.classList.add('embed');
 let snap = null, skew = 0, lines = [], words = [], rows = [], lastRead = -1, layoutKey = '';
-let looks = [], restRow = null, lastY = 0, slide = { from: 0, at: 0 }, shownPause = null;
+let plans = [], restRow = null, lastY = 0, slide = { from: 0, at: 0 }, shownPause = null;
 
 const now = () => Date.now() + skew;
 function position() {
@@ -107,8 +101,6 @@ const nextPause = () => snap.script.pauses?.[snap.playback.nextPause];
 const CUE = /^(voz|gesto|mira)\s*:\s*(\S.*)$/isu;
 // Un lado (izquierda, derecha, arriba, abajo) o una diagonal: «arriba izquierda», «arriba a la izquierda»
 // o «izquierda arriba», también con guion. Una coma u otra palabra acaba la dirección.
-// [MIRA: izquierda, la tetera | tetera.png]: la imagen de la biblioteca que se enseña en ese lado.
-const LOOK_IMAGE = /^(.*?)\s*\|\s*([^|/\\]+\.(?:png|jpe?g|webp|gif|avif|apng|svg))$/isu;
 const LOOK = /^(?:(arriba|abajo)(?:[\s-]+(?:a[\s-]+la[\s-]+)?(izquierda|derecha))?|(izquierda|derecha)(?:[\s-]+(arriba|abajo))?)(?!\p{L})/iu;
 function lookDir(text) {
   const [, v1, h1, h2, v2] = LOOK.exec(text) || [];
@@ -142,25 +134,28 @@ function pauseNode({ ms, text, free }, index) {
   el.lastElementChild.textContent = text;
   return el;
 }
-/** Partes de una nota con tipo; image solo en una mirada que nombra su archivo. */
+/** Partes de una nota con tipo. Lo que va tras la barra de una mirada es su sitio en el vídeo: no se lee. */
 function cueOf(note) {
   const [, word, all] = CUE.exec(note) || [];
   if (!word) return null;
-  const kind = word.toLowerCase(), [, text = all, image] = (kind === 'mira' && LOOK_IMAGE.exec(all)) || [];
-  return { kind, text, image };
+  const kind = word.toLowerCase();
+  return { kind, text: kind === 'mira' ? all.replace(/\s*\|[^|]*$/u, '') : all };
 }
-/** La imagen de una mirada. Si el archivo no está, quedan su nombre y la flecha. */
-function lookNode({ text, image }) {
-  const dir = lookDir(text) ?? '', el = document.createElement('div'), img = new Image();
-  el.className = 'look'; el.dataset.dir = dir;
-  el.innerHTML = `<div class="look-c">${LOOK_ARROW[dir] ?? ''}<span class="look-t"></span></div>`;
-  const caption = el.querySelector('.look-t');
-  caption.textContent = text.replace(LOOK, '').replace(/^[\s,;:.·-]+/, '') || image;
-  img.onerror = () => { el.classList.add('missing'); caption.textContent = image; };
-  img.alt = ''; img.src = '/media/' + encodeURIComponent(image);
-  el.prepend(img);
+/**
+ * Plano de la pantalla con la caja de lo que va a salir. box viene como se ve en el vídeo; quien lee se ve en espejo,
+ * así que aquí se le da la vuelta y queda en el lado de su flecha. Si la contradice, no hay plano: nunca dos lados.
+ */
+function planNode([x, y, w, h], dir, caption) {
+  const left = 100 - x - w, center = left + w / 2, arrow = /izquierda|derecha/.exec(dir ?? '')?.[0];
+  if ((arrow === 'izquierda' && center > 50) || (arrow === 'derecha' && center < 50)) return null;
+  const el = document.createElement('div'); el.className = 'plan';
+  el.dataset.side = arrow ?? (center > 50 ? 'derecha' : 'izquierda');
+  el.innerHTML = '<div class="plan-s"><svg class="plan-y" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="27" r="21"/><path d="M8 100c0-31 17-46 42-46s42 15 42 46Z"/></svg><div class="plan-b"></div></div><span class="plan-t"></span>';
+  Object.assign(el.querySelector('.plan-b').style, { left: left + '%', top: y + '%', width: w + '%', height: h + '%' });
+  el.querySelector('.plan-t').textContent = caption;
   return el;
 }
+const gazeCaption = text => text.replace(LOOK, '').replace(/^a cámara/iu, '').replace(/^[\s,;:.·-]+/, '');
 function cueNode(note) {
   const { kind, text } = cueOf(note) ?? {};
   if (!kind) return null;
@@ -178,7 +173,7 @@ function render() {
   if (key === layoutKey) return;
   layoutKey = key;
   const track = $('track');
-  shownPause = null; looks = []; $('looks').replaceChildren();
+  shownPause = null; plans = []; $('plans').replaceChildren();
   if (!sc.total && !sc.blocks.some(b => b.tokens.length)) {
     const d = document.createElement('div');
     d.className = 'empty';
@@ -186,7 +181,7 @@ function render() {
     track.replaceChildren(d); words = []; rows = []; lines = []; return;
   }
   const frag = document.createDocumentFragment();
-  let pauses = 0;
+  let pauses = 0, gaze = null;   // gaze: la mirada abierta
   for (const b of sc.blocks) {
     const sec = document.createElement('section'); sec.className = 'blk';
     const h = document.createElement('h3'); h.className = 'bt'; h.textContent = b.title;
@@ -195,12 +190,14 @@ function render() {
     sec.append(p);
     let afterCue = false;   // la nota con tipo ya ocupa su línea: el salto que la sigue no deja otra en blanco
     for (const t of b.tokens) {
-      if (t.note !== undefined) {
-        const gaze = cueOf(t.note);
-        if (gaze?.kind === 'mira') {
-          if (looks.length) looks.at(-1).until ??= { at: t.at, pauses };
-          looks.push({ at: t.at, pauses, el: gaze.image ? $('looks').appendChild(lookNode(gaze)) : null });
-        }
+      if (t.ms && t.box) {
+        const el = planNode(t.box, undefined, t.text);
+        plans.push({ at: t.at, pauses, until: { at: t.at, pauses: pauses + 1 }, el: $('plans').appendChild(el) });
+      } else if (t.note !== undefined && cueOf(t.note)?.kind === 'mira') {
+        if (gaze) gaze.until = { at: t.at, pauses };
+        const { text } = cueOf(t.note), el = t.box ? planNode(t.box, lookDir(text), gazeCaption(text)) : null;
+        plans.push(gaze = { at: t.at, pauses, el });
+        if (el) $('plans').append(el);
       }
       const cue = t.ms || t.free ? pauseNode(t, pauses++) : t.note !== undefined ? cueNode(t.note) : null;
       const skipBreak = afterCue && t.br === 1;
@@ -213,7 +210,7 @@ function render() {
       else p.append(document.createElement('br'));
     }
     frag.append(sec);
-    if (looks.length) looks.at(-1).until ??= { at: b.start + b.words, pauses };   // como mucho, hasta el final de su bloque
+    if (gaze) { gaze.until = { at: b.start + b.words, pauses }; gaze = null; }   // como mucho, hasta el final de su bloque
   }
   track.replaceChildren(frag);
   words = [...track.querySelectorAll('.w')];
@@ -222,16 +219,9 @@ function render() {
   measure();
 }
 
-/** ¿Hay sitio a los lados del texto? Si no, las imágenes van arriba. */
-function placeLooks() {
-  const track = $('track'), wide = track.scrollWidth > track.clientWidth + 1;
-  $('looks').classList.toggle('up', wide || innerWidth <= 640 || innerWidth <= innerHeight);
-}
-
 /** Agrupa las palabras por renglón: el desplazamiento avanza suave dentro de cada renglón. Una pausa con duración es un renglón más. */
 function measure() {
   lines = [];
-  if (looks.length) placeLooks();
   for (const el of rows) {
     const top = el.offsetTop, h = el.offsetHeight;
     if (el.dataset.pause !== undefined) { const pause = Number(el.dataset.pause); lines.push({ top, first: snap.script.pauses[pause].at, h, pause }); continue; }
@@ -265,27 +255,25 @@ function smooth(y) {
 }
 
 /**
- * Imágenes de las miradas: la de ahora, a pleno color, hasta la siguiente mirada o el final de su bloque;
- * y la que viene, atenuada, lookSec antes de su palabra. Las pausas que queden por medio también cuentan.
+ * Planos: el de ahora, a pleno color, hasta la siguiente mirada o el final de su bloque (el de una pausa, lo que dura
+ * la pausa); y el que viene, atenuado, lookSec antes de su palabra. Las pausas que queden por medio también cuentan.
  */
-function paintLooks(pos) {
-  if (!looks.length) return;
+function paintPlans(pos) {
+  if (!plans.length) return;
   const p = snap.playback, pauses = snap.script.pauses ?? [], done = p.pause?.index ?? p.nextPause ?? pauses.length;
   const reached = x => pos > x.at + 1e-6 || (pos > x.at - 1e-6 && done >= x.pauses);
-  const next = looks.findIndex(x => !reached(x)), last = (next < 0 ? looks.length : next) - 1;
-  const current = last >= 0 && !reached(looks[last].until) ? looks[last] : null;
-  let soon = next < 0 ? null : looks[next];
-  if (soon?.el) {
+  const current = plans.findLast(x => reached(x) && !reached(x.until)) ?? null;
+  let soon = plans.find(x => x.el && !reached(x)) ?? null;
+  if (soon) {
     let wait = (soon.at - pos) / snap.settings.wpm * 60000;
     if (p.pause) wait += p.pause.held ? Infinity : p.pause.endsAt - now();
     else wait += p.playing ? Math.max(0, p.anchorAt - now()) : Infinity;
     for (let i = done + (p.pause ? 1 : 0); i < soon.pauses; i++) wait += pauses[i].ms ?? Infinity;
-    // en el mismo sitio que la de ahora, espera a que esta acabe; con todas arriba, el sitio es el lado
-    const place = x => { const dir = x?.el?.dataset.dir; return $('looks').classList.contains('up') ? /izquierda|derecha/.exec(dir)?.[0] ?? 'centro' : dir; };
-    if (!(wait <= (snap.settings.lookSec ?? 1.5) * 1000) || (current?.el && place(current) === place(soon))) soon = null;
+    // solo cabe uno por lado: en el mismo, espera a que acabe el de ahora
+    if (!(wait <= (snap.settings.lookSec ?? 1.5) * 1000) || (current?.el && current.el.dataset.side === soon.el.dataset.side)) soon = null;
   }
-  const waiting = p.playing && !p.pause && p.anchorAt > now();   // cuenta atrás de arranque: la primera solo se anuncia
-  for (const x of looks) if (x.el) { x.el.classList.toggle('now', x === current && !waiting); x.el.classList.toggle('soon', x === soon || (x === current && waiting)); }
+  const waiting = p.playing && !p.pause && p.anchorAt > now();   // cuenta atrás de arranque: el primero solo se anuncia
+  for (const x of plans) if (x.el) { x.el.classList.toggle('now', x === current && !waiting); x.el.classList.toggle('soon', x === soon || (x === current && waiting)); }
 }
 
 /** La cuenta atrás de la pausa en curso, dentro de su nota; en un hueco libre, la idea a pantalla completa. */
@@ -329,7 +317,7 @@ function frame() {
   const pos = position();
   const y = smooth(lineY(pos));
   paintPause();
-  paintLooks(pos);
+  paintPlans(pos);
   $('track').style.transform = `translateY(${Math.round(innerHeight * 0.46 - y)}px)`;
   const read = Math.floor(pos + 1e-6) - 1;   // palabras ya dichas
   if (read !== lastRead) {

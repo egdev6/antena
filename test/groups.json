@@ -143,7 +143,6 @@
     "test/temp-leaks.test.mjs",
     "test/teleprompter-live-snapshot.test.mjs",
     "test/teleprompter-takes.test.mjs",
-    "test/teleprompter-looks.test.mjs",
     "test/teleprompter-pauses.test.mjs",
     "test/teleprompter.test.mjs",
     "test/thanks-cutoff-boundary.test.mjs",
