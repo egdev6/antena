@@ -134,12 +134,12 @@ function pauseNode({ ms, text, free }, index) {
   el.lastElementChild.textContent = text;
   return el;
 }
-/** Partes de una nota con tipo. Lo que va tras la barra de una mirada es su sitio en el vídeo: no se lee. */
+/** Partes de una nota con tipo. Lo que va tras la barra de una mirada o un gesto es su sitio en el vídeo: no se lee. */
 function cueOf(note) {
   const [, word, all] = CUE.exec(note) || [];
   if (!word) return null;
   const kind = word.toLowerCase();
-  return { kind, text: kind === 'mira' ? all.replace(/\s*\|[^|]*$/u, '') : all };
+  return { kind, text: kind !== 'voz' ? all.replace(/\s*\|[^|]*$/u, '') : all };
 }
 /**
  * Plano de la pantalla con la caja de lo que va a salir. box viene como se ve en el vídeo; quien lee se ve en espejo,
@@ -181,7 +181,7 @@ function render() {
     track.replaceChildren(d); words = []; rows = []; lines = []; return;
   }
   const frag = document.createDocumentFragment();
-  let pauses = 0, gaze = null;   // gaze: la mirada abierta
+  let pauses = 0, gaze = null;   // gaze: la mirada, o el gesto con sitio, que sigue abierto
   for (const b of sc.blocks) {
     const sec = document.createElement('section'); sec.className = 'blk';
     const h = document.createElement('h3'); h.className = 'bt'; h.textContent = b.title;
@@ -193,9 +193,9 @@ function render() {
       if (t.ms && t.box) {
         const el = planNode(t.box, undefined, t.text);
         plans.push({ at: t.at, pauses, until: { at: t.at, pauses: pauses + 1 }, el: $('plans').appendChild(el) });
-      } else if (t.note !== undefined && cueOf(t.note)?.kind === 'mira') {
+      } else if (t.note !== undefined && (t.box || cueOf(t.note)?.kind === 'mira')) {   // un gesto sin sitio no cambia el plano
         if (gaze) gaze.until = { at: t.at, pauses };
-        const { text } = cueOf(t.note), el = t.box ? planNode(t.box, lookDir(text), gazeCaption(text)) : null;
+        const { kind, text } = cueOf(t.note), el = !t.box ? null : kind === 'mira' ? planNode(t.box, lookDir(text), gazeCaption(text)) : planNode(t.box, undefined, text);
         plans.push(gaze = { at: t.at, pauses, el });
         if (el) $('plans').append(el);
       }

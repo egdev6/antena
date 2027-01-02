@@ -436,6 +436,16 @@ test('teleprompter widget: a gaze or a pause shows where the thing will be on sc
     await waitChromeDom(c, `!document.querySelector('.cue.on') && ${plans}.length === 1 && ${plans}[0].text === 'la tetera'`, { timeoutMs: 5000 });
     await waitChromeDom(c, `${plans}.length === 0`, { timeoutMs: 4000 });
 
+    // a gesture with numbers points at its place too; one without them leaves the plan as it was
+    await call('POST', '/api/teleprompter/scripts', { title: 'Gestos', blocks: [{ title: 'A', text: 'uno [MIRA: izquierda, la tetera | 72 38 19 61] dos [GESTO: sonríe] tres [GESTO: palma | 5 40 20 50] cuatro cinco' }, { title: 'B', text: 'seis siete' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 7`);
+    assert.deepEqual(await dom(c, `[...document.querySelectorAll('.cue-t')].map(el => el.textContent)`), ['izquierda, la tetera', 'sonríe', 'palma']);
+    const seen = `${plans}.filter(p => p.now).map(p => p.side + ' ' + p.text).join()`;
+    for (const [word, expected] of [[1, 'izquierda la tetera'], [2, 'izquierda la tetera'], [3, 'derecha palma'], [4, 'derecha palma'], [5, '']]) {
+      await control('seek', word);
+      await waitChromeDom(c, `${seen} === ${JSON.stringify(expected)}`, { timeoutMs: 3000 });
+    }
+
     // during the start countdown the first one is only announced
     await call('PUT', '/api/teleprompter/settings', { countdownSec: 3 });
     await control('reset');

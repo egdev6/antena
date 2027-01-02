@@ -289,7 +289,7 @@ test('free slots follow the rules of pauses: block start, closing a block, order
   assert.equal(f.at().pause.index, 2, 'entered again');
 });
 
-test('a gaze or a pause can carry a box in the video; wrong numbers are left out', () => {
+test('a gaze, a gesture or a pause can carry a box in the video; wrong numbers are left out', () => {
   const of = text => tokenize(text).tokens.filter(t => t.note).map(({ note, at, ...rest }) => rest);
   assert.deepEqual(of('[MIRA: izquierda, la tetera | 72 38 19 61] [CALLA 3 s: suena la radio | 72 38,5 19 61] [mira: arriba|0 0 100 20.5] [CALLA 2 s | 5 5 10 10]'), [
     { box: [72, 38, 19, 61] }, { ms: 3000, text: 'suena la radio', box: [72, 38.5, 19, 61] }, { box: [0, 0, 100, 20.5] }, { ms: 2000, text: '', box: [5, 5, 10, 10] },
@@ -297,5 +297,6 @@ test('a gaze or a pause can carry a box in the video; wrong numbers are left out
   for (const bad of ['', '72 38 19', '72 38 19 61 5', '72 38 -19 61', '72 38 0 61', '72 38 40 61', '72 50 19 61', 'a b c d', '101 0 1 1', 'tetera.png', '1e1 1 1 1']) {
     assert.deepEqual(of(`[MIRA: izquierda | ${bad}] [CALLA 1 s: x | ${bad}]`), [{}, { ms: 1000, text: 'x' }], `«${bad}»`);
   }
-  assert.deepEqual(of('[VOZ: baja | 1 1 1 1] [nota | 1 1 1 1] [LIBRE: a | b]'), [{}, {}, { free: true, text: 'a | b' }], 'only gazes and pauses have one');
+  assert.deepEqual(of('[GESTO: palma | 53 38 26 38] [GESTO: palma]'), [{ box: [53, 38, 26, 38] }, {}]);
+  assert.deepEqual(of('[VOZ: baja | 1 1 1 1] [nota | 1 1 1 1] [LIBRE: a | b]'), [{}, {}, { free: true, text: 'a | b' }], 'nothing else has one');
 });

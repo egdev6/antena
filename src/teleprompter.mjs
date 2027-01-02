@@ -9,7 +9,7 @@
 // Lo que va entre [corchetes] son notas: se ven en amarillo, no se leen y no gastan tiempo.
 // Con «Pausar en los [corchetes]» el avance se para justo antes de cada nota.
 // [CALLA 2,4 s: suena el timbre] es una pausa con duración: el avance se para ese tiempo y sigue solo.
-// [MIRA: izquierda, la tetera | 72 38 19 61] dice además qué sitio del vídeo ocupará, en tanto por ciento. También en [CALLA].
+// [MIRA: izquierda, la tetera | 72 38 19 61] dice además qué sitio del vídeo ocupará, en tanto por ciento. También en [GESTO] y en [CALLA].
 // [LIBRE: idea] es un hueco libre: se para sin límite hasta el botón de empezar o parar, que sigue al momento.
 import { EventEmitter } from 'node:events';
 
@@ -67,7 +67,7 @@ const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
 /**
- * Caja en el vídeo detrás de la barra de una mirada o una pausa: izquierda, arriba, ancho y alto, en % de la pantalla.
+ * Caja en el vídeo detrás de la barra de una mirada, un gesto o una pausa: izquierda, arriba, ancho y alto, en % de la pantalla.
  * Devuelve la nota sin ella y la caja, o sin box si los números no valen.
  */
 function splitBox(note) {
@@ -87,9 +87,9 @@ function timedPause(note) {
   const ms = seconds ? Math.round(Number(seconds.replace(',', '.')) * 1000) : 0;
   return ms > 0 && ms <= PAUSE_MAX_MS ? { ms, text: text.trim(), ...(box && { box }) } : null;
 }
-/** La caja de una mirada; su texto no cambia, lo pinta la ventana. */
+/** La caja de una mirada o un gesto; su texto no cambia, lo pinta la ventana. */
 function gazeBox(note) {
-  const { box } = /^mira\s*:/iu.test(note) ? splitBox(note) : {};
+  const { box } = /^(?:mira|gesto)\s*:/iu.test(note) ? splitBox(note) : {};
   return box ? { box } : null;
 }
 
