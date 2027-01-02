@@ -122,10 +122,13 @@ function removeStaleLock(lock) {
     if (file !== lock) {
       try { JSON.parse(first); } catch { if (Date.now() - fs.statSync(lock).mtimeMs < LOCK_MAX_AGE_MS) return; }
     }
+    if (!staleLock(first)) return;
+    // Read again after judging it, right before deleting: its owner may have finished meanwhile
+    // and another process may hold the lock now (#497).
     let again;
     try { again = fs.readFileSync(file, 'utf8'); }
     catch (err) { if (TRANSIENT_LOCK_ERRORS.has(err.code)) return; throw err; }
-    if (staleLock(first) && again === first) unlinkLock(lock, file);
+    if (again === first) unlinkLock(lock, file);
   } catch (err) { if (err.code !== 'ENOENT') throw err; }
 }
 
@@ -144,7 +147,21 @@ async function releaseOwnedLock(lock, token, delay) {
         if (!TRANSIENT_LOCK_ERRORS.has(err.code)) throw err;
         file = null; // inspected a moment too early; retry below instead of abandoning our lock
       }
-      if (file) { unlinkLock(lock, file); return; }
+      if (file) {
+        // Read again right before deleting: another process may have recovered our lock meanwhile and
+        // another may hold it now. If it is already gone there is nothing left to release; an empty
+        // directory is left alone, because it may be a lock that is just being taken (#497).
+        let again;
+        try {
+          again = fs.readFileSync(file, 'utf8');
+          if (JSON.parse(again).token === token) unlinkLock(lock, file);
+          return;
+        } catch (err) {
+          if (err.code === 'ENOENT' || err instanceof SyntaxError) return;
+          // Only a failed read is retried below; deletion errors keep surfacing.
+          if (again !== undefined || !TRANSIENT_LOCK_ERRORS.has(err.code)) throw err;
+        }
+      }
     }
     let present;
     try { fs.lstatSync(lock); present = true; }

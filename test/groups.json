@@ -61,6 +61,7 @@
     "test/latest-history.test.mjs",
     "test/latest-ticker-types.test.mjs",
     "test/legacy-retirement.test.mjs",
+    "test/draft-notices.test.mjs",
     "test/live-load-race.test.mjs",
     "test/meld-autosession-drain.test.mjs",
     "test/meld-equivalence-trace-autosession.test.mjs",
