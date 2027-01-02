@@ -68,14 +68,14 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 
 /**
  * Caja en el vídeo detrás de la barra de una mirada, un gesto o una pausa: izquierda, arriba, ancho y alto, en % de la pantalla.
- * Devuelve la nota sin ella y la caja, o sin box si los números no valen.
+ * Devuelve la nota sin ella y la caja, o sin box si los números no valen. Una barra seguida de palabras es texto normal.
  */
 function splitBox(note) {
-  const [, text, tail] = /^(.*?)\s*\|([^|]*)$/su.exec(note) || [];
-  if (tail === undefined) return { text: note };
-  const parts = tail.trim().split(/\s+/), box = parts.map(p => (/^\d{1,3}(?:[.,]\d+)?%?$/.test(p) ? parseFloat(p.replace(',', '.')) : NaN));
+  const bar = note.lastIndexOf('|'), tail = note.slice(bar + 1).trim();
+  if (bar < 0 || !/^[\d.,%+-]+(?:\s+[\d.,%+-]+)+$/.test(tail)) return { text: note };
+  const text = note.slice(0, bar).trimEnd(), parts = tail.split(/\s+/), box = parts.map(p => (/^\d{1,3}(?:[.,]\d+)?%?$/.test(p) ? parseFloat(p.replace(',', '.')) : NaN));
   const [x, y, w, h] = box;
-  return box.length === 4 && w > 0 && h > 0 && x + w <= 100.01 && y + h <= 100.01 ? { text, box } : { text };
+  return box.length === 4 && w > 0 && h > 0 && x < 100 && y < 100 && x + w <= 100.01 && y + h <= 100.01 ? { text, box } : { text };
 }
 
 const PAUSE = /^calla\s+(\d{1,3}(?:[.,]\d{1,3})?)\s*s(?:eg(?:undos?)?)?\s*(?::\s*(.*))?$/isu;
@@ -493,7 +493,7 @@ export class Teleprompter extends EventEmitter {
   // ---------- ajustes y guiones ----------
   settings(patch = {}) {
     const lookSec = patch.lookSec === undefined ? null : Number(patch.lookSec);
-    if (Number.isNaN(lookSec)) throw httpErr(400, 'lookSec tiene que ser un número');
+    if (lookSec !== null && !Number.isFinite(lookSec)) throw httpErr(400, 'lookSec tiene que ser un número');
     const pos = this.position();
     const t = this.#ensure();
     const num = (k) => { if (patch[k] !== undefined) { const v = Number(patch[k]); if (!Number.isFinite(v)) throw httpErr(400, `${k} tiene que ser un número`); t[k] = Math.round(clamp(v, TP_LIMITS[k])); } };

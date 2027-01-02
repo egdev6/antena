@@ -377,7 +377,7 @@ test('teleprompter widget: a gaze or a pause shows where the thing will be on sc
     ['arriba, la tetera | 60 0 30 20', 'izquierda', [10, 0, 30, 20]], ['a cámara, la tetera | 10 60 20 30', 'derecha', [70, 60, 20, 30]],
   ];
   const ignored = ['izquierda, la tetera | 5 38 19 61', 'derecha, la tetera | 72 38 19 61', 'izquierda, la tetera | 72 38 19', 'izquierda, la tetera'];
-  const plans = `[...document.querySelectorAll('.plan')].filter(el => getComputedStyle(el).display !== 'none').map(el => { const r = el.getBoundingClientRect(), s = el.querySelector('.plan-s').getBoundingClientRect(), b = el.querySelector('.plan-b').getBoundingClientRect(), y = el.querySelector('.plan-y').getBoundingClientRect();
+  const plans = `[...document.querySelectorAll('.plan')].filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').map(el => { const r = el.getBoundingClientRect(), s = el.querySelector('.plan-s').getBoundingClientRect(), b = el.querySelector('.plan-b').getBoundingClientRect(), y = el.querySelector('.plan-y').getBoundingClientRect();
     const pc = (v, t) => Math.round(v / t * 100), cx = (r.left + r.right) / 2 / innerWidth;
     return { side: cx < .5 ? 'izquierda' : 'derecha', box: [pc(b.left - s.left, s.width), pc(b.top - s.top, s.height), pc(b.width, s.width), pc(b.height, s.height)], now: el.classList.contains('now'), text: el.querySelector('.plan-t').textContent,
       ratio: Math.abs(s.width / s.height - 16 / 9) < .03, me: Math.abs((y.left + y.right) / 2 - (s.left + s.right) / 2) < 2 && y.height > s.height * .5, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, width: Math.round(r.width),
@@ -435,6 +435,36 @@ test('teleprompter widget: a gaze or a pause shows where the thing will be on sc
     await waitChromeDom(c, `!!document.querySelector('.cue.on') && ${plans}.length === 1 && ${plans}[0].now && ${plans}[0].text === 'suena la radio' && ${plans}[0].side === 'derecha'`, { timeoutMs: 5000 });
     await waitChromeDom(c, `!document.querySelector('.cue.on') && ${plans}.length === 1 && ${plans}[0].text === 'la tetera'`, { timeoutMs: 5000 });
     await waitChromeDom(c, `${plans}.length === 0`, { timeoutMs: 4000 });
+
+    // two on the same word: the one announced is the one that stays, never the other side
+    await call('POST', '/api/teleprompter/scripts', { title: 'Juntas', blocks: [{ title: 'A', text: 'uno [MIRA: izquierda, la tetera | 75 5 20 20][GESTO: palma | 5 5 20 20] dos tres [MIRA: izquierda, la cinta | 75 5 20 20] [CALLA 2 s: suena la radio | 5 5 20 20] cuatro' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 4`);
+    await c.send('Runtime.evaluate', { expression: `window.seen = []; (function look() { for (const p of ${plans}) { const k = (p.now ? 'now ' : 'soon ') + p.text; if (seen.at(-1) !== k) seen.push(k); } window.looking = requestAnimationFrame(look); })()` });
+    await control('play');
+    await waitChromeDom(c, `seen.includes('now la cinta')`, { timeoutMs: 9000 });
+    await c.send('Runtime.evaluate', { expression: 'cancelAnimationFrame(looking)' });
+    assert.deepEqual(await dom(c, 'seen'), ['soon palma', 'now palma', 'now suena la radio', 'now la cinta']);
+
+    // up and down count as well: a box that contradicts the arrow leaves only the arrow; words after a bar are still read
+    for (const [note, text] of [['arriba, el cartel | 5 80 20 20', 'arriba, el cartel'], ['abajo izquierda, el cartel | 70 0 20 20', 'abajo izquierda, el cartel'], ['izquierda | reloj', 'izquierda | reloj']]) {
+      await call('POST', '/api/teleprompter/scripts', { title: note, blocks: [{ title: note, text: `[MIRA: ${note}] uno` }] });
+      await waitChromeDom(c, `document.querySelector('.cue-t')?.textContent === ${JSON.stringify(text)}`);
+      assert.equal(await dom(c, `document.querySelectorAll('.plan').length`), 0, note);
+    }
+
+    // on a short window the row climbs while it is read: the plan steps aside rather than cover an unread word
+    for (const [width, height] of [[640, 360], [844, 390]]) {
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await call('POST', '/api/teleprompter/scripts', { title: 'Baja ' + width, blocks: [{ title: 'A', text: '[MIRA: izquierda, la tetera | 75 5 20 20] uno [VOZ: con calma] [GESTO: saluda] dos' }] });
+      await waitChromeDom(c, `document.querySelectorAll('.w').length === 2 && ${plans}.length === 1`);
+      await c.send('Runtime.evaluate', { expression: `window.covered = 0; window.shown = 0; (function look() { const p = ${plans}; covered += p.reduce((n, x) => n + x.covers, 0); shown += p.length; window.looking = requestAnimationFrame(look); })()` });
+      await control('play');
+      await waitChromeDom(c, `document.querySelectorAll('.w.read').length === 2`, { timeoutMs: 6000 });
+      await c.send('Runtime.evaluate', { expression: 'cancelAnimationFrame(looking)' });
+      assert.equal(await dom(c, 'covered'), 0, `${width}x${height}`);
+      assert.ok(await dom(c, 'shown') > 20, `${width}x${height}: still shown the rest of the time`);
+    }
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
 
     // real shapes: two thirds of the screen (the speaker moves to the free third), a narrow one at the top, one down to the edge; one after another in a block
     const shape = `(() => { const el = document.querySelector('.plan.now'), s = el.querySelector('.plan-s').getBoundingClientRect(), pc = (v, t) => Math.round(v / t * 100), at = q => { const r = el.querySelector(q)?.getBoundingClientRect(); return r?.width ? [pc(r.left - s.left, s.width), pc(r.top - s.top, s.height), pc(r.width, s.width), pc(r.height, s.height)] : null; };

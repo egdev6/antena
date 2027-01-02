@@ -50,6 +50,7 @@ body.mirror .plans,body.mirror .free{transform:scaleX(-1)}
 .plan[data-side="izquierda"]{left:10px}
 .plan[data-side="derecha"]{right:10px}
 .plan.soon,.plan.now{display:block}
+.plan.aside{visibility:hidden}
 .plan.now{border-style:solid;opacity:1;box-shadow:0 0 18px rgba(138,180,255,.5)}
 .plan-s{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:4px;background:#232a38}
 .plan-y{position:absolute;left:var(--me, 50%);bottom:0;height:var(--tall, 72%);aspect-ratio:1;transform:translateX(-50%);fill:#56617a}
@@ -134,20 +135,25 @@ function pauseNode({ ms, text, free }, index) {
   el.lastElementChild.textContent = text;
   return el;
 }
-/** Partes de una nota con tipo. Lo que va tras la barra de una mirada o un gesto es su sitio en el vídeo: no se lee. */
+function withoutBox(text) {
+  const bar = text.lastIndexOf('|');
+  return bar >= 0 && /^[\d.,%+-]+(?:\s+[\d.,%+-]+)+$/.test(text.slice(bar + 1).trim()) ? text.slice(0, bar).trimEnd() : text;
+}
+/** Partes de una nota con tipo. Los números tras la barra de una mirada o un gesto son su sitio en el vídeo: no se leen. */
 function cueOf(note) {
   const [, word, all] = CUE.exec(note) || [];
   if (!word) return null;
   const kind = word.toLowerCase();
-  return { kind, text: kind !== 'voz' ? all.replace(/\s*\|[^|]*$/u, '') : all };
+  return { kind, text: kind !== 'voz' ? withoutBox(all) : all };
 }
 /**
  * Plano de la pantalla con la caja de lo que va a salir. box viene como se ve en el vídeo; quien lee se ve en espejo,
  * así que aquí se le da la vuelta y queda en el lado de su flecha. Si la contradice, no hay plano: nunca dos lados.
  */
 function planNode([x, y, w, h], dir, caption) {
-  const left = 100 - x - w, center = left + w / 2, arrow = /izquierda|derecha/.exec(dir ?? '')?.[0];
+  const left = 100 - x - w, center = left + w / 2, middle = y + h / 2, arrow = /izquierda|derecha/.exec(dir ?? '')?.[0];
   if ((arrow === 'izquierda' && center > 50) || (arrow === 'derecha' && center < 50)) return null;
+  if ((dir?.includes('arriba') && middle > 50) || (dir?.includes('abajo') && middle < 50)) return null;
   const el = document.createElement('div'); el.className = 'plan';
   el.dataset.side = arrow ?? (center > 50 ? 'derecha' : 'izquierda');
   el.innerHTML = '<div class="plan-s"><svg class="plan-y" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="27" r="21"/><path d="M8 100c0-31 17-46 42-46s42 15 42 46Z"/></svg><div class="plan-b"></div></div><span class="plan-t"></span>';
@@ -265,12 +271,14 @@ function smooth(y) {
  * Planos: el de ahora, a pleno color, hasta la siguiente mirada o el final de su bloque (el de una pausa, lo que dura
  * la pausa); y el que viene, atenuado, lookSec antes de su palabra. Las pausas que queden por medio también cuentan.
  */
-function paintPlans(pos) {
+function paintPlans(pos, read) {
   if (!plans.length) return;
   const p = snap.playback, pauses = snap.script.pauses ?? [], done = p.pause?.index ?? p.nextPause ?? pauses.length;
   const reached = x => pos > x.at + 1e-6 || (pos > x.at - 1e-6 && done >= x.pauses);
   const current = plans.findLast(x => reached(x) && !reached(x.until)) ?? null;
-  let soon = plans.find(x => x.el && !reached(x)) ?? null;
+  // de los que empiezan en el mismo punto manda el último, y es ese el que se anuncia
+  const next = plans.find(x => x.el && !reached(x) && !sameStop(x, x.until));
+  let soon = next ? plans.findLast(x => x.el && sameStop(x, next) && !sameStop(x, x.until)) : null;
   if (soon) {
     let wait = (soon.at - pos) / snap.settings.wpm * 60000;
     if (p.pause) wait += p.pause.held ? Infinity : p.pause.endsAt - now();
@@ -281,6 +289,17 @@ function paintPlans(pos) {
   }
   const waiting = p.playing && !p.pause && p.anchorAt > now();   // cuenta atrás de arranque: el primero solo se anuncia
   for (const x of plans) if (x.el) { x.el.classList.toggle('now', x === current && !waiting); x.el.classList.toggle('soon', x === soon || (x === current && waiting)); }
+  // en una ventana baja, el renglón puede subir hasta el plano mientras se lee: entonces se aparta él, no el texto
+  for (const x of plans) if (x.el && (x === current || x === soon)) x.el.classList.toggle('aside', coversUnread(x.el.getBoundingClientRect(), read));
+}
+const sameStop = (a, b) => a.at === b.at && a.pauses === b.pauses;
+function coversUnread(plan, read) {
+  for (let i = read + 1; i < words.length; i++) {
+    const w = words[i].getBoundingClientRect();
+    if (w.top >= plan.bottom) return false;
+    if (w.bottom > plan.top && w.left < plan.right && plan.left < w.right) return true;
+  }
+  return false;
 }
 
 /** La cuenta atrás de la pausa en curso, dentro de su nota; en un hueco libre, la idea a pantalla completa. */
@@ -324,9 +343,9 @@ function frame() {
   const pos = position();
   const y = smooth(lineY(pos));
   paintPause();
-  paintPlans(pos);
   $('track').style.transform = `translateY(${Math.round(innerHeight * 0.46 - y)}px)`;
   const read = Math.floor(pos + 1e-6) - 1;   // palabras ya dichas
+  paintPlans(pos, read);
   if (read !== lastRead) {
     const lo = Math.min(read, lastRead), hi = Math.max(read, lastRead);
     for (let i = Math.max(0, lo + 1); i <= hi && i < words.length; i++) words[i].classList.toggle('read', i <= read);
