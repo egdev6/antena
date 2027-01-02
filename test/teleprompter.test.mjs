@@ -243,5 +243,6 @@ test('lookSec: a moment before the word, in tenths and within its limits; old se
   delete store.config.teleprompter.lookSec;
   assert.equal(T.snapshot().settings.lookSec, 1.5);
   assert.deepEqual([0.26, '2', 9, -1].map(v => T.settings({ lookSec: v }).settings.lookSec), [0.3, 2, 5, 0]);
-  assert.throws(() => T.settings({ lookSec: 'pronto' }), /lookSec tiene que ser un número/);
+  assert.throws(() => T.settings({ wpm: 200, lookSec: 'pronto' }), /lookSec tiene que ser un número/);
+  assert.equal(T.snapshot().settings.wpm, 140, 'a rejected change leaves the rest as it was');
 });

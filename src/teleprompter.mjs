@@ -472,15 +472,13 @@ export class Teleprompter extends EventEmitter {
 
   // ---------- ajustes y guiones ----------
   settings(patch = {}) {
+    const lookSec = patch.lookSec === undefined ? null : Number(patch.lookSec);
+    if (Number.isNaN(lookSec)) throw httpErr(400, 'lookSec tiene que ser un número');
     const pos = this.position();
     const t = this.#ensure();
     const num = (k) => { if (patch[k] !== undefined) { const v = Number(patch[k]); if (!Number.isFinite(v)) throw httpErr(400, `${k} tiene que ser un número`); t[k] = Math.round(clamp(v, TP_LIMITS[k])); } };
     num('wpm'); num('size'); num('countdownSec');
-    if (patch.lookSec !== undefined) {   // en pasos de décima: cuánto antes de su palabra sale la imagen de una mirada
-      const v = Number(patch.lookSec);
-      if (!Number.isFinite(v)) throw httpErr(400, 'lookSec tiene que ser un número');
-      t.lookSec = Math.round(clamp(v, TP_LIMITS.lookSec) * 10) / 10;
-    }
+    if (lookSec !== null) t.lookSec = Math.round(clamp(lookSec, TP_LIMITS.lookSec) * 10) / 10;   // cuánto antes de su palabra sale la imagen de una mirada
     for (const k of ['mirror', 'line', 'pauseAtNotes']) if (patch[k] !== undefined) t[k] = !!patch[k];
     if (patch.monitor !== undefined) t.monitor = String(patch.monitor || '').slice(0, 200);   // app de escritorio: pantalla donde abrirlo
     this.#save();

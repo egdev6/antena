@@ -58,8 +58,10 @@ body.mirror .looks,body.mirror .free{transform:scaleX(-1)}
 .look[data-dir*="arriba"],.look[data-dir*="abajo"],.look[data-dir=""]{top:10px;width:18vw;max-height:25vh;transform:none}
 .look[data-dir*="abajo"]{top:auto;bottom:12px;max-height:20vh}
 .look[data-dir="arriba"],.look[data-dir="abajo"],.look[data-dir=""]{left:0;right:0;margin:0 auto}
-/* sin márgenes útiles (móvil vertical): todas arriba, en su lado; la altura la dice la flecha */
-@media (max-width:640px),(max-aspect-ratio:1/1){.look.look{top:10px;bottom:auto;width:31vw;max-height:24vh;transform:none}.look-c{font-size:12px}}
+/* sin márgenes útiles (móvil vertical, o una palabra más ancha que su columna): todas arriba, en su lado; la altura la dice la flecha */
+.looks.up .look.look{top:10px;bottom:auto;width:31vw;max-height:24vh;transform:none}
+.looks.up .look-c{font-size:12px}
+.look.missing.missing{max-height:none}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b8f99;font:600 calc(var(--fs) * .7) var(--f-body);text-align:center;padding:0 10%}
 .line{position:absolute;left:0;right:0;top:46%;height:2px;background:var(--red);box-shadow:0 0 12px rgba(255,0,54,.6);opacity:.75;pointer-events:none;z-index:0}
 .line::before{content:"";position:absolute;left:12px;top:-7px;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:12px solid var(--red)}
@@ -106,7 +108,7 @@ const CUE = /^(voz|gesto|mira)\s*:\s*(\S.*)$/isu;
 // Un lado (izquierda, derecha, arriba, abajo) o una diagonal: «arriba izquierda», «arriba a la izquierda»
 // o «izquierda arriba», también con guion. Una coma u otra palabra acaba la dirección.
 // [MIRA: izquierda, la tetera | tetera.png]: la imagen de la biblioteca que se enseña en ese lado.
-const LOOK_IMAGE = /^(.*?)\s*\|\s*([^|/\\]+\.(?:png|jpe?g|webp|gif))$/isu;
+const LOOK_IMAGE = /^(.*?)\s*\|\s*([^|/\\]+\.(?:png|jpe?g|webp|gif|avif|apng|svg))$/isu;
 const LOOK = /^(?:(arriba|abajo)(?:[\s-]+(?:a[\s-]+la[\s-]+)?(izquierda|derecha))?|(izquierda|derecha)(?:[\s-]+(arriba|abajo))?)(?!\p{L})/iu;
 function lookDir(text) {
   const [, v1, h1, h2, v2] = LOOK.exec(text) || [];
@@ -220,9 +222,16 @@ function render() {
   measure();
 }
 
+/** ¿Hay sitio a los lados del texto? Si no, las imágenes van arriba. */
+function placeLooks() {
+  const track = $('track'), wide = track.scrollWidth > track.clientWidth + 1;
+  $('looks').classList.toggle('up', wide || innerWidth <= 640 || innerWidth <= innerHeight);
+}
+
 /** Agrupa las palabras por renglón: el desplazamiento avanza suave dentro de cada renglón. Una pausa con duración es un renglón más. */
 function measure() {
   lines = [];
+  if (looks.length) placeLooks();
   for (const el of rows) {
     const top = el.offsetTop, h = el.offsetHeight;
     if (el.dataset.pause !== undefined) { const pause = Number(el.dataset.pause); lines.push({ top, first: snap.script.pauses[pause].at, h, pause }); continue; }
@@ -271,10 +280,12 @@ function paintLooks(pos) {
     if (p.pause) wait += p.pause.held ? Infinity : p.pause.endsAt - now();
     else wait += p.playing ? Math.max(0, p.anchorAt - now()) : Infinity;
     for (let i = done + (p.pause ? 1 : 0); i < soon.pauses; i++) wait += pauses[i].ms ?? Infinity;
-    // en el mismo sitio que la de ahora, espera a que esta acabe
-    if (!(wait <= (snap.settings.lookSec ?? 1.5) * 1000) || current?.el?.dataset.dir === soon.el.dataset.dir) soon = null;
+    // en el mismo sitio que la de ahora, espera a que esta acabe; con todas arriba, el sitio es el lado
+    const place = x => { const dir = x?.el?.dataset.dir; return $('looks').classList.contains('up') ? /izquierda|derecha/.exec(dir)?.[0] ?? 'centro' : dir; };
+    if (!(wait <= (snap.settings.lookSec ?? 1.5) * 1000) || (current?.el && place(current) === place(soon))) soon = null;
   }
-  for (const x of looks) if (x.el) { x.el.classList.toggle('now', x === current); x.el.classList.toggle('soon', x === soon); }
+  const waiting = p.playing && !p.pause && p.anchorAt > now();   // cuenta atrás de arranque: la primera solo se anuncia
+  for (const x of looks) if (x.el) { x.el.classList.toggle('now', x === current && !waiting); x.el.classList.toggle('soon', x === soon || (x === current && waiting)); }
 }
 
 /** La cuenta atrás de la pausa en curso, dentro de su nota; en un hueco libre, la idea a pantalla completa. */

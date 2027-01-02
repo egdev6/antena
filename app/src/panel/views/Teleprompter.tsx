@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ManualDraft } from '../../lib/manual-draft';
 import { del, enc, get, post, put, upload } from '../../lib/api';
-import { gazes, withImage } from '../../lib/teleprompter-looks.mjs';
+import { gazes, imageFor, withImage } from '../../lib/teleprompter-looks.mjs';
 import { live, useLive } from '../../lib/live';
 import { BrowserSource, confirmDelete, cx, guard, Icon, IconBtn, ItemTabs, mmss, ScaledFrame, Sec, Switch, WidgetLayout } from '../../lib/ui';
 import { IC, type IconData } from '../../lib/icons';
@@ -193,9 +193,12 @@ function GazeImages({ text, onChange }: { text: string; onChange: (text: string)
   const images = (media || []).filter(m => m.kind === 'image' && !/[[\]|]/.test(m.name)).map(m => m.name);
   const pick = (i: number, image: string) => latest.current.onChange(withImage(latest.current.text, i, image));
   const add = (i: number, file?: File) => file && guard(async () => {
+    const target = gazes(latest.current.text)[i];
     const r = await upload(file); live.update(() => ({ media: r.media }));
     if (/[[\]|]/.test(r.name)) throw new Error('Cambia el nombre del archivo: no puede llevar corchetes ni «|»');
-    pick(i, r.name);
+    const next = imageFor(latest.current.text, i, target, r.name);
+    if (next === null) throw new Error(`«${r.name}» ya está en la biblioteca, pero la mirada ha cambiado: elígela en la lista`);
+    latest.current.onChange(next);
   })();
   return <fieldset className="tp-gazes"><legend>Lo que va a salir en cada mirada</legend>
     {list.map((g, i) => <div className="row tight" key={i}>
@@ -206,7 +209,7 @@ function GazeImages({ text, onChange }: { text: string; onChange: (text: string)
           {g.image && !images.includes(g.image) && <option value={g.image}>{g.image} · no está en la biblioteca</option>}
           {images.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>
-      <label className="eg-btn eg-btn--ghost eg-btn--sm upload">Subir…<input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" aria-label={`Subir imagen para ${g.text}`}
+      <label className="eg-btn eg-btn--ghost eg-btn--sm upload">Subir…<input type="file" hidden accept="image/*" aria-label={`Subir imagen para ${g.text}`}
         onChange={e => { add(i, e.target.files?.[0]); e.target.value = ''; }} /></label>
     </div>)}
   </fieldset>;

@@ -432,5 +432,32 @@ test('teleprompter widget: a gaze note shows its picture on its side, without co
     await waitChromeDom(c, `${looks}.length === 1 && ${looks}[0].y === 'arriba' && !${looks}[0].now`, { timeoutMs: 4000 });
     await waitChromeDom(c, `!!document.querySelector('.cue.on') && ${looks}[0]?.now && ${looks}[0].text === 'fin'`, { timeoutMs: 6000 });
     await waitChromeDom(c, `${looks}.length === 0`, { timeoutMs: 4000 });
+
+    // on an upright phone both would go to the same corner: the coming one waits for its turn
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Juntas', blocks: [{ title: 'A', text: '[MIRA: izquierda, una | tetera roja.png] uno [MIRA: arriba izquierda, otra | tetera roja.png] dos tres' }] });
+    await control('play');
+    await dom(c, `window.__both = 0, (function f() { window.__both = Math.max(window.__both, [...document.querySelectorAll('.look')].filter(el => getComputedStyle(el).display !== 'none').length); requestAnimationFrame(f); })(), true`);
+    await waitChromeDom(c, `${looks}[0]?.now && ${looks}[0].text === 'otra'`, { timeoutMs: 5000 });
+    assert.equal(await dom(c, `window.__both`), 1);
+
+    // before the start countdown ends, the first picture is only announced
+    await call('PUT', '/api/teleprompter/settings', { countdownSec: 3 });
+    await call('POST', '/api/teleprompter/scripts', { title: 'Inicio', blocks: [{ title: 'A', text: '[MIRA: derecha, la tetera | tetera roja.png] uno dos tres' }] });
+    await control('play');
+    await waitChromeDom(c, `document.getElementById('count').classList.contains('on') && ${looks}.length === 1 && !${looks}[0].now`, { timeoutMs: 2000 });
+    await waitChromeDom(c, `${looks}[0]?.now && !document.getElementById('count').classList.contains('on')`, { timeoutMs: 5000 });
+
+    // largest text on a small window: a word wider than its column pushes the picture up, never the other way round
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    await call('PUT', '/api/teleprompter/settings', { size: 72 });
+    const long = 'borrador-de-ilustracion-de-portada-primavera-version-final.png';
+    await call('POST', '/api/teleprompter/scripts', { title: 'Grande', blocks: [{ title: 'A', text: '[MIRA: derecha, la tetera | tetera roja.png] internacionalizaciones uno' }, { title: 'B', text: `[MIRA: izquierda, x | ${long}] uno dos` }] });
+    await waitChromeDom(c, `document.querySelector('.w').textContent === 'internacionalizaciones' && ${looks}.length === 1 && ${looks}[0].shown`, { timeoutMs: 5000 });
+    assert.equal(await dom(c, `document.querySelector('.w').getBoundingClientRect().right > innerWidth * .9`), true, 'the case is real');
+    assert.deepEqual(await dom(c, `${looks}.map(l => [l.x, l.covers, l.inside])`), [['derecha', 0, true]]);
+    await control('block', '1');
+    await waitChromeDom(c, `${looks}[0]?.missing`, { timeoutMs: 5000 });
+    assert.deepEqual(await dom(c, `(() => { const el = document.querySelector('.look.now'); return [el.querySelector('.look-t').textContent, el.scrollHeight <= el.clientHeight + 1, el.scrollWidth <= el.clientWidth + 1]; })()`), [long, true, true], 'the whole name is readable');
   } finally { await closeAll(() => page && closeChrome(page), close); }
 });
