@@ -1,8 +1,8 @@
 {
   "$schema": "./vendor/kede/schema/capabilities.v1.schema.json",
   "format": "antena.capabilities/v1",
-  "version": "0.30.0",
-  "commit": "3e3e63700fd9444ffa56484a60c3b528e4ff240a",
+  "version": "0.31.0",
+  "commit": "a1a65cfa813b01e6c8d6570f783a2211c2459c89",
   "capabilities": [
     {
       "id": "api.actions",
@@ -888,12 +888,12 @@
           "max": 300
         }
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "api.teleprompter_takes",
       "kind": "api",
-      "purpose": "Lista las tomas de vídeo del teleprompter y lee las marcas de entrada en cada bloque y el inicio y fin reales de cada pausa con duración, con repeticiones y tiempos.",
+      "purpose": "Lista las tomas de vídeo del teleprompter y lee las marcas de entrada en cada bloque y el inicio y fin reales de cada pausa con duración y hueco libre, con repeticiones y tiempos.",
       "limits": {
         "routes": [
           "GET /api/teleprompter/takes",
@@ -903,7 +903,7 @@
         "maxTakes": 32,
         "maxTakeBytes": 131072
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "api.theme",
@@ -1578,7 +1578,7 @@
     {
       "id": "mcp_tool.configurar_teleprompter",
       "kind": "mcp_tool",
-      "purpose": "Ajusta velocidad, tamaño, espejo, línea de lectura, pausas en notas y cuenta atrás.",
+      "purpose": "Ajusta velocidad, tamaño, espejo, línea de lectura, pausas en notas, cuenta atrás y antelación del plano de una mirada.",
       "props": [
         "cambios"
       ],
@@ -1587,7 +1587,7 @@
           "cambios"
         ]
       },
-      "since": "0.9.0"
+      "since": "0.31.0"
     },
     {
       "id": "mcp_tool.controlar_teleprompter",
@@ -1726,7 +1726,7 @@
           ]
         }
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "mcp_tool.crear_marca",
@@ -2135,7 +2135,7 @@
           ]
         }
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "mcp_tool.editar_mensaje",
@@ -2518,7 +2518,7 @@
       "limits": {
         "readOnly": true
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "mcp_tool.eventos_directo",
@@ -4194,7 +4194,7 @@
     {
       "id": "mcp_tool.ver_toma_teleprompter",
       "kind": "mcp_tool",
-      "purpose": "Lee una toma de vídeo del teleprompter con las marcas de bloque, repeticiones, pausas con duración y tiempos en orden de grabación.",
+      "purpose": "Lee una toma de vídeo del teleprompter con las marcas de bloque, repeticiones, pausas con duración, huecos libres y tiempos en orden de grabación.",
       "props": [
         "id"
       ],
@@ -4204,7 +4204,7 @@
         ],
         "readOnly": true
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "mcp_tool.ver_widgets",
@@ -5039,7 +5039,7 @@
     {
       "id": "widget.teleprompter",
       "kind": "widget",
-      "purpose": "Presenta la lectura sincronizada del guion, con notas privadas de voz, gesto y mirada, y pausas con duración que siguen solas. No se debe añadir a una escena en emisión.",
+      "purpose": "Presenta la lectura sincronizada del guion, con notas privadas de voz, gesto y mirada, un plano que enseña dónde saldrá algo en pantalla, pausas con duración que siguen solas y huecos libres. No se debe añadir a una escena en emisión.",
       "props": [
         "embed"
       ],
@@ -5051,7 +5051,7 @@
         "recommendedHeight": 1080,
         "onAir": false
       },
-      "since": "0.30.0"
+      "since": "0.31.0"
     },
     {
       "id": "widget.thanks",
