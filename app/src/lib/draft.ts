@@ -55,8 +55,15 @@ export function onStaleDiscard(fn: () => void) { refreshAfterStaleDiscard = fn; 
 /** Avisa a SaveBar (y a las pestañas) de que algo ha cambiado. */
 export function draftChanged() { version++; subs.forEach(f => f()); }
 export function registerDraft(id: string, s: DraftSource) {
-  sources.set(id, s); draftChanged();
-  return () => { if (sources.get(id) === s) sources.delete(id); draftChanged(); };
+  // Un borrador limpio no cambia nada: abrir o cerrar un editor sin tocarlo no avisa a nadie (#496).
+  const replaced = sources.get(id)?.dirty();
+  sources.set(id, s);
+  if (replaced || s.dirty()) draftChanged();
+  return () => {
+    if (sources.get(id) !== s) return;
+    sources.delete(id);
+    if (s.dirty()) draftChanged();
+  };
 }
 
 export const isDirty = () => [...sources.values()].some(s => s.dirty());
