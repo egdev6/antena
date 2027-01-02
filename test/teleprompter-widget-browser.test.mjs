@@ -349,7 +349,7 @@ test('teleprompter widget: a free slot leaves only the idea on screen until the 
     await waitChromeDom(c, `document.getElementById('free').classList.contains('on')`, { timeoutMs: 5000 });
     const shown = await dom(c, `(() => { const box = document.getElementById('free'), idea = box.querySelector('.free-t'), r = idea.getBoundingClientRect(), w = document.querySelector('.w').getBoundingClientRect();
       return { idea: idea.textContent, fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && idea.scrollWidth <= idea.clientWidth,
-        big: parseFloat(getComputedStyle(idea).fontSize) > parseFloat(getComputedStyle(document.getElementById('track')).fontSize) * .6, hidesText: box.contains(document.elementFromPoint(w.left + 2, w.top + 2)),
+        big: parseFloat(getComputedStyle(idea).fontSize) > parseFloat(getComputedStyle(document.getElementById('track')).fontSize) * .9, hidesText: box.contains(document.elementFromPoint(w.left + 2, w.top + 2)),
         time: box.querySelector('.free-n').textContent, count: document.getElementById('count').classList.contains('on') }; })()`);
     assert.deepEqual(shown, { idea: 'cuenta cómo regateaste desproporcionadamente la tetera', fits: true, big: true, hidesText: true, time: '0:00', count: false });
     await waitChromeDom(c, `document.querySelector('.free-n').textContent === '0:01'`, { timeoutMs: 4000 });

@@ -292,8 +292,12 @@ function paintPause() {
     box.querySelector('.free-n').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     const fit = `${text}|${innerWidth}x${innerHeight}|${snap.settings.size}`;
     if (idea.dataset.fit !== fit) {   // lo más grande que quepa
-      idea.dataset.fit = fit; idea.textContent = text; idea.style.fontSize = '';
-      for (let size = parseFloat(getComputedStyle(idea).fontSize); size > 14 && (idea.scrollWidth > idea.clientWidth || box.scrollHeight > box.clientHeight); size *= .93) idea.style.fontSize = size + 'px';
+      idea.dataset.fit = fit; idea.textContent = text; idea.style.fontSize = idea.style.overflowWrap = '';
+      let size = parseFloat(getComputedStyle(idea).fontSize);
+      const shrink = () => { size *= .93; idea.style.fontSize = size + 'px'; }, normal = parseFloat(getComputedStyle($('track')).fontSize);
+      while (idea.scrollWidth > idea.clientWidth && size > normal) shrink();
+      idea.style.overflowWrap = 'anywhere';   // una palabra larguísima se parte antes que quedar más pequeña que el texto
+      while (box.scrollHeight > box.clientHeight && size > 14) shrink();
     }
   }
   if (!el) return;

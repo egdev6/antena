@@ -2,12 +2,13 @@
 // La vista previa es el propio /widget/teleprompter (?embed) escalado: lo que ves aquí es lo que sale en la ventana.
 import { useEffect, useRef, useState } from 'react';
 import { ManualDraft } from '../../lib/manual-draft';
-import { del, enc, get, post, put } from '../../lib/api';
+import { del, enc, get, post, put, upload } from '../../lib/api';
+import { gazes, withImage } from '../../lib/teleprompter-looks.mjs';
 import { live, useLive } from '../../lib/live';
 import { BrowserSource, confirmDelete, cx, guard, Icon, IconBtn, ItemTabs, mmss, ScaledFrame, Sec, Switch, WidgetLayout } from '../../lib/ui';
 import { IC, type IconData } from '../../lib/icons';
 import { isDesktop, listMonitors, openTeleprompter, type Monitor } from '../../lib/desktop';
-import type { TeleprompterState, TpBlock, TpCompiled } from '../../lib/types';
+import type { MediaItem, TeleprompterState, TpBlock, TpCompiled } from '../../lib/types';
 import { origin } from './Widgets';
 import { isSaving, registerDraft, useDraftVersion, useManualSave } from '../../lib/draft';
 import { Box, Dot, ListPanel, NameCell, PageHead, SaveBar, Slide, usePageTab } from '../../lib/layout';
@@ -32,10 +33,10 @@ function usePosition(tp?: TeleprompterState) {
   const stop = tp.script.pauses?.[p.nextPause ?? -1]?.at ?? tp.script.total;   // una pausa con duración frena el avance
   const pos = p.playing ? Math.min(stop, p.anchorWord + Math.max(0, now - p.anchorAt) / 60000 * tp.settings.wpm) : p.anchorWord;
   return { pos, countdown: p.playing && !p.pause ? Math.max(0, Math.ceil((p.anchorAt - now) / 1000)) : 0,
-    pauseLeft: p.pause && !p.pause.held ? Math.max(0, p.pause.endsAt - now) : 0 };
+    pauseLeft: p.pause?.endsAt && !p.pause.held ? Math.max(0, p.pause.endsAt - now) : 0 };
 }
-/** Segundos de un tramo del guion: palabras a la velocidad elegida más sus pausas con duración. */
-const seconds = (words: number, wpm: number, pauses: { ms: number }[] = []) => words / wpm * 60 + pauses.reduce((t, p) => t + p.ms, 0) / 1000;
+/** Segundos de un tramo del guion: palabras a la velocidad elegida más sus pausas con duración. Un hueco libre no suma: no se sabe cuánto dura. */
+const seconds = (words: number, wpm: number, pauses: { ms: number | null }[] = []) => words / wpm * 60 + pauses.reduce((t, p) => t + (p.ms ?? 0), 0) / 1000;
 
 export function Teleprompter({ parts }: { parts: string[] }) {
   const tp = useLive(s => s.teleprompter);
@@ -64,7 +65,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
   if (Math.abs(pos - pb.position) < 1e-6) cur = pb.block;
   const pending = pb.nextPause == null ? [] : sc.pauses?.slice(pb.nextPause) ?? [];
   const left = seconds(Math.max(0, sc.total - pos), st.wpm, pending) + pauseLeft / 1000;
-  const status = pb.pause ? (pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
+  const status = pb.pause ? (pb.pause.free ? 'Hueco libre' : pb.pause.held ? 'Pausa en espera' : `Pausa · sigue en ${Math.ceil(pauseLeft / 1000)}`) : countdown ? `Empieza en ${countdown}` : pb.playing ? 'Avanzando' : pos >= sc.total && sc.total ? 'Terminado' : 'Parado';
   const url = origin() + '/widget/teleprompter';
 
   const pickScript = guard(async (id: string) => {
@@ -76,7 +77,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
     else window.open('/widget/teleprompter', 'egdev-teleprompter', 'popup,width=1280,height=720');
   });
   const playBtn = (cls: string) => <button type="button" className={cls} onClick={guard(() => control('toggle'))}>
-    <Icon d={pb.playing ? IC.pause : IC.play} className="eg-btn__icon" />{pb.playing ? 'Parar' : 'Empezar'}</button>;
+    <Icon d={pb.playing ? IC.pause : IC.play} className="eg-btn__icon" />{pb.playing ? 'Parar' : pb.pause ? 'Seguir' : 'Empezar'}</button>;
 
   const tabs = [{ id: 'directo', label: 'En directo' }, { id: 'guiones', label: 'Guiones', count: tp.scripts.length }];
   if (tab === 'guiones') return <>
@@ -107,7 +108,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
             <div role="toolbar" aria-label="Control del teleprompter" className="tp-tools">
               <IconBtn icon={IC.repeat} label="Volver al principio" onClick={guard(() => control('reset'))} />
               <IconBtn icon={PREV} label="Bloque anterior" onClick={guard(() => control('prev'))} />
-              <IconBtn icon={pb.playing ? IC.pause : IC.play} label={pb.playing ? 'Parar' : 'Empezar'} pressed={pb.playing} onClick={guard(() => control('toggle'))} />
+              <IconBtn icon={pb.playing ? IC.pause : IC.play} label={pb.playing ? 'Parar' : pb.pause ? 'Seguir' : 'Empezar'} pressed={pb.playing} onClick={guard(() => control('toggle'))} />
               <IconBtn icon={NEXT} label="Bloque siguiente" onClick={guard(() => control('next'))} />
             </div>
             <span className="eg-stage__spacer" />
@@ -129,6 +130,7 @@ export function Teleprompter({ parts }: { parts: string[] }) {
           <div className="eg-module-card__body">
             <TpRange label="Velocidad" unit="palabras/min" value={st.wpm} min={80} max={220} step={10} onCommit={v => settings({ wpm: v })} />
             <TpRange label="Tamaño del texto" unit="px" value={st.size} min={18} max={44} step={2} onCommit={v => settings({ size: v })} />
+            <TpRange label="Imagen de las miradas" unit="s antes" value={st.lookSec} min={0} max={5} step={0.5} onCommit={v => settings({ lookSec: v })} />
             <Switch checked={st.line} onChange={x => guard(() => settings({ line: x }))()}>Línea de lectura</Switch>
             <Switch checked={st.pauseAtNotes} onChange={x => guard(() => settings({ pauseAtNotes: x }))()}>Pausar en los [corchetes]</Switch>
           </div>
@@ -177,6 +179,37 @@ function TpRange({ label, unit, value, min, max, step, onCommit }: { label: stri
     <input type="range" min={min} max={max} step={step} value={v} style={{ ['--v' as any]: ((v - min) / (max - min)) * 100 + '%' }}
       onPointerDown={() => setDrag(true)} onChange={e => setV(Number(e.target.value))}
       onPointerUp={commit} onKeyUp={commit} onBlur={() => drag && commit()} /></label>;
+}
+
+/** Las miradas de un bloque, cada una con la imagen de la biblioteca que enseña. */
+function GazeImages({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+  const list = gazes(text);
+  const media = useLive(s => s.media) as MediaItem[] | undefined;
+  const latest = useRef({ text, onChange }); latest.current = { text, onChange };
+  const some = list.length > 0;
+  useEffect(() => { if (some) get<MediaItem[]>('/api/media').then(media => live.update(() => ({ media }))).catch(() => {}); }, [some]);
+  if (!some) return null;
+  // un nombre con corchetes o barra no cabe dentro de la nota
+  const images = (media || []).filter(m => m.kind === 'image' && !/[[\]|]/.test(m.name)).map(m => m.name);
+  const pick = (i: number, image: string) => latest.current.onChange(withImage(latest.current.text, i, image));
+  const add = (i: number, file?: File) => file && guard(async () => {
+    const r = await upload(file); live.update(() => ({ media: r.media }));
+    if (/[[\]|]/.test(r.name)) throw new Error('Cambia el nombre del archivo: no puede llevar corchetes ni «|»');
+    pick(i, r.name);
+  })();
+  return <fieldset className="tp-gazes"><legend>Lo que va a salir en cada mirada</legend>
+    {list.map((g, i) => <div className="row tight" key={i}>
+      {g.image && images.includes(g.image) ? <img className="tp-gaze" src={'/media/' + enc(g.image)} alt="" /> : <span className="tp-gaze" aria-hidden="true" />}
+      <label className="grow">{g.text}
+        <select value={g.image} onChange={e => pick(i, e.target.value)}>
+          <option value="">Solo la flecha</option>
+          {g.image && !images.includes(g.image) && <option value={g.image}>{g.image} · no está en la biblioteca</option>}
+          {images.map(name => <option key={name} value={name}>{name}</option>)}
+        </select></label>
+      <label className="eg-btn eg-btn--ghost eg-btn--sm upload">Subir…<input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" aria-label={`Subir imagen para ${g.text}`}
+        onChange={e => { add(i, e.target.files?.[0]); e.target.value = ''; }} /></label>
+    </div>)}
+  </fieldset>;
 }
 
 // ---------- guiones (v2): listado → slide con guardado manual ----------
@@ -245,12 +278,14 @@ function GuionSlide({ id }: { id: string }) {
         <IconBtn icon={IC.x} label="Quitar bloque" disabled={cur.blocks.length < 2} onClick={() => { if (b.text.trim() && !confirm(b.title?.trim() ? `¿Quitar «${b.title.trim()}»?` : '¿Quitar este bloque?')) return; set({ blocks: cur.blocks.filter((_, j) => j !== i) }); }} /></div>}>
         <label>Título <input value={b.title} onChange={e => setBlock(i, { title: e.target.value })} /></label>
         <label>Texto <textarea className="tp-prose" spellCheck value={b.text} onChange={e => setBlock(i, { text: e.target.value })} placeholder="Escribe aquí lo que vas a decir. Una línea en blanco separa párrafos." /></label>
+        <GazeImages text={b.text} onChange={text => setBlock(i, { text })} />
       </Box>)}
         <div><button type="button" className="eg-btn eg-btn--secondary eg-btn--sm" onClick={() => set({ blocks: [...cur.blocks, { id: 'b' + Date.now().toString(36), title: `Bloque ${cur.blocks.length + 1}`, text: '' }] })}><Icon d={IC.plus} className="eg-btn__icon" />Añadir bloque</button></div>
       </div>
       <aside className="lv-col"><Box title="Notas"><p className="hint">Lo que va entre [corchetes] sale en amarillo y no se lee: son notas para ti. Los cambios llegan al teleprompter al pulsar Guardar.</p>
         <p className="hint">Si la nota empieza por su tipo y dos puntos, sale en su propia línea, con su color y su icono:</p>
-        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li><li><b>[CALLA 2,4 s: suena el timbre]</b> · el texto se para ese tiempo, con cuenta atrás, y sigue solo. Durante la pausa, el botón de siempre la deja en espera; otra pulsación sigue al momento</li></ul>
+        <ul className="hint"><li><b>[VOZ: baja el tono]</b> · entonación, en amarillo</li><li><b>[GESTO: abre las manos]</b> · cara o manos, en verde</li><li><b>[MIRA: izquierda]</b> · hacia dónde miras, en azul; con flecha si empieza por izquierda, derecha, arriba o abajo, o en diagonal: arriba izquierda, abajo a la derecha… (tu lado al leer)</li><li><b>[CALLA 2,4 s: suena el timbre]</b> · el texto se para ese tiempo, con cuenta atrás, y sigue solo. Durante la pausa, el botón de siempre la deja en espera; otra pulsación sigue al momento</li><li><b>[LIBRE: cuenta cómo la conseguiste]</b> · hueco libre: queda solo la idea, grande, hasta que pulses el botón de siempre</li></ul>
+        <p className="hint">Cada <b>[MIRA: …]</b> puede enseñar en pequeño lo que va a salir, en su lado: elige la imagen debajo del texto del bloque. En la nota queda así: <b>[MIRA: izquierda, la tetera | tetera.png]</b>.</p>
         <p className="hint">Las notas pueden ir en mitad del texto, justo antes de la palabra en la que tocan.</p><p className="hint">{words} palabras · {cur.blocks.length} {cur.blocks.length === 1 ? 'bloque' : 'bloques'}</p></Box></aside>
     </div>
   </Slide>;
