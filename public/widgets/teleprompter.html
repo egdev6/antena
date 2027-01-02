@@ -35,6 +35,31 @@ body.mirror .stage{transform:scaleX(-1)}
 .cue.on{background:#33111F;outline:.1em solid #FF8FB3}
 .cue.on::after{content:"";position:absolute;left:0;bottom:0;height:.16em;width:calc(var(--left, 0) * 100%);background:#FF8FB3}
 .cue.held{outline-style:dashed}
+.cue[data-kind="libre"]{color:#C79BFF;background:rgba(199,155,255,.14)}
+/* hueco libre: solo la idea, grande. Se invierte en espejo como el texto */
+.free{position:absolute;inset:0;z-index:4;display:none;grid-template-columns:100%;align-content:center;justify-items:center;text-align:center;gap:calc(var(--fs) * .3);padding:0 7%;background:#000}
+.free.on{display:grid}
+.free-k{font:800 calc(var(--fs) * .55)/1 var(--f-cond);letter-spacing:.2em;color:#C79BFF}
+.free-t{width:100%;font:600 calc(var(--fs) * 1.7)/1.15 var(--f-body);color:#fff;text-wrap:balance}
+.free-n{font:500 calc(var(--fs) * .4)/1 var(--f-mono);color:#6b6f78}
+/* imagen de lo que va a salir: en los márgenes del texto, o arriba, sobre lo ya leído. Nunca sobre lo que toca leer ni empujándolo */
+.looks{position:absolute;inset:0;z-index:3;pointer-events:none;--m:max(11vw, 50vw - 800px)}
+body.mirror .looks,body.mirror .free{transform:scaleX(-1)}
+.look{position:absolute;display:none;flex-direction:column;box-sizing:border-box;overflow:hidden;border:2px dashed #8AB4FF;border-radius:8px;background:#10141d;color:#8AB4FF;opacity:.6;transition:opacity .2s}
+.look.soon,.look.now{display:flex}
+.look.now{border-style:solid;opacity:1;box-shadow:0 0 18px rgba(138,180,255,.5)}
+.look img{display:block;min-height:0;flex:1 1 auto;width:100%;object-fit:contain;background:#000}
+.look.missing img{display:none}
+.look-c{display:flex;align-items:center;gap:4px;flex:none;padding:3px 6px;font:700 clamp(11px, 1.1vw, 20px)/1.15 var(--f-body)}
+.look-c svg{width:1.5em;height:1.5em;flex:none;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+.look-t{min-width:0;overflow-wrap:anywhere}
+.look{left:10px;top:50%;width:calc(var(--m) - 20px);max-height:34vh;transform:translateY(-50%)}
+.look[data-dir*="derecha"]{left:auto;right:10px}
+.look[data-dir*="arriba"],.look[data-dir*="abajo"],.look[data-dir=""]{top:10px;width:18vw;max-height:25vh;transform:none}
+.look[data-dir*="abajo"]{top:auto;bottom:12px;max-height:20vh}
+.look[data-dir="arriba"],.look[data-dir="abajo"],.look[data-dir=""]{left:0;right:0;margin:0 auto}
+/* sin márgenes útiles (móvil vertical): todas arriba, en su lado; la altura la dice la flecha */
+@media (max-width:640px),(max-aspect-ratio:1/1){.look.look{top:10px;bottom:auto;width:31vw;max-height:24vh;transform:none}.look-c{font-size:12px}}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b8f99;font:600 calc(var(--fs) * .7) var(--f-body);text-align:center;padding:0 10%}
 .line{position:absolute;left:0;right:0;top:46%;height:2px;background:var(--red);box-shadow:0 0 12px rgba(255,0,54,.6);opacity:.75;pointer-events:none;z-index:0}
 .line::before{content:"";position:absolute;left:12px;top:-7px;border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:12px solid var(--red)}
@@ -53,6 +78,8 @@ body:not(.idle):not(.embed) .hud{opacity:1}
 <div class="stage"><div class="track" id="track"></div></div>
 <div class="fade"></div>
 <div class="line"></div>
+<div class="looks" id="looks"></div>
+<div class="free" id="free"><span class="free-k">LIBRE</span><p class="free-t"></p><span class="free-n"></span></div>
 <div class="count" id="count" aria-live="polite"></div>
 <div class="edge"><i id="edge"></i></div>
 <div class="hud" id="hud"></div>
@@ -62,7 +89,7 @@ const $ = id => document.getElementById(id);
 const EMBED = qs.has('embed');
 if (EMBED) document.body.classList.add('embed');
 let snap = null, skew = 0, lines = [], words = [], rows = [], lastRead = -1, layoutKey = '';
-let restRow = null, lastY = 0, slide = { from: 0, at: 0 }, shownPause = null;
+let looks = [], restRow = null, lastY = 0, slide = { from: 0, at: 0 }, shownPause = null;
 
 const now = () => Date.now() + skew;
 function position() {
@@ -78,6 +105,8 @@ const nextPause = () => snap.script.pauses?.[snap.playback.nextPause];
 const CUE = /^(voz|gesto|mira)\s*:\s*(\S.*)$/isu;
 // Un lado (izquierda, derecha, arriba, abajo) o una diagonal: «arriba izquierda», «arriba a la izquierda»
 // o «izquierda arriba», también con guion. Una coma u otra palabra acaba la dirección.
+// [MIRA: izquierda, la tetera | tetera.png]: la imagen de la biblioteca que se enseña en ese lado.
+const LOOK_IMAGE = /^(.*?)\s*\|\s*([^|/\\]+\.(?:png|jpe?g|webp|gif))$/isu;
 const LOOK = /^(?:(arriba|abajo)(?:[\s-]+(?:a[\s-]+la[\s-]+)?(izquierda|derecha))?|(izquierda|derecha)(?:[\s-]+(arriba|abajo))?)(?!\p{L})/iu;
 function lookDir(text) {
   const [, v1, h1, h2, v2] = LOOK.exec(text) || [];
@@ -88,6 +117,7 @@ const CUE_ICON = {
   voz: svg('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3"/>'),
   gesto: svg('<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
   calla: svg('<circle cx="12" cy="12" r="9.5"/><path d="M9.5 8.5v7M14.5 8.5v7"/>'),
+  libre: svg('<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5A8.5 8.5 0 1 1 21 12Z"/>'),
   mira: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
 };
 // La flecha no se compensa en modo espejo: se invierte con el texto y el cristal devuelve los dos a su sitio.
@@ -103,16 +133,36 @@ const LOOK_ARROW = {
 };
 const secs = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' s';
 /** [CALLA 2,4 s: suena el timbre]: el servidor ya la ha reconocido (ms y text); index es su orden en el guion. */
-function pauseNode({ ms, text }, index) {
-  const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = 'calla'; el.dataset.pause = index;
-  el.innerHTML = `<span class="cue-h">${CUE_ICON.calla}<b class="cue-k">CALLA</b></span> <b class="cue-n">${secs(ms)}</b> <span class="cue-t"></span>`;
+function pauseNode({ ms, text, free }, index) {
+  const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = free ? 'libre' : 'calla'; el.dataset.pause = index;
+  el.innerHTML = free ? `<span class="cue-h">${CUE_ICON.libre}<b class="cue-k">LIBRE</b></span> <span class="cue-t"></span>`
+    : `<span class="cue-h">${CUE_ICON.calla}<b class="cue-k">CALLA</b></span> <b class="cue-n">${secs(ms)}</b> <span class="cue-t"></span>`;
   el.lastElementChild.textContent = text;
   return el;
 }
-function cueNode(note) {
-  const [, word, text] = CUE.exec(note) || [];
+/** Partes de una nota con tipo; image solo en una mirada que nombra su archivo. */
+function cueOf(note) {
+  const [, word, all] = CUE.exec(note) || [];
   if (!word) return null;
-  const kind = word.toLowerCase(), dir = kind === 'mira' ? lookDir(text) : undefined;
+  const kind = word.toLowerCase(), [, text = all, image] = (kind === 'mira' && LOOK_IMAGE.exec(all)) || [];
+  return { kind, text, image };
+}
+/** La imagen de una mirada. Si el archivo no está, quedan su nombre y la flecha. */
+function lookNode({ text, image }) {
+  const dir = lookDir(text) ?? '', el = document.createElement('div'), img = new Image();
+  el.className = 'look'; el.dataset.dir = dir;
+  el.innerHTML = `<div class="look-c">${LOOK_ARROW[dir] ?? ''}<span class="look-t"></span></div>`;
+  const caption = el.querySelector('.look-t');
+  caption.textContent = text.replace(LOOK, '').replace(/^[\s,;:.·-]+/, '') || image;
+  img.onerror = () => { el.classList.add('missing'); caption.textContent = image; };
+  img.alt = ''; img.src = '/media/' + encodeURIComponent(image);
+  el.prepend(img);
+  return el;
+}
+function cueNode(note) {
+  const { kind, text } = cueOf(note) ?? {};
+  if (!kind) return null;
+  const dir = kind === 'mira' ? lookDir(text) : undefined;
   const el = document.createElement('span'); el.className = 'cue'; el.dataset.kind = kind;
   if (dir) el.dataset.dir = dir;
   el.innerHTML = `<span class="cue-h">${CUE_ICON[kind]}<b class="cue-k">${kind.toUpperCase()}</b>${dir ? LOOK_ARROW[dir] : ''}</span> <span class="cue-t"></span>`;
@@ -126,7 +176,7 @@ function render() {
   if (key === layoutKey) return;
   layoutKey = key;
   const track = $('track');
-  shownPause = null;
+  shownPause = null; looks = []; $('looks').replaceChildren();
   if (!sc.total && !sc.blocks.some(b => b.tokens.length)) {
     const d = document.createElement('div');
     d.className = 'empty';
@@ -143,7 +193,14 @@ function render() {
     sec.append(p);
     let afterCue = false;   // la nota con tipo ya ocupa su línea: el salto que la sigue no deja otra en blanco
     for (const t of b.tokens) {
-      const cue = t.ms ? pauseNode(t, pauses++) : t.note !== undefined ? cueNode(t.note) : null;
+      if (t.note !== undefined) {
+        const gaze = cueOf(t.note);
+        if (gaze?.kind === 'mira') {
+          if (looks.length) looks.at(-1).until ??= { at: t.at, pauses };
+          looks.push({ at: t.at, pauses, el: gaze.image ? $('looks').appendChild(lookNode(gaze)) : null });
+        }
+      }
+      const cue = t.ms || t.free ? pauseNode(t, pauses++) : t.note !== undefined ? cueNode(t.note) : null;
       const skipBreak = afterCue && t.br === 1;
       afterCue = !!cue;
       if (cue) p.append(cue);
@@ -154,6 +211,7 @@ function render() {
       else p.append(document.createElement('br'));
     }
     frag.append(sec);
+    if (looks.length) looks.at(-1).until ??= { at: b.start + b.words, pauses };   // como mucho, hasta el final de su bloque
   }
   track.replaceChildren(frag);
   words = [...track.querySelectorAll('.w')];
@@ -197,16 +255,49 @@ function smooth(y) {
   return lastY = y + (Math.abs(slide.from) < innerHeight / 2 ? slide.from * k * k : 0);
 }
 
-/** La cuenta atrás de la pausa en curso, dentro de su nota. */
+/**
+ * Imágenes de las miradas: la de ahora, a pleno color, hasta la siguiente mirada o el final de su bloque;
+ * y la que viene, atenuada, lookSec antes de su palabra. Las pausas que queden por medio también cuentan.
+ */
+function paintLooks(pos) {
+  if (!looks.length) return;
+  const p = snap.playback, pauses = snap.script.pauses ?? [], done = p.pause?.index ?? p.nextPause ?? pauses.length;
+  const reached = x => pos > x.at + 1e-6 || (pos > x.at - 1e-6 && done >= x.pauses);
+  const next = looks.findIndex(x => !reached(x)), last = (next < 0 ? looks.length : next) - 1;
+  const current = last >= 0 && !reached(looks[last].until) ? looks[last] : null;
+  let soon = next < 0 ? null : looks[next];
+  if (soon?.el) {
+    let wait = (soon.at - pos) / snap.settings.wpm * 60000;
+    if (p.pause) wait += p.pause.held ? Infinity : p.pause.endsAt - now();
+    else wait += p.playing ? Math.max(0, p.anchorAt - now()) : Infinity;
+    for (let i = done + (p.pause ? 1 : 0); i < soon.pauses; i++) wait += pauses[i].ms ?? Infinity;
+    // en el mismo sitio que la de ahora, espera a que esta acabe
+    if (!(wait <= (snap.settings.lookSec ?? 1.5) * 1000) || current?.el?.dataset.dir === soon.el.dataset.dir) soon = null;
+  }
+  for (const x of looks) if (x.el) { x.el.classList.toggle('now', x === current); x.el.classList.toggle('soon', x === soon); }
+}
+
+/** La cuenta atrás de la pausa en curso, dentro de su nota; en un hueco libre, la idea a pantalla completa. */
 function paintPause() {
   const p = snap.playback.pause, el = p ? document.querySelector(`.cue[data-pause="${p.index}"]`) : null;
   if (shownPause && shownPause !== el) {
     shownPause.classList.remove('on', 'held');
-    shownPause.querySelector('.cue-n').textContent = secs(snap.script.pauses[shownPause.dataset.pause].ms);
-    measure();
+    const n = shownPause.querySelector('.cue-n');
+    if (n) { n.textContent = secs(snap.script.pauses[shownPause.dataset.pause].ms); measure(); }
   }
   shownPause = el;
+  const box = $('free'), free = !!p?.free;
+  if (box.classList.toggle('on', free)) {
+    const idea = box.querySelector('.free-t'), { text } = snap.script.pauses[p.index], t = Math.max(0, Math.floor((now() - p.startedAt) / 1000));
+    box.querySelector('.free-n').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    const fit = `${text}|${innerWidth}x${innerHeight}|${snap.settings.size}`;
+    if (idea.dataset.fit !== fit) {   // lo más grande que quepa
+      idea.dataset.fit = fit; idea.textContent = text; idea.style.fontSize = '';
+      for (let size = parseFloat(getComputedStyle(idea).fontSize); size > 14 && (idea.scrollWidth > idea.clientWidth || box.scrollHeight > box.clientHeight); size *= .93) idea.style.fontSize = size + 'px';
+    }
+  }
   if (!el) return;
+  if (free) { el.classList.add('on'); return; }
   const left = Math.max(0, p.endsAt - now());
   el.classList.add('on'); el.classList.toggle('held', p.held);
   el.style.setProperty('--left', p.held ? 1 : left / (p.endsAt - p.startedAt));
@@ -223,6 +314,7 @@ function frame() {
   const pos = position();
   const y = smooth(lineY(pos));
   paintPause();
+  paintLooks(pos);
   $('track').style.transform = `translateY(${Math.round(innerHeight * 0.46 - y)}px)`;
   const read = Math.floor(pos + 1e-6) - 1;   // palabras ya dichas
   if (read !== lastRead) {
@@ -246,7 +338,7 @@ function apply(s, local = false) {
   document.body.classList.toggle('line-on', st.line !== false);
   render();
   requestAnimationFrame(measure);   // el tamaño de letra cambia los renglones
-  $('hud').textContent = `${st.wpm} palabras/min · ${s.playback?.pause ? 'en pausa' : s.playback?.playing ? 'avanzando' : 'parado'}`;
+  $('hud').textContent = `${st.wpm} palabras/min · ${s.playback?.pause?.free ? 'hueco libre' : s.playback?.pause ? 'en pausa' : s.playback?.playing ? 'avanzando' : 'parado'}`;
 }
 addEventListener('resize', () => requestAnimationFrame(measure));
 // «ready» puede cumplirse antes de que la fuente empiece a cargar: se vuelve a medir cada vez que llega una.

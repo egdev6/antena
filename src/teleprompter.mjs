@@ -20,6 +20,7 @@ export const DEFAULT_TELEPROMPTER = {
   line: true,
   pauseAtNotes: false,
   countdownSec: 3,
+  lookSec: 1.5,
   scripts: [{
     id: 'ejemplo', title: 'Guion de ejemplo',
     blocks: [
@@ -30,7 +31,7 @@ export const DEFAULT_TELEPROMPTER = {
   }],
 };
 
-export const TP_LIMITS = { wpm: [60, 300], size: [14, 72], countdownSec: [0, 10] };
+export const TP_LIMITS = { wpm: [60, 300], size: [14, 72], countdownSec: [0, 10], lookSec: [0, 5] };
 // Tope de tamaño total de los guiones, en bytes de JSON. Declarado también en el esquema de
 // configuración (src/config-schema.mjs) y por debajo del límite de cuerpo de 2e6 de readBody
 // (src/server.mjs): así un PUT de guiones nunca llega a truncarse por el cuerpo.
@@ -475,6 +476,11 @@ export class Teleprompter extends EventEmitter {
     const t = this.#ensure();
     const num = (k) => { if (patch[k] !== undefined) { const v = Number(patch[k]); if (!Number.isFinite(v)) throw httpErr(400, `${k} tiene que ser un número`); t[k] = Math.round(clamp(v, TP_LIMITS[k])); } };
     num('wpm'); num('size'); num('countdownSec');
+    if (patch.lookSec !== undefined) {   // en pasos de décima: cuánto antes de su palabra sale la imagen de una mirada
+      const v = Number(patch.lookSec);
+      if (!Number.isFinite(v)) throw httpErr(400, 'lookSec tiene que ser un número');
+      t.lookSec = Math.round(clamp(v, TP_LIMITS.lookSec) * 10) / 10;
+    }
     for (const k of ['mirror', 'line', 'pauseAtNotes']) if (patch[k] !== undefined) t[k] = !!patch[k];
     if (patch.monitor !== undefined) t.monitor = String(patch.monitor || '').slice(0, 200);   // app de escritorio: pantalla donde abrirlo
     this.#save();
@@ -577,7 +583,7 @@ export class Teleprompter extends EventEmitter {
     const pos = this.position();
     const { pause } = this.play, stops = sc.pauses && this.#stops();
     return {
-      settings: { wpm: c.wpm, size: c.size, mirror: !!c.mirror, line: c.line !== false, pauseAtNotes: !!c.pauseAtNotes, countdownSec: c.countdownSec, monitor: c.monitor || '' },
+      settings: { wpm: c.wpm, size: c.size, mirror: !!c.mirror, line: c.line !== false, pauseAtNotes: !!c.pauseAtNotes, countdownSec: c.countdownSec, lookSec: c.lookSec, monitor: c.monitor || '' },
       activeId: sc.id,
       scripts: c.scripts.map(s => ({ id: s.id, title: s.title })),
       script: sc,

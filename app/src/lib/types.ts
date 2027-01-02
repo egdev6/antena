@@ -473,10 +473,10 @@ export interface ViewersState { settings: ViewerSettings; platforms: Record<'twi
 // ---------- teleprompter (src/teleprompter.mjs) ----------
 export interface TpBlock { id: string; title: string; text: string }
 export interface TpScript { id: string; title: string }
-export interface TpToken { w?: string; i?: number; note?: string; at?: number; br?: number; ms?: number; text?: string }
+export interface TpToken { w?: string; i?: number; note?: string; at?: number; br?: number; ms?: number; text?: string; free?: boolean }
 /** Timed pause: [CALLA 2,4 s: text]. `block` is the index of the block it is written in. */
-export interface TpPause { at: number; ms: number; text: string; block: number }
-export interface TpSettings { wpm: number; size: number; mirror: boolean; line: boolean; pauseAtNotes: boolean; countdownSec: number; monitor?: string }
+export interface TpPause { at: number; ms: number | null; text: string; block: number; free?: boolean }
+export interface TpSettings { wpm: number; size: number; mirror: boolean; line: boolean; pauseAtNotes: boolean; countdownSec: number; lookSec: number; monitor?: string }
 export interface TpCompiledBlock { id: string; title: string; text: string; start: number; words: number; tokens: TpToken[] }
 export interface TpCompiled { id: string | null; title: string; total: number; notes: number[]; pauses?: TpPause[]; blocks: TpCompiledBlock[] }
 export interface TeleprompterState {
@@ -486,7 +486,7 @@ export interface TeleprompterState {
   script: TpCompiled;
   playback: { playing: boolean; anchorWord: number; anchorAt: number; position: number; block: number; serverNow: number;
     /** Only in scripts with timed pauses: index of the next one, and the one running now. */
-    nextPause?: number | null; pause?: { index: number; startedAt: number; endsAt: number; held: boolean } };
+    nextPause?: number | null; pause?: { index: number; startedAt: number; endsAt: number | null; held: boolean; free?: boolean } };
 }
 
 // ---------- Apariencia: tema de pantalla (src/theme.mjs) ----------
