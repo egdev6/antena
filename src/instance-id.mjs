@@ -122,10 +122,13 @@ function removeStaleLock(lock) {
     if (file !== lock) {
       try { JSON.parse(first); } catch { if (Date.now() - fs.statSync(lock).mtimeMs < LOCK_MAX_AGE_MS) return; }
     }
+    if (!staleLock(first)) return;
+    // Read again after judging it, right before deleting: its owner may have finished meanwhile
+    // and another process may hold the lock now (#497).
     let again;
     try { again = fs.readFileSync(file, 'utf8'); }
     catch (err) { if (TRANSIENT_LOCK_ERRORS.has(err.code)) return; throw err; }
-    if (staleLock(first) && again === first) unlinkLock(lock, file);
+    if (again === first) unlinkLock(lock, file);
   } catch (err) { if (err.code !== 'ENOENT') throw err; }
 }
 
@@ -144,7 +147,11 @@ async function releaseOwnedLock(lock, token, delay) {
         if (!TRANSIENT_LOCK_ERRORS.has(err.code)) throw err;
         file = null; // inspected a moment too early; retry below instead of abandoning our lock
       }
-      if (file) { unlinkLock(lock, file); return; }
+      if (file) {
+        // Already gone: another process recovered it, so there is nothing left to release (#497).
+        try { unlinkLock(lock, file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+        return;
+      }
     }
     let present;
     try { fs.lstatSync(lock); present = true; }

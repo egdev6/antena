@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -133,3 +134,57 @@ test('transient EPERM on the final lock inspection does not abandon our lock', a
     fs.renameSync = originalRename;
   }
 });
+
+// #497: recovering a lock reads it, then checks whether its owner is alive. The owner may finish and another
+// process may take the lock in between: what is removed must still be the lock that was judged.
+for (const shape of ['file', 'directory']) test(`recovering a ${shape} lock never removes the one that replaced it`, async t => {
+  const f = await fixture(t, shape), kill = process.kill, gone = 2 ** 30;
+  const fresh = JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: 'another-process' });
+  fs.writeFileSync(f.owner, JSON.stringify({ pid: gone, createdAt: Date.now(), token: 'finished' }));
+  let swapped = false;
+  process.kill = function (pid, signal) {
+    if (pid !== gone) return kill.call(this, pid, signal);
+    if (!swapped) { swapped = true; fs.writeFileSync(f.owner, fresh); }
+    throw Object.assign(new Error('synthetic ESRCH'), { code: 'ESRCH' });
+  };
+  let job;
+  try {
+    job = instanceId(f.dir, { delay: async () => {} });
+    while (!swapped) await pause(1);
+    await pause(60);
+    assert.equal(fs.readFileSync(f.owner, 'utf8'), fresh, 'the new owner keeps its lock');
+    assert.deepEqual(fs.readFileSync(f.file), f.corrupt, 'and nobody else touches the identity meanwhile');
+  } finally {
+    process.kill = kill;
+    fs.rmSync(f.lock, { recursive: true, force: true });
+    await job?.catch(() => {});
+  }
+  assert.match(await job, /^[0-9a-f]{32}$/);
+});
+
+for (const shape of ['file', 'directory']) for (const gone of shape === 'file' ? ['lock'] : ['owner.json', 'lock']) {
+  test(`releasing a ${shape} lock whose ${gone} is already gone counts as released`, async t => {
+    const dir = fs.realpathSync.native(await mkdtemp(path.join(tmpdir(), 'lock-release-')));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'instance.json'), lock = file + '.repair.lock', owner = shape === 'directory' ? path.join(lock, 'owner.json') : lock;
+    fs.writeFileSync(file, '{broken');
+    const unlink = fs.unlinkSync, rmdir = fs.rmdirSync, link = fs.promises.link;
+    let removed = 0;
+    if (shape === 'directory') fs.promises.link = async () => { throw Object.assign(new Error('synthetic EXDEV'), { code: 'EXDEV' }); };
+    if (gone === 'lock' && shape === 'directory') fs.rmdirSync = function (target, ...args) {
+      if (String(target) === lock && !removed++) rmdir.call(this, target);
+      return rmdir.call(this, target, ...args);
+    };
+    else fs.unlinkSync = function (target, ...args) {
+      if (String(target) === owner && !removed++) { unlink.call(this, target); if (shape === 'directory') rmdir(lock); }
+      return unlink.call(this, target, ...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      const id = await instanceId(dir);
+      assert.ok(removed > 0, 'the race happened');
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).id, id);
+      assert.equal(fs.existsSync(lock), false);
+    } finally { fs.unlinkSync = unlink; fs.rmdirSync = rmdir; fs.promises.link = link; syncBuiltinESMExports(); }
+  });
+}
