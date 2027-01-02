@@ -139,12 +139,12 @@ function withoutBox(text) {
   const bar = text.lastIndexOf('|');
   return bar >= 0 && /^[\d.,%+-]+(?:\s+[\d.,%+-]+)+$/.test(text.slice(bar + 1).trim()) ? text.slice(0, bar).trimEnd() : text;
 }
-/** Partes de una nota con tipo. Los números tras la barra de una mirada o un gesto son su sitio en el vídeo: no se leen. */
+/** Partes de una nota con tipo. Los números tras la barra son un sitio en el vídeo: no se leen. */
 function cueOf(note) {
   const [, word, all] = CUE.exec(note) || [];
   if (!word) return null;
   const kind = word.toLowerCase();
-  return { kind, text: kind !== 'voz' ? withoutBox(all) : all };
+  return { kind, text: withoutBox(all) };
 }
 /**
  * Plano de la pantalla con la caja de lo que va a salir. box viene como se ve en el vídeo; quien lee se ve en espejo,
@@ -159,11 +159,12 @@ function planNode([x, y, w, h], dir, caption) {
   el.innerHTML = '<div class="plan-s"><svg class="plan-y" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="27" r="21"/><path d="M8 100c0-31 17-46 42-46s42 15 42 46Z"/></svg><div class="plan-b"></div></div><span class="plan-t"></span>';
   Object.assign(el.querySelector('.plan-b').style, { left: left + '%', top: y + '%', width: w + '%', height: h + '%' });
   el.querySelector('.plan-t').textContent = caption;
-  // una caja que tapa el centro deja a quien habla en el hueco libre más ancho; si no queda hueco, no se pinta
-  const right = 100 - left - w, free = Math.max(left, right);
-  if (left < 40 && left + w > 60) {
+  // una caja que tapa el centro deja a quien habla en el hueco libre más ancho, o debajo; si no queda hueco, no se pinta
+  const right = 100 - left - w, free = Math.max(left, right), below = 100 - y - h;
+  if (left < 40 && left + w > 60 && below < 72) {
     const me = el.querySelector('.plan-y');
-    if (free < 12) me.remove();
+    if (free < 12 && below < 20) me.remove();
+    else if (free < 12 || below >= 50) me.style.setProperty('--tall', below + '%');
     else { me.style.setProperty('--me', (left > right ? left / 2 : 100 - right / 2) + '%'); me.style.setProperty('--tall', Math.min(72, free * 1.7) + '%'); }
   }
   return el;

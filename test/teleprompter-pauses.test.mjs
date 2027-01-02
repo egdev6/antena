@@ -299,6 +299,7 @@ test('a gaze, a gesture or a pause can carry a box in the video; wrong numbers a
   }
   assert.deepEqual(of('[GESTO: palma | 53 38 26 38] [GESTO: palma]'), [{ box: [53, 38, 26, 38] }, {}]);
   assert.deepEqual(of('[VOZ: baja | 1 1 1 1] [nota | 1 1 1 1] [LIBRE: a | b]'), [{}, {}, { free: true, text: 'a | b' }], 'nothing else has one');
+  assert.deepEqual(of('[LIBRE: la feria | 72 37 23 63]'), [{ free: true, text: 'la feria' }], 'the numbers are never read');
   // a bar followed by words is ordinary text, as it always was
   assert.deepEqual(of('[CALLA 2 s | esperar señal] [CALLA 2 s: A | B] [CALLA 1 s: x |] [CALLA 1 s: x | 7] [CALLA 1 s: x | 1e1 1 1 1] [MIRA: izquierda | reloj]'),
     [{}, { ms: 2000, text: 'A | B' }, { ms: 1000, text: 'x |' }, { ms: 1000, text: 'x | 7' }, { ms: 1000, text: 'x | 1e1 1 1 1' }, {}]);

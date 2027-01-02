@@ -469,15 +469,16 @@ test('teleprompter widget: a gaze or a pause shows where the thing will be on sc
     // real shapes: two thirds of the screen (the speaker moves to the free third), a narrow one at the top, one down to the edge; one after another in a block
     const shape = `(() => { const el = document.querySelector('.plan.now'), s = el.querySelector('.plan-s').getBoundingClientRect(), pc = (v, t) => Math.round(v / t * 100), at = q => { const r = el.querySelector(q)?.getBoundingClientRect(); return r?.width ? [pc(r.left - s.left, s.width), pc(r.top - s.top, s.height), pc(r.width, s.width), pc(r.height, s.height)] : null; };
       return { text: el.querySelector('.plan-t').textContent, box: at('.plan-b'), me: at('.plan-y') }; })()`;
-    await call('POST', '/api/teleprompter/scripts', { title: 'Formas', blocks: [{ title: 'A', text: '[MIRA: izquierda, la lámina | 33 0 67 100] uno [MIRA: izquierda, la cinta | 55 0 45 22] dos [MIRA: izquierda, la tetera | 72 37 23 63] tres [MIRA: a cámara, todo | 0 0 100 100] cuatro' }] });
-    await waitChromeDom(c, `document.querySelectorAll('.w').length === 4`);
-    for (const [word, text, box] of [[0, 'la lámina', [0, 0, 67, 100]], [1, 'la cinta', [0, 0, 45, 22]], [2, 'la tetera', [5, 37, 23, 63]], [3, 'todo', [0, 0, 100, 100]]]) {
+    await call('POST', '/api/teleprompter/scripts', { title: 'Formas', blocks: [{ title: 'A', text: '[MIRA: izquierda, la lámina | 33 0 67 100] uno [MIRA: izquierda, la cinta | 55 0 45 22] dos [MIRA: izquierda, la tetera | 72 37 23 63] tres [MIRA: a cámara, todo | 0 0 100 100] cuatro [MIRA: arriba, la banda | 0 0 100 15] cinco [VOZ: con calma | 1 2 3 4] seis [LIBRE: la feria | 72 37 23 63]' }] });
+    await waitChromeDom(c, `document.querySelectorAll('.w').length === 6`);
+    for (const [word, text, box] of [[0, 'la lámina', [0, 0, 67, 100]], [1, 'la cinta', [0, 0, 45, 22]], [2, 'la tetera', [5, 37, 23, 63]], [3, 'todo', [0, 0, 100, 100]], [4, 'la banda', [0, 0, 100, 15]]]) {
       await control('seek', word);
       await waitChromeDom(c, `document.querySelector('.plan.now .plan-t')?.textContent === ${JSON.stringify(text)}`, { timeoutMs: 3000 });
       const drawn = await dom(c, shape);
       assert.ok(near(drawn.box, box), `${text}: ${drawn.box}`);
       if (text === 'todo') assert.equal(drawn.me, null, 'no room for the speaker');
       else if (text === 'la lámina') assert.ok(drawn.me[0] >= 66 && drawn.me[0] + drawn.me[2] <= 101 && drawn.me[1] + drawn.me[3] >= 99, `in the free third: ${drawn.me}`);
+      else if (text === 'la banda') assert.ok(drawn.me && drawn.me[1] >= 15 && Math.abs(drawn.me[0] + drawn.me[2] / 2 - 50) <= 1, `under the band: ${drawn.me}`);
       else assert.ok(Math.abs(drawn.me[0] + drawn.me[2] / 2 - 50) <= 1, `in the middle: ${drawn.me}`);
     }
     assert.equal(await dom(c, `/[0-9|]/.test(document.getElementById('track').textContent + document.getElementById('plans').textContent)`), false, 'the numbers are never written');

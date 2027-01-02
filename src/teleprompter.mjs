@@ -96,7 +96,7 @@ function gazeBox(note) {
 const FREE = /^libre\s*:\s*(\S.*)$/isu;
 /** «LIBRE: idea» → { free, text }. Sin idea es una nota normal: null. */
 function freeSlot(note) {
-  const text = FREE.exec(note)?.[1];
+  const text = FREE.exec(splitBox(note).text)?.[1];
   return text ? { free: true, text } : null;
 }
 
