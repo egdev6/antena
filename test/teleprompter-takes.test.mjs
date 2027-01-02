@@ -394,7 +394,7 @@ test('a take records each timed pause with its real start and end, block and tex
   const { takes: [header] } = await f.get(TAKES);
   const read = async () => (await f.get(`${TAKES}/${header.id}`)).take;
   assert.equal(Object.hasOwn(await read(), 'pauses'), false, 'a take without pauses keeps its format');
-  const pause = (block, text, planned_ms, from, to, end) => ({ scriptId, blockId: blocks[block].id, index: block, text, planned_ms,
+  const pause = (block, text, planned_ms, from, to, end) => ({ scriptId, blockId: blocks[block].id, index: block, word: text === 'mira' ? 0 : 2, text, planned_ms,
     start_utc_ms: START + from, start_elapsed_ms: from, end_utc_ms: to === null ? null : START + to, end_elapsed_ms: to, end });
   const bell = pause(0, 'suena el timbre', 2400, 2000, 4400, 'auto'), mira = pause(1, 'mira', 1000, 4400, 5400, 'auto');
   await f.control('play');
@@ -461,4 +461,19 @@ test('a pause never starts before its recording, and one that ran out is not cut
   f.clock.advance(100); f.status({ recording: false });
   const { takes: [{ id }] } = await f.get(TAKES);
   assert.equal((await f.get(`${TAKES}/${id}`)).take.pauses, undefined);
+});
+
+test('a take records free slots next to the pauses, marked as free and with their word', async t => {
+  const f = await fixture(t);
+  await f.request('POST', '/api/teleprompter/scripts', { title: 'L', blocks: [{ id: 'a', title: 'A', text: 'uno' }, { id: 'b', title: 'B', text: 'dos tres [LIBRE: cuenta la feria] cuatro [CALLA 2 s: timbre]' }] });
+  await f.request('PUT', '/api/teleprompter/settings', { wpm: 60, countdownSec: 0 });
+  f.status(AVAILABLE);
+  await f.video('start'); f.status({ recording: true });
+  await f.control('play'); f.clock.advance(10_000); await f.control('toggle'); f.clock.advance(3500);
+  const { takes: [{ id }] } = await f.get(TAKES);
+  const { pauses } = (await f.get(`${TAKES}/${id}`)).take;
+  assert.deepEqual(pauses.map(({ scriptId, start_utc_ms, end_utc_ms, ...row }) => row), [
+    { blockId: 'b', index: 1, word: 2, text: 'cuenta la feria', free: true, planned_ms: null, start_elapsed_ms: 3000, end_elapsed_ms: 10_000, end: 'manual' },
+    { blockId: 'b', index: 1, word: 3, text: 'timbre', planned_ms: 2000, start_elapsed_ms: 11_000, end_elapsed_ms: 13_000, end: 'auto' },
+  ]);
 });

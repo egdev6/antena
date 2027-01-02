@@ -254,3 +254,37 @@ test('an edit on the same word matches each pause with itself, not with its posi
   removed.tp.updateScript('g', { blocks: [{ id: 'b0', title: 'B0', text: 'a [CALLA 3 s: Y] b' }] });
   assert.deepEqual([removed.at().pause?.index, removed.at().pause?.endsAt - removed.at().serverNow], [0, 3000], 'the next one still runs');
 });
+
+test('a free slot stops with no limit and the usual button goes on at once', () => {
+  const { tokens } = tokenize('a [LIBRE: cuenta la feria] b [libre:x] [LIBRE] [LIBRE: ] [LIBRES: y]');
+  assert.deepEqual(tokens.filter(t => t.note), [
+    { note: 'LIBRE: cuenta la feria', at: 1, free: true, text: 'cuenta la feria' }, { note: 'libre:x', at: 2, free: true, text: 'x' },
+    { note: 'LIBRE', at: 2 }, { note: 'LIBRE:', at: 2 }, { note: 'LIBRES: y', at: 2 },
+  ]);
+  const f = setup(['uno [LIBRE: cuenta la feria] dos tres'], { countdownSec: 3 });
+  assert.deepEqual([f.tp.script().pauses, f.tp.script().notes, f.tp.script().total], [[{ at: 1, ms: null, text: 'cuenta la feria', block: 0, free: true }], [], 3]);
+  f.tp.control('play'); f.advance(4000);
+  const { pause, playing, position } = f.at();
+  assert.deepEqual([playing, position, pause], [false, 1, { index: 0, startedAt: pause.startedAt, endsAt: null, held: true, free: true }]);
+  f.advance(3_600_000);
+  f.tp.control('pause');
+  assert.equal(f.at().pause.startedAt, pause.startedAt, 'an hour later it is still waiting');
+  f.tp.control('toggle');
+  assert.deepEqual([f.at().playing, f.at().pause, f.at().anchorAt - f.at().serverNow], [true, undefined, 0]);
+  f.advance(1000);
+  assert.equal(f.at().position, 2);
+});
+
+test('free slots follow the rules of pauses: block start, closing a block, order, navigation and edits', () => {
+  const f = setup(['uno [CALLA 1 s] [LIBRE: a]', '[LIBRE: b] dos', 'tres']);
+  f.tp.control('play'); f.advance(5000);
+  assert.deepEqual([f.at().pause.index, f.at().block], [1, 0], 'after the timed pause, still in its block');
+  f.tp.control('toggle');
+  assert.deepEqual([f.at().pause?.index, f.at().block], [2, 1], 'the next one opens its own block');
+  f.tp.updateScript('g', { title: 'Z' });
+  assert.equal(f.at().pause.index, 2);
+  f.tp.control('next');
+  assert.deepEqual([f.at().block, f.at().playing, f.at().pause], [2, false, undefined]);
+  f.tp.control('block', 'b1'); f.tp.control('play');
+  assert.equal(f.at().pause.index, 2, 'entered again');
+});
