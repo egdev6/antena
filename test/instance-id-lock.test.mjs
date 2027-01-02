@@ -188,3 +188,30 @@ for (const shape of ['file', 'directory']) for (const gone of shape === 'file' ?
     } finally { fs.unlinkSync = unlink; fs.rmdirSync = rmdir; fs.promises.link = link; syncBuiltinESMExports(); }
   });
 }
+
+for (const shape of ['file', 'directory']) test(`releasing our ${shape} lock never removes the one that replaced it`, async t => {
+  const f = await fixture(t, shape), kill = process.kill, link = fs.promises.link;
+  fs.rmSync(f.lock, { recursive: true });
+  if (shape === 'directory') fs.promises.link = async () => { throw Object.assign(new Error('synthetic EXDEV'), { code: 'EXDEV' }); };
+  syncBuiltinESMExports();
+  const fresh = JSON.stringify({ pid: process.ppid, createdAt: Date.now(), token: 'another-process' });
+  let swapped = false;
+  process.kill = function (pid, signal) {
+    // the identity is already quarantined: this check belongs to the release
+    if (!swapped && pid === process.pid && !fs.existsSync(f.file)) { swapped = true; fs.writeFileSync(f.owner, fresh); }
+    return kill.call(this, pid, signal);
+  };
+  let job;
+  try {
+    job = instanceId(f.dir);
+    while (!swapped) await pause(1);
+    await pause(60);
+    assert.equal(fs.readFileSync(f.owner, 'utf8'), fresh);
+  } finally {
+    process.kill = kill;
+    fs.rmSync(f.lock, { recursive: true, force: true });
+    await job?.catch(() => {});
+    fs.promises.link = link; syncBuiltinESMExports();
+  }
+  assert.match(await job, /^[0-9a-f]{32}$/);
+});

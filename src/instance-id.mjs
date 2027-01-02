@@ -148,9 +148,19 @@ async function releaseOwnedLock(lock, token, delay) {
         file = null; // inspected a moment too early; retry below instead of abandoning our lock
       }
       if (file) {
-        // Already gone: another process recovered it, so there is nothing left to release (#497).
-        try { unlinkLock(lock, file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-        return;
+        // Read again right before deleting: another process may have recovered our lock meanwhile and
+        // another may hold it now. If it is already gone there is nothing left to release; an empty
+        // directory is left alone, because it may be a lock that is just being taken (#497).
+        let again;
+        try {
+          again = fs.readFileSync(file, 'utf8');
+          if (JSON.parse(again).token === token) unlinkLock(lock, file);
+          return;
+        } catch (err) {
+          if (err.code === 'ENOENT' || err instanceof SyntaxError) return;
+          // Only a failed read is retried below; deletion errors keep surfacing.
+          if (again !== undefined || !TRANSIENT_LOCK_ERRORS.has(err.code)) throw err;
+        }
       }
     }
     let present;
