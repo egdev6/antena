@@ -52,7 +52,7 @@ body.mirror .plans,body.mirror .free{transform:scaleX(-1)}
 .plan.soon,.plan.now{display:block}
 .plan.now{border-style:solid;opacity:1;box-shadow:0 0 18px rgba(138,180,255,.5)}
 .plan-s{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:4px;background:#232a38}
-.plan-y{position:absolute;left:50%;bottom:0;height:72%;aspect-ratio:1;transform:translateX(-50%);fill:#56617a}
+.plan-y{position:absolute;left:var(--me, 50%);bottom:0;height:var(--tall, 72%);aspect-ratio:1;transform:translateX(-50%);fill:#56617a}
 .plan-b{position:absolute;box-sizing:border-box;border-radius:2px;background:#8AB4FF;opacity:.92}
 .plan-t{display:block;overflow:hidden;padding:3px 2px 0;font:700 clamp(12px, 1.3vw, 22px)/1.15 var(--f-body);text-align:center;text-overflow:ellipsis;white-space:nowrap;color:#fff}
 @media (max-aspect-ratio:1/1){.plan{width:min(42vw, 30vh)}}
@@ -153,6 +153,13 @@ function planNode([x, y, w, h], dir, caption) {
   el.innerHTML = '<div class="plan-s"><svg class="plan-y" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="27" r="21"/><path d="M8 100c0-31 17-46 42-46s42 15 42 46Z"/></svg><div class="plan-b"></div></div><span class="plan-t"></span>';
   Object.assign(el.querySelector('.plan-b').style, { left: left + '%', top: y + '%', width: w + '%', height: h + '%' });
   el.querySelector('.plan-t').textContent = caption;
+  // una caja que tapa el centro deja a quien habla en el hueco libre más ancho; si no queda hueco, no se pinta
+  const right = 100 - left - w, free = Math.max(left, right);
+  if (left < 40 && left + w > 60) {
+    const me = el.querySelector('.plan-y');
+    if (free < 12) me.remove();
+    else { me.style.setProperty('--me', (left > right ? left / 2 : 100 - right / 2) + '%'); me.style.setProperty('--tall', Math.min(72, free * 1.7) + '%'); }
+  }
   return el;
 }
 const gazeCaption = text => text.replace(LOOK, '').replace(/^a cámara/iu, '').replace(/^[\s,;:.·-]+/, '');
